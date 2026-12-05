@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>NewHuman Admin</title>
+<script src="https://cdn.tailwindcss.com"></script>
+<style>body{font-family:ui-sans-serif,system-ui} pre{white-space:pre-wrap}</style>
+</head>
+<body class="bg-slate-950 text-slate-100 min-h-screen p-6">
+<div class="max-w-6xl mx-auto space-y-6">
+  <header class="flex items-center justify-between">
+    <div>
+      <h1 class="text-2xl font-semibold">NewHuman Admin</h1>
+      <p class="text-slate-400 text-sm">Group runtime · main dialogue · post audit · security</p>
+    </div>
+    <button class="px-4 py-2 rounded bg-slate-800 hover:bg-slate-700" onclick="load()">Refresh</button>
+  </header>
+
+  <section class="grid md:grid-cols-3 gap-4">
+    <div class="rounded-xl bg-slate-900 p-4">
+      <div class="text-slate-400 text-xs">Groups</div>
+      <div id="groups" class="mt-2 space-y-2"></div>
+    </div>
+    <div class="rounded-xl bg-slate-900 p-4 md:col-span-2">
+      <div class="text-slate-400 text-xs">Selected group</div>
+      <div id="group" class="mt-2 text-sm"><pre id="groupJson">{}</pre></div>
+    </div>
+  </section>
+
+  <section class="rounded-xl bg-slate-900 p-4">
+    <div class="text-slate-400 text-xs mb-2">Security controls</div>
+    <div class="flex gap-2">
+      <input id="userId" placeholder="user id" class="bg-slate-800 rounded px-3 py-2 flex-1">
+      <button class="px-4 py-2 rounded bg-emerald-700 hover:bg-emerald-600" onclick="unblock()">Unblock</button>
+    </div>
+  </section>
+</div>
+<script>
+let groups = [];
+async function load(){
+  const r = await fetch('/api/overview');
+  const d = await r.json();
+  groups = d.groups || [];
+  document.getElementById('groups').innerHTML = groups.map(g =>
+    `<button class="w-full text-left px-3 py-2 rounded bg-slate-800 hover:bg-slate-700" onclick="select('${g}')">${g}</button>`
+  ).join('') || '<div class="text-slate-500">No groups</div>';
+  if(groups[0]) select(groups[0]);
+}
+async function select(g){
+  const d = await (await fetch('/api/group/'+encodeURIComponent(g))).json();
+  document.getElementById('groupJson').textContent = JSON.stringify(d, null, 2);
+}
+async function unblock(){
+  const g = groups[0]; const u = document.getElementById('userId').value.trim();
+  if(!g || !u) return;
+  await fetch(`/api/unblock?group_id=${encodeURIComponent(g)}&user_id=${encodeURIComponent(u)}`, {method:'POST'});
+  load();
+}
+load();
+</script>
+</body>
+</html>

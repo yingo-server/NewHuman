@@ -1,10 +1,12 @@
 from __future__ import annotations
 
+from pathlib import Path
+
 from newhuman.domain.events import PublishedMessage
 
 
 class OwnFinalMemory:
-    """Source of truth for the bot's own voice. Only published text enters here."""
+    """Published-only memory. This is the bot's voice source."""
 
     def __init__(self, repository):
         self.repository = repository
@@ -25,9 +27,9 @@ class CorrectionMemory:
 
 
 class ShortTermMemory:
-    """Ephemeral per-group recent raw messages. Not persisted here."""
+    """Ephemeral raw chat memory. Never writes back to main dialogue."""
 
-    def __init__(self, maxlen: int = 30):
+    def __init__(self, maxlen: int = 50):
         self.maxlen = maxlen
         self._store: dict[str, list[str]] = {}
 

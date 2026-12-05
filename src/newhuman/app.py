@@ -5,58 +5,95 @@ from newhuman.context.state import StateDerivator
 from newhuman.domain.events import EventKind
 from newhuman.llm.openai_client import OpenAIClient
 from newhuman.main.simulator import Extractor, Simulator
-from newhuman.memory.embedding import EmbeddingMemory
 from newhuman.memory.retriever import Retriever
 from newhuman.memory.store import CorrectionMemory, OwnFinalMemory, ShortTermMemory
 from newhuman.persona.manager import PersonaManager
 from newhuman.post.gate import PostGate
+from newhuman.prompts.templates import EDIT_SYSTEM, render_persona
 from newhuman.publish.publisher import Publisher
 from newhuman.runtime.group_runtime import GroupRuntime
 from newhuman.runtime.registry import RuntimeRegistry
-from newhuman.store.db import make_engine
+from newhuman.runtime.router import Router
+from newhuman.security.injection import injection_score
+from newhuman.security.manager import SecurityManager, SecurityPolicy
+from newhuman.settings import Settings
 from newhuman.store.repositories.repository import Repository
 
 
 class App:
-    def __init__(self, settings):
+    def __init__(self, settings: Settings, sender=None):
         self.settings = settings
-        self.engine, self.Session = make_engine(settings.db_path)
+        self.repository = Repository(settings.state_path)
         self.client = OpenAIClient(settings)
-        self.embedding = None
-        try:
-            import chromadb
-
-            chroma = chromadb.PersistentClient(path=settings.chroma_path)
-            self.embedding = EmbeddingMemory(chroma)
-        except Exception:
-            self.embedding = None
-
+        self.sender = sender
         self.short = ShortTermMemory()
         self.registry = RuntimeRegistry(self.build_runtime)
+        self.router = Router()
+        self.security = SecurityManager(
+            self.repository,
+            SecurityPolicy(
+                enabled=True,
+                public_warning=True,
+                window_seconds=1800,
+            ),
+        )
 
     def build_runtime(self, group_id: str) -> GroupRuntime:
-        session = self.Session()
-        repo = Repository(session)
+        repo = self.repository
         own = OwnFinalMemory(repo)
         corrections = CorrectionMemory(repo)
-        retriever = Retriever(own, corrections, self.short, self.embedding)
+        retriever = Retriever(own, corrections, self.short)
+        sender = self.sender
+        if sender is None:
+            from newhuman.protocols.print_sender import PrintSender
+
+            sender = PrintSender()
         return GroupRuntime(
             group_id=group_id,
             repository=repo,
-            persona_manager=PersonaManager(repo),
             simulator=Simulator(self.client, self.settings),
             extractor=Extractor(),
             post_gate=PostGate(self.client, self.settings),
-            publisher=Publisher(PrintSender(), repo, own, self.embedding, self.client),
+            publisher=Publisher(sender, repo, own),
             retriever=retriever,
             context_assembler=ContextAssembler(),
             state_derivator=StateDerivator(),
             short_memory=self.short,
+            security=self.security,
         )
 
-    def handle_event(self, event: GroupEvent):
+    def handle_text(self, text: str, group_id: str = "default", sender_id: str = "operator", metadata=None):
+        event = self.router.parse(text, group_id, sender_id, metadata)
+        return self.handle_event(event)
+
+    def handle_event(self, event):
         if event.kind == EventKind.EDIT_COMMAND:
-            if not event.metadata.get("authorized"):
-                return None
-            return self.registry.get(event.group_id).handle_edit(event.text, event.sender_id)
+            provided = event.metadata.get("provided_password", "")
+            if not self.settings.edit_password or provided != self.settings.edit_password:
+                return "EDIT_REFUSED: bad password"
+
+            body = event.text.strip()
+            if body.startswith("unblock") or body.startswith("解除"):
+                parts = body.split()
+                if len(parts) >= 2:
+                    self.security.unblock(event.group_id, parts[-1])
+                    return "SECURITY_UNBLOCKED"
+
+            history = self.repository.main_dialogue(event.group_id, limit=50)
+            reply = self.client.chat(
+                model=self.settings.edit_model,
+                system=EDIT_SYSTEM,
+                user="\n".join(f"{h['role']}: {h['text']}" for h in history)
+                + f"\noperator: {body}",
+                temperature=0.7,
+            )
+            self.repository.append_main_dialogue(event.group_id, "operator", body)
+            self.repository.append_main_dialogue(event.group_id, "assistant", reply)
+            return reply
+
+        if event.kind == EventKind.CHAT_MODE:
+            return self.registry.get(event.group_id).handle_group_message(
+                event, simulate_text=event.text
+            )
+
         return self.registry.get(event.group_id).handle_group_message(event)

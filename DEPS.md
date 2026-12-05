@@ -1,39 +1,35 @@
 # NewHuman Dependency Strategy
 
-**Version:** deps-v0.3  
+**Version:** deps-v0.4  
 **Date:** 2026-12-05  
-**Status:** framework-grade simplification
+**Status:** final framework-grade simplification
 
 ---
 
 ## 1. Principle
 
-Use mature SDKs and avoid handwritten infrastructure.
+Use mature SDKs only where they replace real infrastructure work.  
+Keep NewHuman-specific logic explicit and small.
 
-NewHuman is not a production distributed system. It is a framework-level bot project comparable in scope to existing Chinese IM bot frameworks. It should be simple enough to run locally or on a small server, but clean enough to avoid the "grass-roots framework" problem.
-
-Use:
+Local repository holds only:
 
 ```text
-mature SDKs for infrastructure
-plain Python for NewHuman-specific semantics
-CI for tests and artifacts
+code
+docs
+config
+tests
+small resources
 ```
 
-Do not build a custom ecosystem around the project.
+No dependencies, no virtualenv, no build outputs, no PDFs, no caches.
 
 ---
 
-## 2. Runtime dependencies
-
-### Minimal core
+## 2. Core dependencies
 
 ```text
 openai
 pydantic
-pydantic-settings
-PyYAML
-sqlalchemy
 nonebot2
 nonebot-adapter-onebot
 typer
@@ -43,12 +39,9 @@ typer
 
 | Library | Role |
 |---|---|
-| openai | OpenAI-compatible chat and embeddings |
-| pydantic | schema and validation |
-| pydantic-settings | settings model |
-| PyYAML | group config |
-| sqlalchemy | SQLite persistence |
-| nonebot2 | mature QQ v11 bot runtime |
+| openai | OpenAI-compatible chat API |
+| pydantic | domain models and validation |
+| nonebot2 | mature QQ v11 event runtime |
 | nonebot-adapter-onebot | OneBot v11 protocol adapter |
 | typer | CLI |
 
@@ -58,85 +51,53 @@ typer
 
 ```text
 qq-botpy              QQ official protocol
-chromadb              optional embedding memory
-fastapi + uvicorn     optional WebUI
-pytest + pytest-asyncio  CI tests
+web                   FastAPI + uvicorn
+dev                   pytest + pytest-asyncio
 ```
 
-No dependency is required for the first closed-loop M1 except the core list.
+Chroma is no longer part of the default design.  
+If embedding memory is added later, add it as an optional plugin, not as core.
 
 ---
 
-## 4. Database
+## 4. Storage
 
-Use:
-
-```text
-SQLite + SQLAlchemy
-```
-
-Do not introduce for first version:
+Default storage:
 
 ```text
-alembic
-aiosqlite
-redis
-celery
+JSON file
 ```
 
 Reason:
 
-- SQLite is enough for framework-level use.
-- Alembic and aiosqlite add complexity without visible benefit at this stage.
-- SQLAlchemy `create_all` is sufficient for a young framework.
+```text
+enough for a personal framework
+easy to inspect
+easy to backup
+no migration tool
+no database server
+```
+
+No SQLAlchemy, no Alembic, no Redis.
 
 ---
 
-## 5. Vector memory
+## 5. Protocol
 
-Vector memory is optional.
-
-Default:
+Use mature protocol SDKs.
 
 ```text
-No vector database.
+OneBot v11 default: nonebot2 + nonebot-adapter-onebot
+QQ official optional: qq-botpy
 ```
 
-When needed:
-
-```text
-chromadb
-```
-
-Chroma is optional because it has heavier native dependencies. It should not block the base framework.
+Do not handwrite protocol transport.
 
 ---
 
-## 6. Protocol
+## 6. WebUI
 
-Use mature SDKs.
-
-### QQ v11
-
-```text
-nonebot2 + nonebot-adapter-onebot
-```
-
-### QQ official
-
-```text
-qq-botpy
-```
-
-Do not handwrite WebSocket, event schemas, or message segment parsing unless the official SDK forces it.
-
----
-
-## 7. WebUI
-
-Optional and late.
-
-When implemented:
+Optional:
 
 ```text
 fastapi + uvicorn
@@ -144,45 +105,28 @@ native JS
 Tailwind style
 ```
 
-No React/Vue first.
-
----
-
-## 8. CI
-
-All tests and PDF generation run in CI.
-
-- Dependency resolution: `uv`
-- Tests: `pytest`
-- PDF: pandoc + LaTeX
-- Local repo holds only source, docs, config, tests, and small resources.
-
----
-
-## 9. Final shortlist
-
-Core:
+WebUI manages:
 
 ```text
-openai
-pydantic
-pydantic-settings
-PyYAML
-sqlalchemy
-nonebot2
-nonebot-adapter-onebot
-typer
+security filter list
+locked accounts
+group overview
+post decisions
+main dialogue for editing
 ```
 
-Optional:
+It is not required for the core loop.
+
+---
+
+## 7. CI
+
+All execution happens in CI:
 
 ```text
-qq-botpy
-chromadb
-fastapi
-uvicorn
+uv sync
 pytest
-pytest-asyncio
+pandoc PDF build
 ```
 
-Everything else waits.
+Local environment only stores source.

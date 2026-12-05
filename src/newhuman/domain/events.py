@@ -46,9 +46,16 @@ class PostResult(BaseModel):
     decision: Decision
     final_text: str | None = None
     reason: str | None = None
+    category: str = "normal"
+    test_feedback: str | None = None
+    repair_type: str | None = None
     candidate_id: str | None = None
     group_id: str = ""
     created_at: int = Field(default_factory=now_ts)
+
+    @classmethod
+    def refuse_reason(cls, reason: str, group_id: str = "", category: str = "quality") -> "PostResult":
+        return cls(decision=Decision.REFUSE, reason=reason, category=category, group_id=group_id)
 
 
 class PublishedMessage(BaseModel):

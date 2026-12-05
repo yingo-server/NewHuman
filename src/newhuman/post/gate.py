@@ -7,43 +7,53 @@ from newhuman.settings import Settings
 
 
 class PostGate:
-    """Independent publication auditor. It can only PASS or REFUSE."""
+    """Independent publication observer. It repairs quality issues and decides PASS/REFUSE."""
 
     def __init__(self, client: OpenAIClient, settings: Settings):
         self.client = client
         self.settings = settings
 
     def audit(self, candidate: Candidate, audit_context: str) -> PostResult:
-        user = audit_context + "\n\nReturn exactly one line: PASS <text> or REFUSE <reason>."
         raw = self.client.chat(
             model=self.settings.post_model,
             system=POST_SYSTEM,
-            user=user,
-            temperature=0.2,
+            user=audit_context + "\n\nReturn exactly one line.",
+            temperature=0.1,
         ).strip()
         return self._parse(raw, candidate)
 
     def _parse(self, raw: str, candidate: Candidate) -> PostResult:
         if raw.startswith("PASS"):
-            text = raw[4:].strip()
-            if not text:
-                text = candidate.text
+            text = raw[4:].strip() or candidate.text
+            repair = "repair" if text != candidate.text else None
             return PostResult(
                 decision=Decision.PASS,
                 final_text=text,
+                repair_type=repair,
                 candidate_id=candidate.id,
                 group_id=candidate.group_id,
             )
         if raw.startswith("REFUSE"):
+            body = raw[6:].strip()
+            category, sep, reason = body.partition(":")
+            if not sep:
+                category, reason = "quality", body
+            category = category.strip() or "quality"
+            test_feedback = None
+            if category == "identity":
+                test_feedback = "测试反馈：上次模拟出现核心人格偏离，已阻断或未采纳。若需改变，请在编辑模式说明。"
             return PostResult(
                 decision=Decision.REFUSE,
-                reason=raw[6:].strip(),
+                reason=reason.strip(),
+                category=category,
+                test_feedback=test_feedback,
                 candidate_id=candidate.id,
                 group_id=candidate.group_id,
             )
         return PostResult(
             decision=Decision.REFUSE,
             reason=f"invalid post output: {raw[:120]}",
+            category="quality",
             candidate_id=candidate.id,
             group_id=candidate.group_id,
         )

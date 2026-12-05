@@ -3,7 +3,6 @@ from __future__ import annotations
 import typer
 from newhuman.app import App
 from newhuman.logging import setup_logging
-from newhuman.runtime.router import Router
 from newhuman.settings import Settings
 
 app = typer.Typer()
@@ -11,23 +10,27 @@ app = typer.Typer()
 
 @app.command()
 def local(
-    group_id: str = "test-group",
-    sender: str = "tester",
     text: str = "你好",
-    api_key: str = "",
-    base_url: str = "https://api.openai.com/v1",
+    group_id: str = "local",
+    sender: str = "operator",
 ):
     setup_logging()
-    settings = Settings(openai_api_key=api_key, openai_base_url=base_url)
+    settings = Settings.from_env()
     application = App(settings)
-    event = Router().parse(text, group_id, sender)
-    result = application.handle_event(event)
-    typer.echo(result.model_dump_json() if result else "no result")
+    result = application.handle_text(text, group_id=group_id, sender_id=sender)
+    typer.echo(result.model_dump_json(ensure_ascii=False, indent=2) if hasattr(result, "model_dump_json") else str(result))
+
+
+@app.command()
+def web():
+    import uvicorn
+
+    uvicorn.run("newhuman.web_server:app", host="0.0.0.0", port=8765)
 
 
 @app.command()
 def check():
-    typer.echo("newhuman skeleton ok")
+    typer.echo("newhuman ok")
 
 
 if __name__ == "__main__":

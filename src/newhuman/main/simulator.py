@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-from newhuman.domain.events import Candidate, GroupEvent
 from newhuman.llm.openai_client import OpenAIClient
 from newhuman.prompts.templates import MAIN_SYSTEM
 from newhuman.settings import Settings
@@ -13,12 +12,11 @@ class Simulator:
         self.client = client
         self.settings = settings
 
-    def generate(self, context: str, event: GroupEvent) -> str:
-        user = context + "\n\nGenerate the simulation now."
+    def generate(self, context: str) -> str:
         return self.client.chat(
             model=self.settings.main_model,
             system=MAIN_SYSTEM,
-            user=user,
+            user=context,
             temperature=0.9,
         )
 
@@ -26,7 +24,10 @@ class Simulator:
 class Extractor:
     """Deterministic extraction from simulated material."""
 
-    def extract(self, raw: str, event: GroupEvent) -> Candidate | None:
+    @staticmethod
+    def extract(raw: str, group_id: str):
+        from newhuman.domain.events import Candidate
+
         line = None
         for raw_line in raw.splitlines():
             stripped = raw_line.strip()
@@ -37,4 +38,4 @@ class Extractor:
         for forbidden in ("【", "↳", "本次模拟", "注入参数", "心情：", "耐心："):
             if forbidden in line:
                 return None
-        return Candidate(group_id=event.group_id, text=line, raw_draft=raw, source_event=event)
+        return Candidate(group_id=group_id, text=line, raw_draft=raw)
