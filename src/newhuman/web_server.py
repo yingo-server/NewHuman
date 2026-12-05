@@ -10,7 +10,7 @@ from newhuman.web_admin import WebAdmin
 app = FastAPI(title="NewHuman Admin")
 settings = Settings.from_env()
 application = App(settings)
-admin = WebAdmin(application.repository, application.security, settings)
+admin = WebAdmin(application.repository, application.security, settings, application)
 
 
 @app.get("/api/overview")
@@ -25,7 +25,12 @@ def group(group_id: str):
 
 @app.post("/api/unblock")
 def unblock(group_id: str, user_id: str):
-    return admin.unblock(group_id, user_id)
+    return {"ok": admin.unblock(group_id, user_id)}
+
+
+@app.post("/api/simulate")
+def simulate(group_id: str, text: str, sender_id: str = "web-admin"):
+    return admin.simulate(text, group_id, sender_id)
 
 
 @app.get("/")

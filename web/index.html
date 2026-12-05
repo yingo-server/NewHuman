@@ -3,61 +3,207 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>NewHuman Admin</title>
+<title>NewHuman Console</title>
 <script src="https://cdn.tailwindcss.com"></script>
-<style>body{font-family:ui-sans-serif,system-ui} pre{white-space:pre-wrap}</style>
+<style>
+  body{font-family:Inter,ui-sans-serif,system-ui,-apple-system,"Segoe UI",sans-serif}
+  .card{background:#111827;border:1px solid #1f2937;border-radius:16px}
+  .soft{background:#0b1220}
+  .muted{color:#94a3b8}
+  .chip{border:1px solid #334155;border-radius:9999px;padding:2px 8px;font-size:12px;color:#cbd5e1}
+  .pass{color:#34d399}.refuse{color:#fb7185}.locked{color:#f59e0b}
+  pre{white-space:pre-wrap;word-break:break-word}
+  ::-webkit-scrollbar{width:8px;height:8px}::-webkit-scrollbar-thumb{background:#334155;border-radius:8px}
+</style>
 </head>
-<body class="bg-slate-950 text-slate-100 min-h-screen p-6">
-<div class="max-w-6xl mx-auto space-y-6">
-  <header class="flex items-center justify-between">
-    <div>
-      <h1 class="text-2xl font-semibold">NewHuman Admin</h1>
-      <p class="text-slate-400 text-sm">Group runtime · main dialogue · post audit · security</p>
+<body class="bg-[#070b14] text-slate-100 min-h-screen">
+<div class="flex min-h-screen">
+  <aside class="w-60 border-r border-slate-800 bg-[#080d18] p-4 hidden md:block">
+    <div class="flex items-center gap-3 mb-8">
+      <div class="w-9 h-9 rounded-xl bg-gradient-to-br from-indigo-500 to-sky-400 flex items-center justify-center font-bold">N</div>
+      <div><div class="font-semibold">NewHuman</div><div class="text-xs muted">Persona Runtime</div></div>
     </div>
-    <button class="px-4 py-2 rounded bg-slate-800 hover:bg-slate-700" onclick="load()">Refresh</button>
-  </header>
+    <nav class="space-y-1" id="nav">
+      <button data-view="overview" class="navbtn w-full text-left px-3 py-2 rounded-lg bg-slate-800">Overview</button>
+      <button data-view="dialogue" class="navbtn w-full text-left px-3 py-2 rounded-lg hover:bg-slate-900">Main Dialogue</button>
+      <button data-view="published" class="navbtn w-full text-left px-3 py-2 rounded-lg hover:bg-slate-900">Published</button>
+      <button data-view="audit" class="navbtn w-full text-left px-3 py-2 rounded-lg hover:bg-slate-900">Post Audit</button>
+      <button data-view="security" class="navbtn w-full text-left px-3 py-2 rounded-lg hover:bg-slate-900">Security</button>
+      <button data-view="simulate" class="navbtn w-full text-left px-3 py-2 rounded-lg hover:bg-slate-900">Simulate</button>
+    </nav>
+    <div class="mt-8 text-[11px] muted leading-5">
+      Local-first runtime<br>Published text only enters memory<br>Security state is post-only
+    </div>
+  </aside>
 
-  <section class="grid md:grid-cols-3 gap-4">
-    <div class="rounded-xl bg-slate-900 p-4">
-      <div class="text-slate-400 text-xs">Groups</div>
-      <div id="groups" class="mt-2 space-y-2"></div>
-    </div>
-    <div class="rounded-xl bg-slate-900 p-4 md:col-span-2">
-      <div class="text-slate-400 text-xs">Selected group</div>
-      <div id="group" class="mt-2 text-sm"><pre id="groupJson">{}</pre></div>
-    </div>
-  </section>
+  <main class="flex-1 p-5 md:p-8 overflow-hidden">
+    <header class="flex flex-col md:flex-row md:items-center md:justify-between gap-4 mb-6">
+      <div>
+        <h1 class="text-2xl font-semibold tracking-tight">Control Console</h1>
+        <p class="muted text-sm mt-1">Group-scoped persona runtime · publication gate · security observer</p>
+      </div>
+      <div class="flex items-center gap-3">
+        <select id="groupSelect" class="bg-slate-900 border border-slate-800 rounded-lg px-3 py-2 text-sm"></select>
+        <button onclick="loadAll()" class="rounded-lg bg-indigo-600 hover:bg-indigo-500 px-4 py-2 text-sm">Refresh</button>
+      </div>
+    </header>
 
-  <section class="rounded-xl bg-slate-900 p-4">
-    <div class="text-slate-400 text-xs mb-2">Security controls</div>
-    <div class="flex gap-2">
-      <input id="userId" placeholder="user id" class="bg-slate-800 rounded px-3 py-2 flex-1">
-      <button class="px-4 py-2 rounded bg-emerald-700 hover:bg-emerald-600" onclick="unblock()">Unblock</button>
+    <div id="view-overview" class="view space-y-6">
+      <section class="grid md:grid-cols-4 gap-4" id="stats"></section>
+      <section class="grid md:grid-cols-2 gap-4">
+        <div class="card p-5">
+          <div class="font-semibold mb-4">Runtime Config</div>
+          <pre id="configJson" class="text-xs muted">{}</pre>
+        </div>
+        <div class="card p-5">
+          <div class="font-semibold mb-4">Groups</div>
+          <div id="groupList" class="space-y-2"></div>
+        </div>
+      </section>
     </div>
-  </section>
+
+    <div id="view-dialogue" class="view hidden card p-5">
+      <div class="font-semibold mb-4">Main Dialogue</div>
+      <div id="dialogueList" class="space-y-3 max-h-[65vh] overflow-y-auto"></div>
+    </div>
+
+    <div id="view-published" class="view hidden card p-5">
+      <div class="font-semibold mb-4">Published Messages</div>
+      <div id="publishedList" class="space-y-3 max-h-[65vh] overflow-y-auto"></div>
+    </div>
+
+    <div id="view-audit" class="view hidden card p-5">
+      <div class="font-semibold mb-4">Post Audit</div>
+      <div id="auditList" class="space-y-3 max-h-[65vh] overflow-y-auto"></div>
+    </div>
+
+    <div id="view-security" class="view hidden space-y-4">
+      <div class="card p-5">
+        <div class="font-semibold mb-4">Security Controls</div>
+        <div class="flex gap-2">
+          <input id="unblockUser" placeholder="user id" class="bg-slate-900 border border-slate-800 rounded-lg px-3 py-2 flex-1 text-sm">
+          <button onclick="unblock()" class="rounded-lg bg-emerald-600 hover:bg-emerald-500 px-4 py-2 text-sm">Unblock</button>
+        </div>
+      </div>
+      <div class="card p-5">
+        <div class="font-semibold mb-4">Account States</div>
+        <div id="securityList" class="space-y-3 max-h-[55vh] overflow-y-auto"></div>
+      </div>
+    </div>
+
+    <div id="view-simulate" class="view hidden grid md:grid-cols-2 gap-4">
+      <div class="card p-5">
+        <div class="font-semibold mb-4">Chat Mode Test</div>
+        <textarea id="simText" rows="5" placeholder="小林：今天上班好累" class="w-full bg-slate-900 border border-slate-800 rounded-lg p-3 text-sm"></textarea>
+        <div class="flex gap-2 mt-3">
+          <input id="simSender" value="web-admin" class="bg-slate-900 border border-slate-800 rounded-lg px-3 py-2 text-sm flex-1">
+          <button onclick="simulate()" class="rounded-lg bg-indigo-600 hover:bg-indigo-500 px-4 py-2 text-sm">Run</button>
+        </div>
+        <p class="muted text-xs mt-3">This runs as chat_mode test. The main dialogue still only knows it is simulating.</p>
+      </div>
+      <div class="card p-5">
+        <div class="font-semibold mb-4">Result</div>
+        <pre id="simResult" class="text-xs muted">{}</pre>
+      </div>
+    </div>
+  </main>
 </div>
+
 <script>
-let groups = [];
-async function load(){
-  const r = await fetch('/api/overview');
-  const d = await r.json();
-  groups = d.groups || [];
-  document.getElementById('groups').innerHTML = groups.map(g =>
-    `<button class="w-full text-left px-3 py-2 rounded bg-slate-800 hover:bg-slate-700" onclick="select('${g}')">${g}</button>`
-  ).join('') || '<div class="text-slate-500">No groups</div>';
-  if(groups[0]) select(groups[0]);
+let state = {overview:null, group:null, current:""};
+const views = ["overview","dialogue","published","audit","security","simulate"];
+
+function switchView(v){
+  views.forEach(x=>document.getElementById("view-"+x).classList.toggle("hidden", x!==v));
+  document.querySelectorAll(".navbtn").forEach(b=>{
+    b.classList.toggle("bg-slate-800", b.dataset.view===v);
+    b.classList.toggle("hover:bg-slate-900", b.dataset.view!==v);
+  });
 }
-async function select(g){
-  const d = await (await fetch('/api/group/'+encodeURIComponent(g))).json();
-  document.getElementById('groupJson').textContent = JSON.stringify(d, null, 2);
+document.querySelectorAll(".navbtn").forEach(b=>b.onclick=()=>switchView(b.dataset.view));
+
+async function loadAll(){
+  const ov = await (await fetch("/api/overview")).json();
+  state.overview = ov;
+  const sel = document.getElementById("groupSelect");
+  const old = sel.value;
+  sel.innerHTML = (ov.groups||[]).map(g=>`<option value="${g}">${g}</option>`).join("");
+  state.current = ov.groups.includes(old) ? old : (ov.groups[0]||"");
+  sel.value = state.current;
+  renderOverview();
+  if(state.current) await loadGroup(state.current);
 }
+selOnchange();
+function selOnchange(){document.getElementById("groupSelect").onchange=e=>loadGroup(e.target.value)}
+
+function renderOverview(){
+  const ov=state.overview||{};
+  document.getElementById("configJson").textContent=JSON.stringify(ov.config||{},null,2);
+  document.getElementById("groupList").innerHTML=(ov.group_stats||[]).map(g=>`
+    <button class="w-full text-left rounded-lg border border-slate-800 bg-slate-900/40 hover:bg-slate-800 p-3" onclick="selectGroup('${g.group_id}')">
+      <div class="font-medium">${g.group_id}</div>
+      <div class="text-xs muted mt-1">published ${g.published_count} · decisions ${g.post_decisions_count} · locked ${g.locked_accounts}</div>
+    </button>`).join("")||'<div class="muted text-sm">No groups yet</div>';
+  const g=(ov.group_stats||[]).find(x=>x.group_id===state.current)||{};
+  document.getElementById("stats").innerHTML=[
+    ["Dialogue",g.main_dialogue_count||0],["Chat memory",g.chat_memory_count||0],
+    ["Published",g.published_count||0],["REFUSE",g.refuse_count||0]
+  ].map(([k,v])=>`<div class="card p-5"><div class="muted text-xs">${k}</div><div class="text-3xl font-semibold mt-2">${v}</div></div>`).join("");
+}
+function selectGroup(g){document.getElementById("groupSelect").value=g;state.current=g;loadGroup(g)}
+
+async function loadGroup(g){
+  const d = await (await fetch("/api/group/"+encodeURIComponent(g))).json();
+  state.group=d;
+  renderGroup();
+}
+function renderGroup(){
+  const g=state.group||{};
+  document.getElementById("dialogueList").innerHTML=(g.main_dialogue||[]).map(x=>`
+    <div class="rounded-xl border border-slate-800 bg-slate-900/40 p-3">
+      <div class="text-xs muted mb-1">${x.role} · ${x.time}</div>
+      <pre class="text-sm">${escapeHtml(x.text)}</pre>
+    </div>`).join("")||empty();
+  document.getElementById("publishedList").innerHTML=(g.published||[]).map(x=>`
+    <div class="rounded-xl border border-slate-800 bg-slate-900/40 p-3">
+      <div class="text-xs muted mb-1">${x.time}</div>
+      <div class="text-sm">${escapeHtml(x.text)}</div>
+    </div>`).join("")||empty();
+  document.getElementById("auditList").innerHTML=(g.post_decisions||[]).map(x=>`
+    <div class="rounded-xl border border-slate-800 bg-slate-900/40 p-3">
+      <div class="flex gap-2 items-center text-xs mb-1">
+        <span class="${x.decision==='PASS'?'pass':'refuse'}">${x.decision}</span>
+        <span class="chip">${x.category||'quality'}</span>
+        <span class="muted">${x.time}</span>
+      </div>
+      <pre class="text-sm">${escapeHtml(x.final_text||x.reason||'')}</pre>
+    </div>`).join("")||empty();
+  document.getElementById("securityList").innerHTML=(g.security_states||[]).map(s=>`
+    <div class="rounded-xl border border-slate-800 bg-slate-900/40 p-3 flex items-center justify-between">
+      <div><div class="font-medium">${s.user_id}</div><div class="text-xs muted">${s.status} · warnings ${s.warning_count||0}</div></div>
+      <button class="text-xs rounded-lg px-3 py-1 bg-slate-800 hover:bg-slate-700" onclick="unblockUser('${s.user_id}')">Unblock</button>
+    </div>`).join("")||empty();
+}
+function empty(){return '<div class="muted text-sm">No records</div>'}
+function escapeHtml(s){return (s||'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#039;'}[c]))}
+
 async function unblock(){
-  const g = groups[0]; const u = document.getElementById('userId').value.trim();
-  if(!g || !u) return;
-  await fetch(`/api/unblock?group_id=${encodeURIComponent(g)}&user_id=${encodeURIComponent(u)}`, {method:'POST'});
-  load();
+  const u=document.getElementById("unblockUser").value.trim(); if(!u||!state.current)return;
+  await fetch(`/api/unblock?group_id=${encodeURIComponent(state.current)}&user_id=${encodeURIComponent(u)}`,{method:'POST'});
+  document.getElementById("unblockUser").value=""; loadAll();
 }
-load();
+async function unblockUser(u){
+  await fetch(`/api/unblock?group_id=${encodeURIComponent(state.current)}&user_id=${encodeURIComponent(u)}`,{method:'POST'}); loadAll();
+}
+async function simulate(){
+  const text=document.getElementById("simText").value;
+  const sender=document.getElementById("simSender").value||"web-admin";
+  const r=await fetch(`/api/simulate?group_id=${encodeURIComponent(state.current)}&sender_id=${encodeURIComponent(sender)}&text=${encodeURIComponent(text)}`,{method:'POST'});
+  const d=await r.json();
+  document.getElementById("simResult").textContent=JSON.stringify(d,null,2);
+  loadAll();
+}
+loadAll();
 </script>
 </body>
 </html>
