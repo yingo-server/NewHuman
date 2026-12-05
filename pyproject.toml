@@ -5,7 +5,7 @@ package = false
 name = "newhuman"
 version = "0.1.0"
 description = "Group-scoped persona runtime with an independent publication gate"
-requires-python = ">=3.11"
+requires-python = ">=3.10"
 dependencies = [
   "openai>=1.0",
   "pydantic>=2.0",
