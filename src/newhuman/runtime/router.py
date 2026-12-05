@@ -34,7 +34,7 @@ class Router:
         password = match.group("password")
 
         if name == "chat_mode":
-            meta.update({"prefix": "chat_mode"})
+            meta.update({"prefix": "chat_mode", "mentioned_bot": bool(meta.get("mentioned_bot", False))})
             return GroupEvent(
                 kind=EventKind.CHAT_MODE,
                 group_id=group_id,
@@ -48,6 +48,7 @@ class Router:
                 {
                     "prefix": "sys_edit",
                     "provided_password": password or "",
+                    "mentioned_bot": bool(meta.get("mentioned_bot", False)),
                 }
             )
             return GroupEvent(
