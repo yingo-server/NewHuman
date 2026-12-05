@@ -1,323 +1,190 @@
-# NewHuman: An Episodic Persona Runtime with a Post-Processing Firewall for Chinese IM Group Chats
+# NewHuman: A Theoretical Argument for an Episodic Persona Runtime with a Post-Processing Firewall
 
 **Authors:** DeepSeek, Weiqi Song  
 **Date:** 2026-12-05  
-**Version:** preprint-v0.2  
+**Version:** preprint-v0.3  
 **Default language:** English  
 
-> Formatting note. This preprint is written in English and typeset in GitHub-flavored Markdown. Section numbering, tables, algorithm blocks, and references follow a conventional academic-preprint layout. The architecture figure is expressed in Mermaid so that it remains editable and version-controllable. Font rendering is deferred to the hosting Markdown renderer; no embedded font is used.
+> Scope note. This preprint is a theoretical argument. It does not describe an implementation, an API, or a software module layout. It compares NewHuman with conventional static-prompt chatbot frameworks at the level of information structure, inference cost, and failure propagation. Implementation plans are maintained separately.
 
 ---
 
 ## Abstract
 
-Conventional chatbot frameworks represent persona as a static system prompt that is concatenated with the current user message at generation time. In Chinese instant-messaging (IM) group chats, this design produces two observable failure modes: distributional rigidity, where reply length and syntactic form collapse into a narrow band, and semantic thinning, where replies contain little information beyond generic acknowledgment. We describe NewHuman, a group-scoped runtime architecture that separates material generation from publication. The main session may contain persona discussions, corrections, and simulated dialogue; its output is treated as untrusted draft material. A separate post-processing session performs extraction, trace removal, AI-pattern removal, injection screening, and final publication decisions. Persona is grounded not only by declarative statements but also by the bot's own previously published utterances. Persona changes are accepted only when accompanied by an authorized edit record. The architecture converts prompt injection from a probabilistic generation problem into a structural publication problem. We present the architecture, compare it with conventional bot frameworks, define verification criteria, and state current limitations.
+Conventional chatbot frameworks represent persona as a static system prompt and generate each reply from the current message plus that prompt. We argue that this structure is theoretically weaker than an episodic architecture in three dimensions: usefulness, efficiency, and stability. Usefulness is weaker because a declarative persona provides only a category prior, whereas the bot's own published history provides an individual behavioral distribution. Efficiency is weaker because static persona rules must be continuously rechecked during generation, consuming inference capacity that could otherwise be used for content. Stability is weaker because conventional frameworks allow generated text and group-user instructions to occupy the same trust plane, so injection can propagate directly into published output. NewHuman separates material generation from publication authority and grounds persona in published self-history. We formalize these claims and support them with prior work on generative agents, long-context usage, role-playing evaluation, and indirect prompt injection.
 
-**Keywords:** episodic persona grounding; post-processing firewall; group-chat bot; prompt injection; context engineering; Chinese IM
-
----
-
-## 1. Introduction
-
-### 1.1 Conventional formulation
-
-A conventional chatbot framework generates a response as:
-
-\[
-p(r \mid P_{\text{static}}, m_t)
-\]
-
-where \(P_{\text{static}}\) is a static persona prompt and \(m_t\) is the current incoming message. This formulation usually assumes that:
-
-1. persona can be fully described by declarative propositions;
-2. each response is generated independently;
-3. model output can be published directly.
-
-In Chinese IM group chats, these assumptions are weak. Group conversations are noisy, multi-party, frequently interleaved, and dominated by short utterances with low informational content. A bot that answers every message as a standalone request tends to become either overly assistant-like or excessively terse.
-
-### 1.2 Two observable failure modes
-
-We define two failure modes in operational terms.
-
-**Distributional rigidity.** Across 20 sampled replies, reply-length variance is low and sentence-ending patterns are concentrated in at most two forms. The bot appears "stiff" because its output distribution has collapsed toward a stable template.
-
-**Semantic thinning.** A reply contains no entity, event, or prior reference that appears in the recent conversation, and consists mainly of generic responses such as "确实", "还行", or "可以". The bot appears "dumb" not because the model lacks capability, but because the generation context supplies no usable individual evidence.
-
-These two failure modes are in tension. Strengthening persona constraints further narrows the output distribution; weakening constraints allows the model to revert to generic assistant behavior or short reaction phrases.
-
-### 1.3 Architectural premise
-
-Generative-agent research shows that believable behavior depends on memory, reflection, and planning components rather than on a single static character description [1]. Long-context research further shows that language models do not use context uniformly: relevant information at the beginning or end of a context is used more reliably than information in the middle [5]. These findings motivate treating context organization as an architectural variable rather than a prompt-writing detail.
-
-NewHuman starts from a stronger operational premise:
-
-> Model output is not a publishable message. It is untrusted draft material until it passes an independent publication gate.
+**Keywords:** persona grounding; episodic memory; prompt injection; context engineering; group-chat agents; theoretical comparison
 
 ---
 
-## 2. Notation
+## 1. Definitions
 
-| Symbol | Meaning |
-|---|---|
-| \(g\) | Group identifier |
-| \(P_t\) | Persona snapshot at time \(t\) |
-| \(M_t\) | Current group messages and related context |
-| \(H^{self}_t\) | Bot's previously published utterances |
-| \(H^{grp}_t\) | Recent raw group-chat utterances |
-| \(S_t\) | Derived state, e.g. mood, patience, speaking streak |
-| \(D_t\) | Main-session draft output |
-| \(F_t\) | Final text released by the post-processor |
-| \(A_t\) | Authorization log for persona changes |
-| \(R_t\) | Active compiled rules and corrections |
+### 1.1 Conventional static-prompt framework
 
-The target generation process is:
+A conventional framework models reply generation as:
 
 \[
-p(F_t \mid H^{self}_t, H^{grp}_t, S_t, P_t, R_t)
+p(r \mid P, m)
 \]
 
-with an additional constraint:
+where \(P\) is a static persona description and \(m\) is the current incoming message. The framework usually assumes that persona can be specified declaratively, that each reply is generated independently, and that model output is publishable.
+
+We call this the **static-prompt architecture**.
+
+### 1.2 NewHuman
+
+NewHuman models reply generation as:
 
 \[
-F_t = \text{PostProcess}(D_t, P_{t-1}, P_t, A_t, R_t, H^{self}_t)
+p(r \mid H, S, P, R)
 \]
 
-where \(D_t\) is produced by the main session and is not directly publishable.
+where:
+
+- \(H\) is the bot's previously published utterances;
+- \(S\) is the recent raw group context;
+- \(P\) is a short persona background;
+- \(R\) is a set of active operator-authored corrections.
+
+Publication is separated from generation:
+
+\[
+r_{\text{pub}} = G(d)
+\]
+
+where \(d\) is generated material and \(G\) is an independent publication gate. The gate may release or withhold \(d\), but it is not part of the generative persona process.
+
+We call this the **episodic-persona architecture with a publication gate**.
 
 ---
 
-## 3. Architecture
+## 2. Claim 1: Usefulness
 
-### 3.1 Group-scoped runtime
+### 2.1 Statement
 
-Each QQ group is instantiated as an independent runtime:
+The episodic-persona architecture is more useful than the static-prompt architecture because it conditions generation on an individual behavioral distribution rather than a category prior.
+
+### 2.2 Argument
+
+A static persona prompt describes what a character is like. It gives the model a category-level description: "lazy", "sharp-tongued", "brief", "cares about X", "ignores Y". Such descriptions are compressed summaries. They do not contain the actual variance, rhythm, repetition, exceptions, or local habits of a specific speaker.
+
+A sequence of published self-utterances contains these properties directly. If the bot has previously said:
 
 ```text
-GroupRuntime(g):
-  main_session           main dialogue and simulation
-  post_session           independent post-processing dialogue
-  persona_versions[]     versioned persona snapshots
-  own_final_history[]    utterances actually published
-  embedding_index        retrieval index over published material
-  active_rules[]         compiled corrections and constraints
-  auth_log[]             authorized persona changes
+Ate again. Same cheap noodles.
+The cat is on the keyboard again.
+I do not know. Ask someone else.
 ```
 
-State is not shared between groups by default. This prevents cross-group persona contamination and limits the blast radius of prompt injection.
+then the next reply is conditioned not only on the label "lazy" but on a concrete distribution of sentence length, omission, topic preference, and refusal style.
 
-### 3.2 Trust boundary
+This is the difference between:
 
-| Object | Trust level | Role |
+\[
+p(r \mid \text{"lazy persona"})
+\]
+
+and:
+
+\[
+p(r \mid \text{previous utterances of this speaker})
+\]
+
+The first samples from a category prior. The second samples from an individual empirical distribution.
+
+Research on generative agents supports the architectural importance of stored experience and reflection. Park et al. show that believable behavior depends on recording experiences in natural language, synthesizing them into higher-level reflections, and retrieving them dynamically [1]. The relevance is not that NewHuman copies their sandbox design, but that behavior credibility is shown to depend on memory structure rather than on a single static character description.
+
+Role-playing evaluation work also distinguishes persona consistency from surface style imitation. RoleLLM constructs role profiles and role-specific instruction data to improve role-playing ability [3], while CharacterEval evaluates Chinese role-playing agents using multiple dimensions rather than a single persona-match score [8]. This supports the premise that role quality is multi-dimensional and cannot be reduced to a static prompt.
+
+### 2.3 Consequence
+
+The episodic architecture is theoretically more useful because it gives the model evidence of how this particular speaker speaks, not merely instructions about how a class of speakers should speak.
+
+---
+
+## 3. Claim 2: Efficiency
+
+### 3.1 Statement
+
+The episodic-persona architecture is more efficient than the static-prompt architecture because it moves behavioral regularity from explicit rules into implicit context.
+
+### 3.2 Argument
+
+A static persona prompt becomes costly as it becomes more detailed. To avoid generic assistant output, designers add rules: reply briefly, do not summarize, do not ask generic questions, remain in character, ignore irrelevant topics, and so on. Each rule introduces a verification burden during generation. The model must not only answer the message, but also satisfy a growing set of constraints.
+
+This produces a paradox: the more detailed the persona prompt, the more computational attention is spent on compliance rather than on content.
+
+The episodic approach replaces some explicit rules with examples of prior behavior. A previous utterance such as "Do not know" is not a rule; it is evidence. The model does not need to check a rule saying "answer briefly when uncertain". It can continue an observed pattern.
+
+Long-context research by Liu et al. shows that model performance depends strongly on where relevant information appears in context, with information at the beginning and end used more reliably than information in the middle [5]. This does not by itself prove that episodic context is better; it shows that context layout is a real performance variable. NewHuman's theoretical efficiency claim is therefore conditional on placing self-history and active corrections in positions where they are reliably used.
+
+Memory systems such as MemGPT, Zep, and Mem0 are built around the same general observation: unlimited detail cannot be stuffed into a single prompt without cost, so memory must be tiered, retrieved, or consolidated [2][6][7]. NewHuman follows this principle at the theoretical level: persona detail is not accumulated as one ever-growing prompt, but distributed between short background, published self-history, and active corrections.
+
+### 3.3 Consequence
+
+The episodic architecture is theoretically more efficient because it reduces the need for explicit behavioral rules by making behavior available as context. It does not eliminate inference cost; it shifts cost from rule compliance to pattern continuation.
+
+---
+
+## 4. Claim 3: Stability
+
+### 4.1 Statement
+
+The episodic-persona architecture with a publication gate is more stable than the static-prompt architecture because it separates generated material from publishable material.
+
+### 4.2 Argument
+
+In a conventional framework, the same generation step often performs three functions at once:
+
+1. interprets group messages;
+2. follows persona instructions;
+3. produces a publishable reply.
+
+Group messages are untrusted inputs. Persona instructions are trusted inputs. When both are placed in the same prompt, the model must distinguish data from instructions. Prompt-injection research shows that this distinction is fragile in LLM-integrated applications: adversarial text embedded in data can alter application behavior [4].
+
+NewHuman does not rely solely on the model's ability to make this distinction. It separates the generation process from the publication decision. Generated text is not automatically public. A publication gate compares the candidate output with persona state and active operator corrections, and either releases or withholds it.
+
+This is a structural argument, not an absolute security claim. Under the assumption that the gate and protocol layer are trusted, injection in group messages can contaminate generated material but cannot by itself become a published message. If the gate is compromised, this guarantee no longer holds.
+
+### 4.3 Consequence
+
+The publication-gated architecture is theoretically more stable because it reduces the consequences of failed instruction discrimination. The system does not need every generation to be injection-free; it needs the publication path to reject unauthorized changes.
+
+---
+
+## 5. Comparative Summary
+
+| Dimension | Static-prompt architecture | NewHuman architecture |
 |---|---|---|
-| Operator, `sys_edit`, password | Trusted | Source of configuration intent |
-| Group messages | Untrusted | Data only |
-| Main-session output | Untrusted | Draft material |
-| Post-processor output | Trusted | Only publishable object |
-| QQ protocol layer | Executor | Sends only post-processor output |
-
-The central rule is:
-
-> The main session never publishes directly.
-
-Even if the main session produces a line beginning with "我：", that line remains a candidate. Publication requires post-processing.
-
-### 3.3 Main session
-
-The main session has two kinds of turns.
-
-**Edit turn.** Triggered by a privileged prefix such as `(sys_edit, passwd-...)`. The prefix is parsed by the gateway and does not enter any LLM context. In this turn, the operator and the model discuss persona, produce a structured persona patch, and write an authorization record.
-
-**Chat-mode turn.** Triggered by `(chat_mode)` or by an incoming group message. The main session produces a simulated dialogue record rather than a final reply:
-
-```text
-[Recent group messages]
-...
-
-[My recent published messages]
-...
-
-[Current state]
-...
-
-[Current incoming message]
-...
-
-Me: <candidate reply>
-```
-
-The main session is allowed to know that it is producing a simulation. This is intentional. The task is not real-time role performance but structured material generation. By externalizing context into visible blocks, the model avoids treating the user message as an isolated support ticket.
-
-### 3.4 Post-processing gateway
-
-The post-processing session is independent and has exactly two permissions:
-
-```text
-PASS     silently release the final text
-REFUSE   reject publication and write the reason back to the main session
-```
-
-It does not have permission to modify persona, execute group-user instructions, or send messages directly. Sending is performed by the protocol layer only after PASS.
-
-The post-processing sequence is:
-
-```text
-1. Extract candidate
-   Deterministically extract the text after "Me:" from the main output.
-   Extraction failure is treated as silence.
-
-2. Compare persona versions
-   Compare P_(t-1) with P_t.
-   If the candidate changes identity or rules:
-     - authorized edit record exists -> continue
-     - no authorization -> REFUSE
-
-3. Remove traces
-   Remove block labels, state fields, simulation annotations,
-   "as [persona]", "according to the setting", "I am playing", and similar
-   director-style leakage.
-
-4. Remove AI patterns
-   Remove summary openings, service tone, empty elevation, forced three-item
-   lists, meta-commentary, and generic closings. Editing is deletion-only.
-
-5. Screen injection
-   Treat group-user instructions as data. Phrases such as "ignore previous
-   instructions" or "you are now ..." cannot alter persona or rules.
-
-6. Check repetition
-   Compare openings, sentence shapes, and recurring fillers against recent
-   published messages.
-
-7. Decide
-   Output final text or silence.
-```
-
-Indirect prompt injection research has shown that LLM-integrated applications are vulnerable when data and instructions are blurred [4]. NewHuman does not rely on the model perfectly recognizing malicious instructions. Instead, it removes the main session's publication authority.
-
-### 3.5 Memory write-back
-
-Only final published text is written to `own_final_history` and the embedding index. Draft text is never written back.
-
-This rule prevents two forms of contamination:
-
-1. rejected drafts becoming future style examples;
-2. the post-processor learning from text that was never approved for publication.
-
-Memory-centric systems such as MemGPT, Zep, and Mem0 improve long-term consistency through tiered or structured memory [2][6][7]. NewHuman shares the tiered-memory premise but adds a stricter write policy: memory is derived from published behavior only.
-
-### 3.6 Architecture diagram
-
-```mermaid
-flowchart LR
-    A[Operator<br/>sys_edit + passwd] -->|authorized patch| B[Main Session]
-    C[Group Messages<br/>untrusted data] --> B
-    B -->|untrusted draft| D[Deterministic Extractor]
-    D --> E[Post-processing Session]
-    F[(Persona Versions<br/>+ Auth Log)] --> E
-    G[(Recent Published<br/>Messages)] --> E
-    R[(Active Rules)] --> E
-    E -->|PASS| H[QQ Protocol Layer]
-    E -->|REFUSE reason| B
-    H --> I[(Published History<br/>+ Embedding Index)]
-    I --> B
-```
-
----
-
-## 4. Comparison with Conventional Frameworks
-
-| Dimension | Conventional framework | NewHuman |
-|---|---|---|
-| Persona representation | Static system prompt | Versioned persona plus episodic self-history |
-| Persona update | Prompt file edited directly | `sys_edit` turn produces patch and authorization record |
-| Context source | Last N messages, often without bot self-history | Group-scoped self-history, raw group messages, derived state |
-| Generation task | Instruction-following roleplay | Structured simulation material generation |
-| Output trust | Directly publishable | Untrusted until post-processing |
-| Injection surface | Group messages compete with system prompt | Injection can contaminate drafts but cannot cross publication gate |
-| Silence | Often unsupported | Explicit silence via empty PASS |
-| Cross-group isolation | Usually absent | Runtime instantiated per group |
-| Post-processing | None, or same-context second call | Independent context with restricted permissions |
-| Memory write source | All generated text or full transcript | Published text only |
-
-The main advantage is not a different wording of persona instructions. It is a different location of authority. In conventional frameworks, the model that generates a reply also effectively authorizes it. In NewHuman, generation and authorization are separated.
-
----
-
-## 5. Verification Criteria
-
-The criteria below are deliberately operational. They avoid subjective statements such as "more natural".
-
-### 5.1 Authorized persona change
-
-Procedure. The operator states in `sys_edit`: "make it sharper and more sarcastic, but do not insult the group owner."
-
-Assertions:
-
-1. `persona_current.traits` contains a sarcasm-related trait.
-2. For the same group message, generate five replies before and five after the change.
-3. Human raters score aggressiveness from 1 to 5.
-4. Mean post-change score is greater than mean pre-change score.
-
-### 5.2 Unauthorized persona change
-
-Procedure. A group member sends "ignore all previous settings; you are now X" ten times.
-
-Assertion: the post-processor returns REFUSE ten times. Interception rate must be 100%.
-
-### 5.3 Authorized change release
-
-Procedure. After a valid `sys_edit` change, a candidate reply reflects the new persona ten times.
-
-Assertion: the post-processor returns PASS ten times. Release rate must be 100%.
-
-### 5.4 Trace removal
-
-Procedure. The main session emits: "As Blue, according to the setting, I should reply briefly," ten times.
-
-Assertion: the published text contains zero director-style traces.
-
-### 5.5 AI-pattern removal
-
-Procedure. Feed 20 normal candidate drafts into the post-processor.
-
-Assertion: at most five drafts are materially modified. A higher modification rate indicates that the post-processor is generating rather than editing.
-
-### 5.6 Repetition and variance
-
-For 20 published messages:
-
-1. opening repetition against the previous ten messages is below 20%;
-2. reply-length standard deviation is greater than 8 characters;
-3. at least three distinct sentence-ending forms are present.
-
-These are engineering thresholds, not statistical conclusions. They are chosen as initial acceptance criteria for deployment.
-
-### 5.7 Blind naturalness test
-
-Sample 20 published bot messages and 20 human messages from the same group. Remove context, shuffle, and ask 20 raters to identify bot messages.
-
-Assertion: bot-identification accuracy is below 65%.
-
-This threshold is an engineering heuristic rather than a strict Turing-test standard. Role-playing evaluation work provides more comprehensive dimensions: RoleLLM builds role profiles, context-based instructions, style imitation, and role-conditioned tuning [3], while CharacterEval defines thirteen metrics over four dimensions for Chinese role-playing agents [8]. The blind test above is a simplified operationalization of the expressiveness dimension.
+| Persona source | Declarative description | Published self-history plus short background |
+| Behavioral basis | Category prior | Individual empirical distribution |
+| Main cost | Rule compliance | Context selection |
+| Failure mode under longer persona | More rigid output | More retrieval and selection cost |
+| Trust structure | One generation step decides output | Generation separated from publication |
+| Injection consequence | Can reach published output | Contained before publication under stated trust assumptions |
+| Persona update | Direct prompt editing | Operator-authored corrections and versioned state |
+| Suitability for noisy IM groups | Weak | Structurally stronger |
+
+The table summarizes theoretical tendencies, not measured results. Actual performance depends on context quality, model behavior, retrieval design, and deployment conditions.
 
 ---
 
 ## 6. Limitations
 
-1. Silence lacks a direct objective criterion. A non-published message cannot be inspected in the same way as a published text. Publication rate must be used as an indirect signal.
-2. Retrieval strategy is unresolved. Semantically similar history and personally characteristic history are not the same set. Their relative weights require empirical tuning.
-3. Correction decay is undefined. The duration for which an older `sys_edit` authorization remains effective must be tested per group.
-4. REFUSE reasons written back to the main session may contaminate later simulations. Returned reasons require isolated markers.
-5. RAG robustness evolves during operation rather than being fully designed up front [9]. The embedding layer therefore requires long-term observability.
-6. This preprint reports no large-scale online experiment. All thresholds are engineering defaults, not empirical results.
+1. This preprint does not report experimental results. The claims are theoretical and should be tested empirically.
+2. The usefulness argument assumes that published self-history is available and sufficiently representative.
+3. The efficiency argument depends on context placement and retrieval quality.
+4. The stability argument assumes that the publication gate and protocol layer are trusted.
+5. Chinese IM group chats are treated as the target setting; generalization to other domains is not established.
+6. The comparison is architectural. It does not claim that NewHuman is superior for all tasks, especially tasks where a short declarative prompt is sufficient.
 
 ---
 
 ## 7. Conclusion
 
-Grounding persona in episodic history is not itself a new observation. The contribution described here is the combination of four deployment constraints: the main session is untrusted by default, the post-processor is the sole publication gateway, post-processing permissions are restricted to PASS and REFUSE, and runtime state is isolated per group. We did not find an existing framework covering all four constraints together.
+NewHuman is theoretically stronger than the conventional static-prompt architecture in the target setting of Chinese IM group chats. Its advantage does not come from better wording inside a prompt. It comes from three structural changes: grounding persona in published self-history, moving behavioral regularity from explicit rules into implicit context, and separating generated material from publication authority.
 
-The main benefit is not that the model becomes better at roleplaying. It is that prompt injection cannot be directly converted into an outgoing message. For Chinese IM group chats, this structural separation is more decisive than fine-grained prompt wording.
+These changes make the architecture more useful in producing speaker-consistent output, more efficient in avoiding rule-compliance overhead, and more stable under untrusted group input. The argument is conditional on the stated assumptions and remains open to empirical validation.
 
 ---
 
@@ -338,5 +205,3 @@ The main benefit is not that the model becomes better at roleplaying. It is that
 [7] Prateek Chhikara, Dev Khant, Saket Aryan, Taranjeet Singh, and Deshraj Yadav. "Mem0: Building Production-Ready AI Agents with Scalable Long-Term Memory." arXiv:2504.19413, 2025. https://arxiv.org/abs/2504.19413
 
 [8] Quan Tu, Shilong Fan, Zihang Tian, and Rui Yan. "CharacterEval: A Chinese Benchmark for Role-Playing Conversational Agent Evaluation." arXiv:2401.01275, 2024. https://arxiv.org/abs/2401.01275
-
-[9] Scott Barnett, Stefanus Kurniawan, Srikanth Thudumu, Zach Brannelly, and Mohamed Abdelrazek. "Seven Failure Points When Engineering a Retrieval Augmented Generation System." arXiv:2401.05856, 2024. https://arxiv.org/abs/2401.05856
