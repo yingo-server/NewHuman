@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from .json_store import JsonStore
+from newhuman.store.json_store import JsonStore
 
 
 class Repository(JsonStore):
