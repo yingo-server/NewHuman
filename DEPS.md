@@ -1,323 +1,188 @@
 # NewHuman Dependency Strategy
 
-**Version:** deps-v0.2  
+**Version:** deps-v0.3  
 **Date:** 2026-12-05  
-**Status:** revised
+**Status:** framework-grade simplification
 
 ---
 
 ## 1. Principle
 
-Use mature SDKs to reduce handwritten code.
+Use mature SDKs and avoid handwritten infrastructure.
 
-NewHuman should not reimplement protocol details, configuration plumbing, or HTTP clients. It should focus only on:
+NewHuman is not a production distributed system. It is a framework-level bot project comparable in scope to existing Chinese IM bot frameworks. It should be simple enough to run locally or on a small server, but clean enough to avoid the "grass-roots framework" problem.
+
+Use:
 
 ```text
-group runtime
-main-session generation
-post-processing publication gate
-persona authorization
-published-memory feedback
+mature SDKs for infrastructure
+plain Python for NewHuman-specific semantics
+CI for tests and artifacts
 ```
 
-Everything else should be delegated to established libraries.
+Do not build a custom ecosystem around the project.
 
 ---
 
-## 2. Core dependencies
+## 2. Runtime dependencies
 
-### 2.1 Async runtime and HTTP
-
-```text
-httpx
-anyio
-```
-
-Use `httpx` for HTTP and OpenAI-compatible requests if not using the official `openai` SDK.
-
-Recommendation:
-
-```text
-Use the official openai SDK.
-Keep httpx only as a transitive/utility dependency.
-```
-
----
-
-### 2.2 OpenAI-compatible API
+### Minimal core
 
 ```text
 openai
-```
-
-Why:
-
-- official SDK;
-- supports custom `base_url`;
-- supports chat completions and embeddings;
-- stable API surface.
-
-Constraint:
-
-```text
-Only OpenAI-compatible APIs are allowed.
-```
-
----
-
-### 2.3 Config validation
-
-```text
 pydantic
 pydantic-settings
-```
-
-Why:
-
-- mature config schema;
-- env/YAML validation;
-- reduces handwritten validation.
-
----
-
-### 2.4 YAML config
-
-```text
 PyYAML
+sqlalchemy
+nonebot2
+nonebot-adapter-onebot
+typer
 ```
 
-Why:
+### Rationale
 
-- simple and stable;
-- integrates with `pydantic` validation.
+| Library | Role |
+|---|---|
+| openai | OpenAI-compatible chat and embeddings |
+| pydantic | schema and validation |
+| pydantic-settings | settings model |
+| PyYAML | group config |
+| sqlalchemy | SQLite persistence |
+| nonebot2 | mature QQ v11 bot runtime |
+| nonebot-adapter-onebot | OneBot v11 protocol adapter |
+| typer | CLI |
 
 ---
 
-### 2.5 Database
+## 3. Optional dependencies
 
 ```text
-sqlalchemy
-aiosqlite
-alembic
+qq-botpy              QQ official protocol
+chromadb              optional embedding memory
+fastapi + uvicorn     optional WebUI
+pytest + pytest-asyncio  CI tests
 ```
 
-Why:
-
-- mature ORM;
-- SQLite async support;
-- migration tooling;
-- avoids hand-maintained SQL.
-
-This replaces the previous `sqlite3 stdlib` decision.
+No dependency is required for the first closed-loop M1 except the core list.
 
 ---
 
-### 2.6 Vector / embedding storage
+## 4. Database
 
-Mature default:
+Use:
+
+```text
+SQLite + SQLAlchemy
+```
+
+Do not introduce for first version:
+
+```text
+alembic
+aiosqlite
+redis
+celery
+```
+
+Reason:
+
+- SQLite is enough for framework-level use.
+- Alembic and aiosqlite add complexity without visible benefit at this stage.
+- SQLAlchemy `create_all` is sufficient for a young framework.
+
+---
+
+## 5. Vector memory
+
+Vector memory is optional.
+
+Default:
+
+```text
+No vector database.
+```
+
+When needed:
 
 ```text
 chromadb
 ```
 
-Why:
-
-- mature embedding store;
-- simple local persistence;
-- supports metadata filtering;
-- mature Python SDK;
-- less handwritten vector code than raw SQLite + numpy.
-
-Use `numpy` only if `chromadb` has compatibility issues.
+Chroma is optional because it has heavier native dependencies. It should not block the base framework.
 
 ---
 
-## 3. QQ protocol dependencies
+## 6. Protocol
 
-### 3.1 QQ v11 / OneBot v11
+Use mature SDKs.
 
-```text
-nonebot2
-nonebot-adapter-onebot
-```
-
-Why:
-
-- mature event model;
-- mature adapter;
-- avoids writing WebSocket/protocol code;
-- widely used in Chinese bot ecosystem.
-
-Important constraint:
+### QQ v11
 
 ```text
-Use NoneBot2 as a protocol/runtime SDK only.
-Do not use NoneBot plugin architecture as NewHuman's core architecture.
+nonebot2 + nonebot-adapter-onebot
 ```
 
-NewHuman receives normalized events from NoneBot and routes them into `GroupRuntime`.
-
----
-
-### 3.2 QQ official protocol
+### QQ official
 
 ```text
 qq-botpy
 ```
 
-Why:
-
-- official SDK;
-- reduces handwritten protocol code;
-- safest path for official protocol support.
+Do not handwrite WebSocket, event schemas, or message segment parsing unless the official SDK forces it.
 
 ---
 
-## 4. Testing
+## 7. WebUI
+
+Optional and late.
+
+When implemented:
 
 ```text
-pytest
-pytest-asyncio
-```
-
-Keep as standard.
-
----
-
-## 5. Logging
-
-Use stdlib `logging`.
-
-Do not add Loguru unless log volume becomes difficult.
-
-Need redaction for:
-
-```text
-password
-api_key
-token
-raw sys_edit prefix
-```
-
----
-
-## 6. WebUI dependencies
-
-Postponed, but when implemented use mature stack:
-
-```text
-fastapi
-uvicorn
-```
-
-Frontend:
-
-```text
+fastapi + uvicorn
 native JS
-Tailwind
+Tailwind style
 ```
 
-No React/Vue in the first WebUI.
+No React/Vue first.
 
 ---
 
-## 7. CLI
+## 8. CI
 
-Use:
+All tests and PDF generation run in CI.
 
-```text
-typer
-```
-
-Why:
-
-- mature CLI SDK;
-- less handwritten argparse code;
-- clean dev commands.
-
----
-
-## 8. Recommended pyproject
-
-```toml
-[project]
-dependencies = [
-  "openai>=1.0",
-  "pydantic>=2.0",
-  "pydantic-settings>=2.0",
-  "PyYAML>=6.0",
-  "sqlalchemy>=2.0",
-  "aiosqlite>=0.20",
-  "alembic>=1.13",
-  "chromadb>=0.5",
-  "nonebot2>=2.3",
-  "nonebot-adapter-onebot>=2.4",
-  "typer>=0.12",
-  "anyio>=4.0",
-]
-
-[project.optional-dependencies]
-official = [
-  "qq-botpy>=1.0",
-]
-
-web = [
-  "fastapi>=0.110",
-  "uvicorn>=0.27",
-]
-
-dev = [
-  "pytest>=8.0",
-  "pytest-asyncio>=0.23",
-]
-```
+- Dependency resolution: `uv`
+- Tests: `pytest`
+- PDF: pandoc + LaTeX
+- Local repo holds only source, docs, config, tests, and small resources.
 
 ---
 
 ## 9. Final shortlist
 
-Use these mature SDKs:
+Core:
 
 ```text
-openai                    LLM / embedding API
-nonebot2                  protocol runtime
-nonebot-adapter-onebot    QQ v11
-qq-botpy                  QQ official protocol
-sqlalchemy + aiosqlite    persistence
-alembic                   migrations
-chromadb                  embedding memory
-pydantic + pydantic-settings config
-PyYAML                    config files
-typer                     CLI
-pytest + pytest-asyncio   tests
+openai
+pydantic
+pydantic-settings
+PyYAML
+sqlalchemy
+nonebot2
+nonebot-adapter-onebot
+typer
 ```
 
----
-
-## 10. What not to use
-
-Still avoid:
+Optional:
 
 ```text
-langchain
-llama-index
-langgraph
-autogen
-crewai
-celery
-redis
+qq-botpy
+chromadb
+fastapi
+uvicorn
+pytest
+pytest-asyncio
 ```
 
-Reasons:
-
-- too much hidden behavior;
-- unnecessary orchestration abstraction;
-- conflicts with explicit NewHuman state model;
-- not needed for the first implementation.
-
----
-
-## 11. Revised principle
-
-Mature SDKs for infrastructure.  
-Explicit NewHuman code for state, authority, and publication semantics.
+Everything else waits.
