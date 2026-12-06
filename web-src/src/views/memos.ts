@@ -7,12 +7,12 @@ import { $, busy, esc, plain, timeAgo, toast } from "../dom";
 import type { AppState, Meta } from "../state";
 import type { Memo } from "../types";
 
-export async function renderMemos(state: AppState): Promise<void> {
+export async function renderMemos(state: AppState, force = false): Promise<void> {
   const host = $("mm-list");
   host.innerHTML = `<div class="skel" style="margin-bottom:10px"></div><div class="skel"></div>`;
 
   try {
-    const data = await api.memos();
+    const data = await api.memos(force);
     const memos: Memo[] = data.memos;
     state.setMemoCount(memos.filter((m) => !m.read).length);
 

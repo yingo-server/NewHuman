@@ -6,12 +6,12 @@ import { api } from "../api";
 import { $, busy, esc, toast } from "../dom";
 import type { AppState, Meta } from "../state";
 
-export async function renderSettings(state: AppState): Promise<void> {
+export async function renderSettings(state: AppState, force = false): Promise<void> {
   const info = $("st-info");
   info.innerHTML = `<div class="skel"></div>`;
 
   try {
-    const s = await api.settings();
+    const s = await api.settings(force);
     info.innerHTML = `<div class="kv">
       <div>端点 <b>${esc(s.base_url)}</b></div>
       <div>主对话 <b>${esc(s.main_model)}</b> · 思考 ${esc(s.thinking.main)} · 上限 ${s.max_tokens.main}</div>
@@ -26,14 +26,14 @@ export async function renderSettings(state: AppState): Promise<void> {
   document.querySelectorAll<HTMLElement>("#st-tabs button").forEach((b) => {
     b.classList.toggle("on", b.dataset.name === state.prompt);
   });
-  await loadPrompt(state);
+  await loadPrompt(state, force);
 }
 
-async function loadPrompt(state: AppState): Promise<void> {
+async function loadPrompt(state: AppState, force = false): Promise<void> {
   const area = $<HTMLTextAreaElement>("st-prompt");
   const note = $("st-prompt-note");
   try {
-    const data = await api.prompt(state.prompt);
+    const data = await api.prompt(state.prompt, force);
     area.value = data.text;
     note.textContent = data.custom ? "当前：自定义版本" : "当前：内置默认版本";
   } catch (err) {
@@ -77,7 +77,7 @@ async function savePrompt(state: AppState): Promise<void> {
     try {
       await api.savePrompt(state.prompt, text);
       toast("已保存，下一次生成即生效");
-      await loadPrompt(state);
+      await loadPrompt(state, true);
     } catch (err) {
       toast(`保存失败：${(err as Error).message}`, true);
     } finally {
@@ -91,7 +91,7 @@ async function resetPrompt(state: AppState): Promise<void> {
   try {
     await api.resetPrompt(state.prompt);
     toast("已恢复默认提示词");
-    await loadPrompt(state);
+    await loadPrompt(state, true);
   } catch (err) {
     toast(`恢复失败：${(err as Error).message}`, true);
   } finally {

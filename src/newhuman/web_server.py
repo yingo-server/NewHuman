@@ -8,7 +8,7 @@ import json
 from contextlib import asynccontextmanager
 from pathlib import Path
 
-from fastapi import FastAPI, HTTPException, Request
+from fastapi import FastAPI, HTTPException, Request, WebSocket, WebSocketDisconnect
 from fastapi.responses import FileResponse, StreamingResponse
 
 from newhuman.app import App
@@ -36,7 +36,11 @@ _subscribers: set[asyncio.Queue] = set()
 
 
 def notify(group_id: str) -> None:
-    """Push a change notice to every connected browser."""
+    """Push a change notice to every connected browser.
+
+    Callers that triggered the change themselves should not call this: the
+    browser already knows, and a push would drop its cache for nothing.
+    """
     for q in list(_subscribers):
         try:
             q.put_nowait(group_id)
@@ -84,28 +88,27 @@ def styles_css():
     return FileResponse(WEB_DIR / "styles.css", media_type="text/css")
 
 
-@app.get("/api/events")
-async def events(request: Request):
+@app.websocket("/ws")
+async def ws(socket: WebSocket):
+    """Change notifications. The browser keeps this open and reacts to pushes."""
+    await socket.accept()
     queue: asyncio.Queue = asyncio.Queue(maxsize=64)
     _subscribers.add(queue)
-
-    async def gen():
-        try:
-            yield "retry: 3000\n\n"
-            while True:
-                if await request.is_disconnected():
-                    break
-                try:
-                    group_id = await asyncio.wait_for(queue.get(), timeout=20)
-                    payload = json.dumps({"group_id": group_id}, ensure_ascii=False)
-                    yield f"event: change\ndata: {payload}\n\n"
-                except asyncio.TimeoutError:
-                    yield ": keepalive\n\n"
-        finally:
-            _subscribers.discard(queue)
-
-    return StreamingResponse(gen(), media_type="text/event-stream",
-                             headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
+    try:
+        while True:
+            try:
+                group_id = await asyncio.wait_for(queue.get(), timeout=25)
+                await socket.send_text(
+                    json.dumps({"type": "change", "group_id": group_id}, ensure_ascii=False)
+                )
+            except asyncio.TimeoutError:
+                await socket.send_text(json.dumps({"type": "ping"}))
+    except WebSocketDisconnect:
+        pass
+    except Exception:
+        pass
+    finally:
+        _subscribers.discard(queue)
 
 
 # ---------- overview ----------
@@ -283,13 +286,7 @@ async def chat(bot_id: str, group_id: str, request: Request):
         finally:
             await queue.put({"type": "done"})
 
-    async def wrapped():
-        try:
-            await run()
-        finally:
-            notify(group_id)
-
-    task = asyncio.create_task(wrapped())
+    task = asyncio.create_task(run())
 
     async def gen():
         yield "event: open\ndata: {}\n\n"

@@ -27,12 +27,12 @@ function postBox(): string {
   </details>`;
 }
 
-export async function renderEdit(state: AppState): Promise<void> {
+export async function renderEdit(state: AppState, force = false): Promise<void> {
   const select = $<HTMLSelectElement>("ed-group");
   const thread = $("ed-thread");
 
   try {
-    const data = await api.overview();
+    const data = await api.overview(force);
     state.groups = data.groups;
     if (!state.groups.length) {
       select.innerHTML = `<option value="">暂无群</option>`;
@@ -48,20 +48,20 @@ export async function renderEdit(state: AppState): Promise<void> {
           `<option value="${esc(g.group_id)}" ${g.group_id === state.group ? "selected" : ""}>${esc(g.note || g.group_id)}</option>`,
       )
       .join("");
-    await loadHistory(state);
+    await loadHistory(state, force);
   } catch (err) {
     thread.innerHTML = `<div class="empty"><b>读取失败</b>${esc((err as Error).message)}</div>`;
   }
 }
 
-async function loadHistory(state: AppState): Promise<void> {
+async function loadHistory(state: AppState, force = false): Promise<void> {
   const thread = $("ed-thread");
   if (!state.group) return;
   if (!thread.dataset.loaded) {
     thread.innerHTML = `<div class="skel" style="margin:8px 0;width:55%"></div>
                         <div class="skel" style="margin:8px 0;width:40%;align-self:flex-end"></div>`;
   }
-  const data = await api.dialogue(state.bot, state.group, 30);
+  const data = await api.dialogue(state.bot, state.group, 30, force);
   thread.dataset.loaded = "1";
   const entries: DialogueEntry[] = data.entries;
   thread.innerHTML = entries.length
@@ -106,7 +106,7 @@ export function bindEdit(state: AppState): void {
     const el = ev.target as HTMLElement;
     if (el.id !== "ed-group") return;
     state.group = (el as HTMLSelectElement).value;
-    void loadHistory(state);
+    void loadHistory(state, true);
   });
 
   root.addEventListener("click", (ev) => {

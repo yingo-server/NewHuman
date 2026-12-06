@@ -7,12 +7,12 @@ import { $, busy, confirmDialog, esc, toast } from "../dom";
 import type { Meta } from "../state";
 import type { Bot } from "../types";
 
-export async function renderBots(): Promise<void> {
+export async function renderBots(force = false): Promise<void> {
   const host = $("bt-list");
   host.innerHTML = `<div class="skel"></div>`;
 
   try {
-    const data = await api.bots();
+    const data = await api.bots(force);
     const bots: Bot[] = data.bots;
 
     host.innerHTML = bots.length

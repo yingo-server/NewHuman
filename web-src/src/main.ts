@@ -3,6 +3,7 @@
 // Dual-licensed: see LICENSE and LICENSE-COMMERCIAL.md
 
 import { api } from "./api";
+import { LiveSocket } from "./cache";
 import { $, delegate, esc, on } from "./dom";
 import { AppState, type Meta, type View } from "./state";
 import {
@@ -248,7 +249,7 @@ function buildNav(): void {
   ).join("");
 }
 
-async function render(view: View): Promise<void> {
+async function render(view: View, force = false): Promise<void> {
   const meta = META[view]();
   $("title").textContent = meta.title;
   $("subtitle").textContent = meta.subtitle;
@@ -283,28 +284,24 @@ async function render(view: View): Promise<void> {
     bound = true;
   }
 
-  await loadView(view);
+  await loadView(view, force);
 }
 
-/** Render a view, reusing the cached HTML when it is still fresh. */
+/**
+ * Render a view. The views themselves read through the API cache, so a plain
+ * tab switch costs no network; `force` refetches after a local write.
+ */
 async function loadView(view: View, force = false): Promise<void> {
-  const key = view === "groups" || view === "edit" ? `${view}:${state.group}` : view;
-  const cached = force ? null : state.cache.get(key);
-  if (cached) {
-    $("views").innerHTML = cached;
-    return;
-  }
-  if (view === "overview") await renderOverview(state);
-  if (view === "groups") await renderGroups(state);
-  if (view === "edit") await renderEdit(state);
-  if (view === "memos") await renderMemos(state);
-  if (view === "security") await renderSecurity(state);
-  if (view === "bots") await renderBots();
-  if (view === "settings") await renderSettings(state);
-  state.cache.set(key, $("views").innerHTML);
+  if (view === "overview") await renderOverview(state, force);
+  if (view === "groups") await renderGroups(state, force);
+  if (view === "edit") await renderEdit(state, force);
+  if (view === "memos") await renderMemos(state, force);
+  if (view === "security") await renderSecurity(state, force);
+  if (view === "bots") await renderBots(force);
+  if (view === "settings") await renderSettings(state, force);
 }
 
-/** Drop cached markup and re-render the current view in place. */
+/** Drop cached data and re-render the current view in place. */
 export async function invalidate(prefix = ""): Promise<void> {
   state.cache.drop(prefix);
   await loadView(state.view, true);
@@ -385,38 +382,28 @@ async function boot(): Promise<void> {
   });
 
   go(state.restore());
-  void connectLive();
+  connectLive();
 }
 
-/** Server-sent events: the server pushes a notice when any group changes. */
-async function connectLive(): Promise<void> {
-  if (state.live) return;
-  try {
-    const src = new EventSource("/api/events");
-    setLive(true);
-    src.addEventListener("change", (ev) => {
-      const data = (ev as MessageEvent).data as string;
-      try {
-        const payload = JSON.parse(data) as { group_id?: string };
-        if (!payload.group_id || payload.group_id === state.group) {
-          void invalidate();
-        } else {
-          state.cache.drop();
-        }
-      } catch {
-        void invalidate();
+/** WebSocket: the server pushes a notice when a group changes. */
+function connectLive(): void {
+  const socket = new LiveSocket(
+    "/ws",
+    (groupId) => {
+      // only drop what actually changed; other groups stay cached
+      if (!groupId || groupId === state.group) {
+        state.cache.drop();
+      } else {
+        state.cache.drop("overview");
       }
-    });
-    src.onerror = () => {
-      src.close();
-      state.live = null;
-      setLive(false);
-      window.setTimeout(() => void connectLive(), 4000);
-    };
-    state.live = src;
-  } catch {
-    window.setTimeout(() => void connectLive(), 4000);
-  }
+      void loadView(state.view, true);
+    },
+    (ok) => {
+      state.live = ok;
+      setLive(ok);
+    },
+  );
+  socket.connect();
 }
 
 void boot();

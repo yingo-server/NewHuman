@@ -7,7 +7,7 @@ import { $, busy, esc, timeAgo, toast } from "../dom";
 import type { AppState, Meta } from "../state";
 import type { BlockedSender, SecurityEvent } from "../types";
 
-export async function renderSecurity(state: AppState): Promise<void> {
+export async function renderSecurity(state: AppState, force = false): Promise<void> {
   const host = $("sec-list");
   const log = $("sec-events");
   if (!state.bot || !state.group) {
@@ -19,7 +19,7 @@ export async function renderSecurity(state: AppState): Promise<void> {
   log.innerHTML = `<div class="skel"></div>`;
 
   try {
-    const data = await api.security(state.bot, state.group);
+    const data = await api.security(state.bot, state.group, force);
     const items: BlockedSender[] = data.filtered;
 
     host.innerHTML = items.length

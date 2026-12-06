@@ -2,6 +2,7 @@
 // Copyright (c) 2026 NewHuman
 // Dual-licensed: see LICENSE and LICENSE-COMMERCIAL.md
 
+import { DataCache } from "./cache";
 import type { StreamEvent } from "./types";
 
 export type View =
@@ -38,42 +39,6 @@ export interface Group {
   out_count: number;
 }
 
-interface CacheEntry {
-  at: number;
-  html: string;
-}
-
-/** Short-lived per-view cache. Avoids refetching on every tab switch. */
-export class ViewCache {
-  private readonly store = new Map<string, CacheEntry>();
-
-  constructor(private readonly ttlMs = 8000) {}
-
-  get(key: string): string | null {
-    const hit = this.store.get(key);
-    if (!hit) return null;
-    if (Date.now() - hit.at > this.ttlMs) {
-      this.store.delete(key);
-      return null;
-    }
-    return hit.html;
-  }
-
-  set(key: string, html: string): void {
-    this.store.set(key, { at: Date.now(), html });
-  }
-
-  drop(prefix = ""): void {
-    if (!prefix) {
-      this.store.clear();
-      return;
-    }
-    for (const key of [...this.store.keys()]) {
-      if (key.startsWith(prefix)) this.store.delete(key);
-    }
-  }
-}
-
 export class AppState {
   view: View = "overview";
   bot = "";
@@ -81,8 +46,8 @@ export class AppState {
   mode: "chat" | "edit" = "chat";
   prompt = "main";
   streaming = false;
-  cache = new ViewCache();
-  live: EventSource | null = null;
+  cache = new DataCache();
+  live = false;
   overview: unknown = null;
   groups: Group[] = [];
   memoCount = 0;

@@ -26,7 +26,7 @@ function dateOf(ts: number | undefined): string {
   return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
 }
 
-export async function renderOverview(state: AppState): Promise<void> {
+export async function renderOverview(state: AppState, force = false): Promise<void> {
   // overview is fetched once per visit; the SSE stream pushes change notices
   // and invalidate() re-renders only then.
   const stats = $("ov-stats");
@@ -35,7 +35,7 @@ export async function renderOverview(state: AppState): Promise<void> {
   list.innerHTML = skeleton(4);
 
   try {
-    const data = await api.overview();
+    const data = await api.overview(force);
     state.overview = data;
     state.groups = data.groups;
 

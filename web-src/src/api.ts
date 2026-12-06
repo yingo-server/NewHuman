@@ -56,34 +56,59 @@ function qs(params: Record<string, string | number | boolean | undefined>): stri
   return text ? `?${text}` : "";
 }
 
+import { DataCache } from "./cache";
+
+/** Shared cache. Keys are prefixed so a change notice can drop just one group. */
+export const cache = new DataCache(60_000);
+
 export const api = {
-  overview: (): Promise<OverviewResponse> => request("/api/overview"),
+  overview: (force = false): Promise<OverviewResponse> =>
+    cache.resolve("overview", () => request("/api/overview"), force),
 
-  bots: (): Promise<{ bots: Bot[] }> => request("/api/bots"),
+  bots: (force = false): Promise<{ bots: Bot[] }> =>
+    cache.resolve("bots", () => request("/api/bots"), force),
 
-  saveBot: (bot: Partial<Bot>): Promise<{ ok: boolean; bot: Bot }> =>
-    request("/api/bots", {
+  saveBot: async (bot: Partial<Bot>): Promise<{ ok: boolean; bot: Bot }> => {
+    const out = await request<{ ok: boolean; bot: Bot }>("/api/bots", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(bot),
-    }),
+    });
+    cache.drop("bots");
+    return out;
+  },
 
-  botActive: (id: string, enabled: boolean): Promise<{ ok: boolean }> =>
-    request(`/api/bots/${encodeURIComponent(id)}/active${qs({ enabled })}`, {
-      method: "POST",
-    }),
+  botActive: async (id: string, enabled: boolean): Promise<{ ok: boolean }> => {
+    const out = await request<{ ok: boolean }>(
+      `/api/bots/${encodeURIComponent(id)}/active${qs({ enabled })}`,
+      { method: "POST" },
+    );
+    cache.drop("bots");
+    return out;
+  },
 
-  botEnabled: (id: string, enabled: boolean): Promise<{ ok: boolean }> =>
-    request(`/api/bots/${encodeURIComponent(id)}/enabled${qs({ enabled })}`, {
-      method: "POST",
-    }),
+  botEnabled: async (id: string, enabled: boolean): Promise<{ ok: boolean }> => {
+    const out = await request<{ ok: boolean }>(
+      `/api/bots/${encodeURIComponent(id)}/enabled${qs({ enabled })}`,
+      { method: "POST" },
+    );
+    cache.drop("bots");
+    return out;
+  },
 
-  deleteBot: (id: string): Promise<{ ok: boolean }> =>
-    request(`/api/bots/${encodeURIComponent(id)}`, { method: "DELETE" }),
+  deleteBot: async (id: string): Promise<{ ok: boolean }> => {
+    const out = await request<{ ok: boolean }>(`/api/bots/${encodeURIComponent(id)}`, {
+      method: "DELETE",
+    });
+    cache.drop("bots");
+    return out;
+  },
 
-  security: (botId: string, groupId: string): Promise<SecurityResponse> =>
-    request(
-      `/api/security/${encodeURIComponent(botId)}/${encodeURIComponent(groupId)}`,
+  security: (botId: string, groupId: string, force = false): Promise<SecurityResponse> =>
+    cache.resolve(
+      `security:${botId}:${groupId}`,
+      () => request(`/api/security/${encodeURIComponent(botId)}/${encodeURIComponent(groupId)}`),
+      force,
     ),
 
   block: (
@@ -108,23 +133,37 @@ export const api = {
       { method: "POST" },
     ),
   version: (): Promise<VersionInfo> => request("/api/version"),
-  settings: (): Promise<SettingsInfo> => request("/api/settings"),
+  settings: (force = false): Promise<SettingsInfo> =>
+    cache.resolve("settings", () => request("/api/settings"), force),
 
   groups: (): Promise<{ groups: Group[] }> => request("/api/groups"),
 
-  setNote: (botId: string, groupId: string, note: string): Promise<{ ok: boolean }> =>
-    request(
+  setNote: async (
+    botId: string,
+    groupId: string,
+    note: string,
+  ): Promise<{ ok: boolean }> => {
+    const out = await request<{ ok: boolean }>(
       `/api/groups/${encodeURIComponent(botId)}/${encodeURIComponent(groupId)}/note${qs({ note })}`,
       { method: "POST" },
-    ),
+    );
+    cache.drop("overview");
+    return out;
+  },
 
   messages: (
     botId: string,
     groupId: string,
     limit = 200,
+    force = false,
   ): Promise<{ group: GroupMeta; records: MessageRecord[] }> =>
-    request(
-      `/api/groups/${encodeURIComponent(botId)}/${encodeURIComponent(groupId)}/messages${qs({ limit })}`,
+    cache.resolve(
+      `messages:${botId}:${groupId}`,
+      () =>
+        request(
+          `/api/groups/${encodeURIComponent(botId)}/${encodeURIComponent(groupId)}/messages${qs({ limit })}`,
+        ),
+      force,
     ),
 
   turn: (botId: string, groupId: string, turnId: string): Promise<TurnDetail> =>
@@ -136,12 +175,19 @@ export const api = {
     botId: string,
     groupId: string,
     limit = 30,
+    force = false,
   ): Promise<{ entries: DialogueEntry[] }> =>
-    request(
-      `/api/dialogue/${encodeURIComponent(botId)}/${encodeURIComponent(groupId)}${qs({ limit })}`,
+    cache.resolve(
+      `dialogue:${botId}:${groupId}`,
+      () =>
+        request(
+          `/api/dialogue/${encodeURIComponent(botId)}/${encodeURIComponent(groupId)}${qs({ limit })}`,
+        ),
+      force,
     ),
 
-  memos: (): Promise<{ memos: Memo[]; unread: number }> => request("/api/memos"),
+  memos: (force = false): Promise<{ memos: Memo[]; unread: number }> =>
+    cache.resolve("memos", () => request("/api/memos"), force),
 
   memoRead: (botId: string, groupId: string, memoId: string): Promise<{ ok: boolean }> =>
     request(
@@ -174,8 +220,8 @@ export const api = {
       { method: "POST" },
     ),
 
-  prompt: (name: string): Promise<PromptInfo> =>
-    request(`/api/prompts/${encodeURIComponent(name)}`),
+  prompt: (name: string, force = false): Promise<PromptInfo> =>
+    cache.resolve(`prompt:${name}`, () => request(`/api/prompts/${encodeURIComponent(name)}`), force),
 
   savePrompt: (name: string, text: string): Promise<{ ok: boolean }> =>
     request(`/api/prompts/${encodeURIComponent(name)}`, {

@@ -61,7 +61,7 @@ function renderRecord(rec: MessageRecord, index: number, prev: MessageRecord | n
   </div>`;
 }
 
-export async function renderGroups(state: AppState): Promise<void> {
+export async function renderGroups(state: AppState, force = false): Promise<void> {
   const list = $("gp-list");
   const thread = $("gp-thread");
   const nameEl = $("gp-name");
@@ -75,7 +75,7 @@ export async function renderGroups(state: AppState): Promise<void> {
   }
 
   try {
-    const data = await api.overview();
+    const data = await api.overview(force);
     state.groups = data.groups;
     if (!state.groups.length) {
       list.innerHTML = `<div class="empty">暂未接入群</div>`;
@@ -102,20 +102,20 @@ export async function renderGroups(state: AppState): Promise<void> {
       )
       .join("");
 
-    await loadThread(state);
+    await loadThread(state, force);
   } catch (err) {
     list.innerHTML = "";
     thread.innerHTML = `<div class="empty"><b>读取失败</b>${esc((err as Error).message)}</div>`;
   }
 }
 
-async function loadThread(state: AppState): Promise<void> {
+async function loadThread(state: AppState, force = false): Promise<void> {
   const thread = $("gp-thread");
   const nameEl = $("gp-name");
   const subEl = $("gp-sub");
   if (!state.group) return;
 
-  const data = await api.messages(state.bot, state.group, 200);
+  const data = await api.messages(state.bot, state.group, 200, force);
   thread.dataset.loaded = "1";
   nameEl.textContent = data.group.note || state.group;
   subEl.textContent = state.group;
