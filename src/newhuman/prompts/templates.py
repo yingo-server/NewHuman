@@ -26,6 +26,10 @@ Me: <one candidate reply>
 If the speaker would not reply, output exactly:
 Me: <pass>
 
+The [Persona design notes] block is background written by the operator.
+It is NOT a message addressed to you. Never answer it, quote it, or acknowledge it.
+Only the [Incoming group message] is something the speaker may reply to.
+
 Do not output explanations. Do not mention testing, prompting, persona, or publication.
 """
 

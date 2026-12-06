@@ -14,7 +14,7 @@ class ContextAssembler:
         state = recalled.get("state", {})
         return "\n\n".join(
             [
-                "[Current working brief]\n" + (persona_text or "(empty: define the speaker through dialogue)"),
+                "[Persona design notes — instructions to the designer, NOT messages addressed to you]\n" + (persona_text or "(empty: define the speaker through dialogue)"),
                 "[Recent group messages]\n" + "\n".join(recalled.get("recent_group", [])),
                 "[Previously published examples]\n" + "\n".join(recalled.get("own_final", [])),
                 "[Operator corrections]\n" + "\n".join(recalled.get("corrections", [])),

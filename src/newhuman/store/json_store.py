@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import Any
 from uuid import uuid4
 
-from newhuman.domain.events import PublishedMessage
+from newhuman.domain.events import PublishedMessage, now_ts
 from newhuman.domain.persona import Persona
 
 class JsonStore:
