@@ -16,10 +16,10 @@ LICENSE_ID = "AGPL-3.0-or-later"
 LICENSE_NAME = "GNU Affero General Public License v3.0 or later"
 
 # Lines returned by /help and shown in the UI footer.
+# Kept short: group chat clients wrap at roughly 30 columns.
 HELP_HEADER = [
     VERSION_DISPLAY,
-    "episodic persona runtime for group chat",
-    f"author    {AUTHOR}",
-    f"license   {LICENSE_ID}",
-    f"          dual-licensed; see LICENSE and LICENSE-COMMERCIAL.md",
+    "episodic persona runtime",
+    f"author   {AUTHOR}",
+    f"license  {LICENSE_ID}",
 ]

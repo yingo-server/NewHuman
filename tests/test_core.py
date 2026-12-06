@@ -163,3 +163,22 @@ def test_debounce_resets_window():
         assert flushed == [2]
 
     asyncio.run(scenario())
+
+
+def test_no_markdown_in_outbound_text():
+    """Outbound chat text must be plain UTF-8, no markdown syntax."""
+    import re
+
+    from newhuman.runtime.command import LOCKED_REPLY, help_text, warning_text
+
+    for text in (help_text("G", "U"), warning_text("U"), LOCKED_REPLY):
+        assert not re.search(r"[*`#\[\]~>]", text), text
+        assert "\u200b" not in text, "zero-width chars break copy/paste"
+
+
+def test_identifiers_stay_on_one_line():
+    from newhuman.runtime.command import help_text, warning_text
+
+    gid, uid = "E348A0B5F121BE88AF6FBEF7844211FB", "67121AABAAE4812DB39D402CE1DB9C36"
+    for text in (help_text(gid, uid), warning_text(uid)):
+        assert any(line == f"GROUP_ID: {gid}" or line == f"USER_ID: {uid}" for line in text.splitlines())

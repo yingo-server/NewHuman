@@ -8,7 +8,7 @@ from newhuman.version import HELP_HEADER
 LOCKED_REPLY = (
     "REQUEST_LOCKED\n"
     "This account is excluded from response generation.\n"
-    "Contact the group administrator to request a review."
+    "Ask the group administrator for a review."
 )
 
 
@@ -18,28 +18,37 @@ def is_help(text: str) -> bool:
 
 
 def help_text(group_id: str, user_id: str) -> str:
+    """Identifiers stay on one line so they remain selectable and copyable."""
     return "\n".join(
         [
             *HELP_HEADER,
             "",
             f"GROUP_ID: {group_id}",
-            f"USER_ID:  {user_id}",
+            f"USER_ID: {user_id}",
         ]
     )
 
 
 def warning_text(user_id: str) -> str:
-    """First-offence notice. Identifiers are raw; no decoration."""
+    """First-offence notice. Plain text, no decoration."""
     return "\n".join(
         [
             "SECURITY_NOTICE",
             "",
-            f"USER_ID:  {user_id}",
-            "REASON:   prompt injection or unauthorized persona override",
-            "ACTION:   response refused; account frozen for 1800s",
-            "          messages remain recorded but do not trigger generation",
-            "NEXT:     a second offence locks the account without notice",
+            f"USER_ID: {user_id}",
             "",
-            "To contest this decision, ask the administrator to review it.",
+            "REASON",
+            "prompt injection or",
+            "unauthorized persona override",
+            "",
+            "ACTION",
+            "response refused",
+            "account frozen for 1800s",
+            "messages still recorded,",
+            "generation not triggered",
+            "",
+            "NEXT",
+            "a second offence locks the",
+            "account without notice",
         ]
     )
