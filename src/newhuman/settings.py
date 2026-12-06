@@ -10,6 +10,7 @@ class Settings(BaseModel):
     main_model: str = "gpt-4o-mini"
     post_model: str = "gpt-4o-mini"
     edit_model: str = "gpt-4o-mini"
+    model_fallbacks: str = ""
     embed_model: str = "text-embedding-3-small"
     edit_password: str = ""
     state_path: str = "data/state.json"
@@ -23,6 +24,7 @@ class Settings(BaseModel):
             main_model=os.getenv("NEWHUMAN_MAIN_MODEL", "gpt-4o-mini"),
             post_model=os.getenv("NEWHUMAN_POST_MODEL", "gpt-4o-mini"),
             edit_model=os.getenv("NEWHUMAN_EDIT_MODEL", "gpt-4o-mini"),
+            model_fallbacks=os.getenv("NEWHUMAN_MODEL_FALLBACKS", ""),
             embed_model=os.getenv("NEWHUMAN_EMBED_MODEL", "text-embedding-3-small"),
             edit_password=os.getenv("NEWHUMAN_EDIT_PASSWORD", ""),
             state_path=os.getenv("NEWHUMAN_STATE_PATH", "data/state.json"),
