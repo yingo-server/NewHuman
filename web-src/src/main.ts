@@ -239,10 +239,6 @@ let bound = false;
 
 function buildNav(): void {
   const nav = $("nav");
-  const foot = $("sidefoot");
-  if (foot && !document.getElementById("liveState")) {
-    foot.insertAdjacentHTML("afterbegin", `<span class="live off" id="liveState">连接中</span>`);
-  }
   nav.innerHTML = NAV.map(
     (item) => `
     <button class="navbtn" data-view="${item.view}">
@@ -370,11 +366,16 @@ async function boot(): Promise<void> {
   buildNav();
   setNavigator((view) => go(view as View));
 
+  const foot = $("sidefoot");
+  foot.innerHTML = `<span class="live off" id="liveState">连接中</span>
+    <b>${esc(state.version?.display ?? "NewHuman")}</b><br>${esc(location.host)}<br>${esc(state.version?.license ?? "")}`;
   try {
     state.version = await api.version();
-    $("sidefoot").innerHTML = `<b>${esc(state.version.display)}</b><br>${esc(location.host)}<br>${esc(state.version.license)}`;
+    foot.innerHTML = `<span class="live ${state.live ? "on" : "off"}" id="liveState">${
+      state.live ? "实时" : "连接中"
+    }</span><b>${esc(state.version.display)}</b><br>${esc(location.host)}<br>${esc(state.version.license)}`;
   } catch {
-    $("sidefoot").textContent = location.host;
+    /* keep the placeholder */
   }
 
   on($("nav"), "click", (ev) => {
