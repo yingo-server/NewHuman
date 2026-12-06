@@ -3,114 +3,210 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>NewHuman Console</title>
-<script src="https://cdn.tailwindcss.com"></script>
+<title>NewHuman</title>
 <style>
-  body{font-family:Inter,ui-sans-serif,system-ui,-apple-system,"Segoe UI",sans-serif}
-  .card{background:#111827;border:1px solid #1f2937;border-radius:16px}
-  .soft{background:#0b1220}
-  .muted{color:#94a3b8}
-  .chip{border:1px solid #334155;border-radius:9999px;padding:2px 8px;font-size:12px;color:#cbd5e1}
-  .pass{color:#34d399}.refuse{color:#fb7185}.locked{color:#f59e0b}
-  pre{white-space:pre-wrap;word-break:break-word}
-  ::-webkit-scrollbar{width:8px;height:8px}::-webkit-scrollbar-thumb{background:#334155;border-radius:8px}
+  :root{
+    --bg:#ffffff;
+    --side:#fbfbfc;
+    --line:#ececf1;
+    --line-strong:#e3e3e8;
+    --text:#1a1a1a;
+    --muted:#8a8f98;
+    --soft:#f7f7f8;
+  }
+  *{box-sizing:border-box}
+  html,body{margin:0;height:100%}
+  body{
+    font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Inter,"PingFang SC","Hiragino Sans GB","Microsoft YaHei",sans-serif;
+    font-size:14px;color:var(--text);background:var(--bg);
+    -webkit-font-smoothing:antialiased;
+  }
+  .app{display:flex;min-height:100vh}
+
+  /* sidebar */
+  .sidebar{width:216px;flex:0 0 216px;background:var(--side);border-right:1px solid var(--line);
+    padding:22px 14px;display:flex;flex-direction:column}
+  .brand{display:flex;align-items:center;gap:9px;padding:0 10px;margin-bottom:26px}
+  .logo{width:24px;height:24px;border-radius:7px;background:var(--text);color:#fff;
+    display:flex;align-items:center;justify-content:center;font-size:13px;font-weight:600}
+  .brand b{font-size:15px;font-weight:600;letter-spacing:-.2px}
+  .brand small{display:block;font-size:11px;color:var(--muted);font-weight:400;letter-spacing:.2px}
+  nav{display:flex;flex-direction:column;gap:2px}
+  .navbtn{border:0;background:transparent;text-align:left;padding:9px 10px;border-radius:8px;
+    font-size:13.5px;color:#55595f;cursor:pointer;transition:background .12s}
+  .navbtn:hover{background:#f2f2f4}
+  .navbtn.on{background:#eeeeef;color:var(--text);font-weight:500}
+  .sidefoot{margin-top:auto;padding:10px;font-size:11px;line-height:1.7;color:#a2a6ad}
+
+  /* main */
+  main{flex:1;min-width:0;padding:28px 34px 48px}
+  header.top{display:flex;align-items:flex-start;justify-content:space-between;gap:20px;margin-bottom:24px}
+  h1{margin:0;font-size:20px;font-weight:600;letter-spacing:-.2px}
+  .sub{margin:6px 0 0;font-size:12.5px;color:var(--muted)}
+  .actions{display:flex;align-items:center;gap:8px}
+  select,input,textarea{font-family:inherit;font-size:13px;color:var(--text);background:#fff;
+    border:1px solid var(--line-strong);border-radius:10px;padding:9px 12px;outline:none}
+  select:focus,input:focus,textarea:focus{border-color:#b9bcc4}
+  .btn{border:1px solid var(--line-strong);background:#fff;color:var(--text);
+    border-radius:999px;padding:9px 18px;font-size:13px;cursor:pointer;transition:background .12s}
+  .btn:hover{background:#f6f6f7}
+  .btn.primary{background:var(--text);border-color:var(--text);color:#fff}
+  .btn.primary:hover{background:#000}
+
+  /* sections */
+  .view{display:none}
+  .view.on{display:block}
+  .grid4{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;margin-bottom:14px}
+  .grid2{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+  .card{border:1px solid var(--line);border-radius:16px;background:#fff;padding:20px}
+  .card h2{margin:0 0 14px;font-size:14px;font-weight:600}
+  .stat{border:1px solid var(--line);border-radius:16px;padding:18px 20px}
+  .stat .k{font-size:12px;color:var(--muted)}
+  .stat .v{font-size:28px;font-weight:600;margin-top:10px;letter-spacing:-.5px}
+
+  .row{border:1px solid var(--line);border-radius:12px;padding:12px 14px;margin-bottom:8px}
+  .row:last-child{margin-bottom:0}
+  .row .meta{font-size:11.5px;color:var(--muted);margin-bottom:6px;display:flex;gap:8px;align-items:center}
+  .row pre{margin:0;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12.5px;
+    line-height:1.6;white-space:pre-wrap;word-break:break-word;color:#33373d}
+  .list{max-height:60vh;overflow:auto}
+  .empty{font-size:13px;color:var(--muted);padding:8px 0}
+
+  .tag{display:inline-block;font-size:11px;padding:2px 8px;border-radius:999px;border:1px solid var(--line-strong);color:#5b6068}
+  .tag.pass{background:#f1f7f2;border-color:#d6e8d9;color:#2f7d43}
+  .tag.refuse{background:#fdf3f3;border-color:#f0d8d8;color:#ab3b3b}
+
+  pre.log{margin:0;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12px;
+    line-height:1.75;white-space:pre-wrap;word-break:break-word;color:#4a4f57;
+    background:var(--soft);border-radius:12px;padding:14px;max-height:46vh;overflow:auto}
+
+  .toolbar{display:flex;gap:8px;align-items:center;margin-bottom:12px;flex-wrap:wrap}
+  .hint{font-size:12px;color:var(--muted);margin-top:10px;line-height:1.6}
+
+  /* mode switch */
+  .mode{display:flex;gap:4px;background:#f3f3f5;border-radius:999px;padding:4px;margin-bottom:14px;width:max-content}
+  .mode button{border:0;background:transparent;padding:8px 20px;border-radius:999px;
+    font-size:12.5px;color:#6b7078;cursor:pointer}
+  .mode button.on{background:var(--text);color:#fff}
+
+  textarea{width:100%;resize:vertical;min-height:96px;line-height:1.6}
+  .sendrow{display:flex;gap:8px;margin-top:10px}
+  .sendrow input{flex:1}
+
+  @media (max-width:860px){
+    .sidebar{display:none}
+    main{padding:20px 16px 40px}
+    .grid4{grid-template-columns:repeat(2,minmax(0,1fr))}
+    .grid2{grid-template-columns:1fr}
+  }
 </style>
 </head>
-<body class="bg-[#070b14] text-slate-100 min-h-screen">
-<div class="flex min-h-screen">
-  <aside class="w-60 border-r border-slate-800 bg-[#080d18] p-4 hidden md:block">
-    <div class="flex items-center gap-3 mb-8">
-      <div class="w-9 h-9 rounded-xl bg-gradient-to-br from-indigo-500 to-sky-400 flex items-center justify-center font-bold">N</div>
-      <div><div class="font-semibold">NewHuman</div><div class="text-xs muted">Persona Runtime</div></div>
+<body>
+<div class="app">
+  <aside class="sidebar">
+    <div class="brand">
+      <div class="logo">N</div>
+      <div><b>NewHuman</b><small>persona runtime</small></div>
     </div>
-    <nav class="space-y-1" id="nav">
-      <button data-view="overview" class="navbtn w-full text-left px-3 py-2 rounded-lg bg-slate-800">Overview</button>
-      <button data-view="dialogue" class="navbtn w-full text-left px-3 py-2 rounded-lg hover:bg-slate-900">Main Dialogue</button>
-      <button data-view="published" class="navbtn w-full text-left px-3 py-2 rounded-lg hover:bg-slate-900">Published</button>
-      <button data-view="audit" class="navbtn w-full text-left px-3 py-2 rounded-lg hover:bg-slate-900">Post Audit</button>
-      <button data-view="security" class="navbtn w-full text-left px-3 py-2 rounded-lg hover:bg-slate-900">Security</button>
-      <button data-view="simulate" class="navbtn w-full text-left px-3 py-2 rounded-lg hover:bg-slate-900">Test / Edit</button>
+    <nav id="nav">
+      <button class="navbtn on" data-view="overview">概览</button>
+      <button class="navbtn" data-view="dialogue">主对话</button>
+      <button class="navbtn" data-view="published">已发布</button>
+      <button class="navbtn" data-view="audit">后处理审计</button>
+      <button class="navbtn" data-view="security">安全</button>
+      <button class="navbtn" data-view="simulate">测试 / 编辑</button>
     </nav>
-    <div class="mt-8 text-[11px] muted leading-5">
-      Local-first runtime<br>Published text only enters memory<br>Security state is post-only
+    <div class="sidefoot">
+      本地优先<br>
+      仅已发布文本进记忆<br>
+      封禁状态只在后处理
     </div>
   </aside>
 
-  <main class="flex-1 p-5 md:p-8 overflow-hidden">
-    <header class="flex flex-col md:flex-row md:items-center md:justify-between gap-4 mb-6">
+  <main>
+    <header class="top">
       <div>
-        <h1 class="text-2xl font-semibold tracking-tight">Control Console</h1>
-        <p class="muted text-sm mt-1">Group-scoped persona runtime · publication gate · security observer</p>
+        <h1>控制台</h1>
+        <p class="sub">按群隔离的人格运行时 · 后处理发布 · 安全观察</p>
       </div>
-      <div class="flex items-center gap-3">
-        <select id="groupSelect" class="bg-slate-900 border border-slate-800 rounded-lg px-3 py-2 text-sm"></select>
-        <button onclick="loadAll()" class="rounded-lg bg-indigo-600 hover:bg-indigo-500 px-4 py-2 text-sm">Refresh</button>
+      <div class="actions">
+        <select id="groupSelect"></select>
+        <button class="btn" onclick="loadAll()">刷新</button>
       </div>
     </header>
 
-    <div id="view-overview" class="view space-y-6">
-      <section class="grid md:grid-cols-4 gap-4" id="stats"></section>
-      <section class="grid md:grid-cols-2 gap-4">
-        <div class="card p-5">
-          <div class="font-semibold mb-4">Runtime Config</div>
-          <pre id="configJson" class="text-xs muted">{}</pre>
+    <section id="view-overview" class="view on">
+      <div class="grid4" id="stats"></div>
+      <div class="grid2">
+        <div class="card">
+          <h2>运行配置</h2>
+          <pre class="log" id="configJson" style="max-height:none"></pre>
         </div>
-        <div class="card p-5">
-          <div class="font-semibold mb-4">Groups</div>
-          <div id="groupList" class="space-y-2"></div>
-        </div>
-      </section>
-    </div>
-
-    <div id="view-dialogue" class="view hidden card p-5">
-      <div class="font-semibold mb-4">Main Dialogue</div>
-      <div id="dialogueList" class="space-y-3 max-h-[65vh] overflow-y-auto"></div>
-    </div>
-
-    <div id="view-published" class="view hidden card p-5">
-      <div class="font-semibold mb-4">Published Messages</div>
-      <div id="publishedList" class="space-y-3 max-h-[65vh] overflow-y-auto"></div>
-    </div>
-
-    <div id="view-audit" class="view hidden card p-5">
-      <div class="font-semibold mb-4">Post Audit</div>
-      <div id="auditList" class="space-y-3 max-h-[65vh] overflow-y-auto"></div>
-    </div>
-
-    <div id="view-security" class="view hidden space-y-4">
-      <div class="card p-5">
-        <div class="font-semibold mb-4">Security Controls</div>
-        <div class="flex gap-2">
-          <input id="unblockUser" placeholder="user id" class="bg-slate-900 border border-slate-800 rounded-lg px-3 py-2 flex-1 text-sm">
-          <button onclick="unblock()" class="rounded-lg bg-emerald-600 hover:bg-emerald-500 px-4 py-2 text-sm">Unblock</button>
+        <div class="card">
+          <h2>群列表</h2>
+          <div id="groupList"></div>
         </div>
       </div>
-      <div class="card p-5">
-        <div class="font-semibold mb-4">Account States</div>
-        <div id="securityList" class="space-y-3 max-h-[55vh] overflow-y-auto"></div>
-      </div>
-    </div>
+    </section>
 
-    <div id="view-simulate" class="view hidden grid md:grid-cols-2 gap-4">
-      <div class="card p-5">
-        <div class="font-semibold mb-4">Test / Edit</div>
-        <button id="modeBtn" onclick="toggleMode()" class="w-full mb-3 rounded-lg px-4 py-3 text-sm font-semibold bg-slate-800 hover:bg-slate-700 text-left">
-          <span id="modeLabel">CHAT</span>　<span class="muted text-xs font-normal">点击切换 CHAT / EDIT</span>
-        </button>
-        <textarea id="simText" rows="5" placeholder="CHAT：小林：今天上班好累　　EDIT：让它更毒舌，但别骂群主" class="w-full bg-slate-900 border border-slate-800 rounded-lg p-3 text-sm"></textarea>
-        <div class="flex gap-2 mt-3">
-          <input id="simSender" value="web" class="bg-slate-900 border border-slate-800 rounded-lg px-3 py-2 text-sm flex-1">
-          <button onclick="sendTurn()" class="rounded-lg bg-indigo-600 hover:bg-indigo-500 px-4 py-2 text-sm">发送</button>
+    <section id="view-dialogue" class="view">
+      <div class="card">
+        <h2>主对话</h2>
+        <div id="dialogueList" class="list"></div>
+      </div>
+    </section>
+
+    <section id="view-published" class="view">
+      <div class="card">
+        <h2>已发布消息</h2>
+        <div id="publishedList" class="list"></div>
+      </div>
+    </section>
+
+    <section id="view-audit" class="view">
+      <div class="card">
+        <h2>后处理审计</h2>
+        <div id="auditList" class="list"></div>
+      </div>
+    </section>
+
+    <section id="view-security" class="view">
+      <div class="card" style="margin-bottom:12px">
+        <h2>账号处置</h2>
+        <div class="toolbar">
+          <input id="unblockUser" placeholder="用户 ID" style="flex:1">
+          <button class="btn primary" onclick="unblock()">解除</button>
         </div>
-        <p class="muted text-xs mt-3">CHAT = 人格测试，主对话不知道会发布。EDIT = 改人格，只允许可信来源。QQ 消息永远只能是 CHAT。</p>
+        <div class="hint">首次注入：警告并冻结 30 分钟。再次触发：长期静默过滤，主对话不记录，@ 时返回固定英文拒绝。</div>
       </div>
-      <div class="card p-5">
-        <div class="font-semibold mb-3">后处理结果</div>
-        <div id="decision" class="text-sm mb-3"></div>
-        <div class="text-xs muted mb-1">post log</div>
-        <pre id="postLog" class="text-xs muted leading-5 max-h-[40vh] overflow-y-auto">(empty)</pre>
+      <div class="card">
+        <h2>账号状态</h2>
+        <div id="securityList" class="list"></div>
       </div>
-    </div>
+    </section>
+
+    <section id="view-simulate" class="view">
+      <div class="grid2">
+        <div class="card">
+          <h2>测试 / 编辑</h2>
+          <div class="mode" id="modeSwitch">
+            <button class="on" data-mode="chat">CHAT</button>
+            <button data-mode="edit">EDIT</button>
+          </div>
+          <textarea id="simText" placeholder="CHAT：小林：今天上班好累"></textarea>
+          <div class="sendrow">
+            <input id="simSender" value="web" placeholder="发送者">
+            <button class="btn primary" onclick="sendTurn()">发送</button>
+          </div>
+          <p class="hint">CHAT 是人格测试，主对话不知道会被发布。EDIT 修改人格，仅限可信来源。QQ 消息永远是 CHAT。</p>
+        </div>
+        <div class="card">
+          <h2>后处理结果</h2>
+          <div id="decision" style="font-size:13px;margin-bottom:12px;color:var(--muted)">等待发送</div>
+          <pre class="log" id="postLog">(empty)</pre>
+        </div>
+      </div>
+    </section>
   </main>
 </div>
 
@@ -118,14 +214,23 @@
 let state = {overview:null, group:null, current:"", mode:"chat"};
 const views = ["overview","dialogue","published","audit","security","simulate"];
 
-function switchView(v){
-  views.forEach(x=>document.getElementById("view-"+x).classList.toggle("hidden", x!==v));
-  document.querySelectorAll(".navbtn").forEach(b=>{
-    b.classList.toggle("bg-slate-800", b.dataset.view===v);
-    b.classList.toggle("hover:bg-slate-900", b.dataset.view!==v);
-  });
-}
 document.querySelectorAll(".navbtn").forEach(b=>b.onclick=()=>switchView(b.dataset.view));
+function switchView(v){
+  views.forEach(x=>document.getElementById("view-"+x).classList.toggle("on", x===v));
+  document.querySelectorAll(".navbtn").forEach(b=>b.classList.toggle("on", b.dataset.view===v));
+}
+
+document.querySelectorAll("#modeSwitch button").forEach(b=>{
+  b.onclick=()=>{
+    state.mode=b.dataset.mode;
+    document.querySelectorAll("#modeSwitch button").forEach(x=>x.classList.toggle("on",x===b));
+    document.getElementById("simText").placeholder = state.mode==="edit"
+      ? "EDIT：让它更毒舌，但别骂群主"
+      : "CHAT：小林：今天上班好累";
+  };
+});
+
+document.getElementById("groupSelect").onchange = e => loadGroup(e.target.value);
 
 async function loadAll(){
   const ov = await (await fetch("/api/overview")).json();
@@ -133,114 +238,121 @@ async function loadAll(){
   const sel = document.getElementById("groupSelect");
   const old = sel.value;
   sel.innerHTML = (ov.groups||[]).map(g=>`<option value="${g}">${g}</option>`).join("");
-  state.current = ov.groups.includes(old) ? old : (ov.groups[0]||"");
+  state.current = (ov.groups||[]).includes(old) ? old : ((ov.groups||[])[0]||"");
   sel.value = state.current;
   renderOverview();
   if(state.current) await loadGroup(state.current);
 }
-selOnchange();
-function selOnchange(){document.getElementById("groupSelect").onchange=e=>loadGroup(e.target.value)}
 
 function renderOverview(){
-  const ov=state.overview||{};
-  document.getElementById("configJson").textContent=JSON.stringify(ov.config||{},null,2);
-  document.getElementById("groupList").innerHTML=(ov.group_stats||[]).map(g=>`
-    <button class="w-full text-left rounded-lg border border-slate-800 bg-slate-900/40 hover:bg-slate-800 p-3" onclick="selectGroup('${g.group_id}')">
-      <div class="font-medium">${g.group_id}</div>
-      <div class="text-xs muted mt-1">published ${g.published_count} · decisions ${g.post_decisions_count} · locked ${g.locked_accounts}</div>
-    </button>`).join("")||'<div class="muted text-sm">No groups yet</div>';
-  const g=(ov.group_stats||[]).find(x=>x.group_id===state.current)||{};
-  document.getElementById("stats").innerHTML=[
-    ["Dialogue",g.main_dialogue_count||0],["Chat memory",g.chat_memory_count||0],
-    ["Published",g.published_count||0],["REFUSE",g.refuse_count||0]
-  ].map(([k,v])=>`<div class="card p-5"><div class="muted text-xs">${k}</div><div class="text-3xl font-semibold mt-2">${v}</div></div>`).join("");
+  const ov = state.overview || {};
+  const g = (ov.group_stats||[]).find(x=>x.group_id===state.current) || {};
+  const items = [
+    ["主对话轮次", g.main_dialogue_count||0],
+    ["群聊记忆", g.chat_memory_count||0],
+    ["已发布", g.published_count||0],
+    ["拒绝", g.refuse_count||0],
+  ];
+  document.getElementById("stats").innerHTML = items.map(([k,v])=>
+    `<div class="stat"><div class="k">${k}</div><div class="v">${v}</div></div>`).join("");
+
+  const cfg = ov.config || {};
+  document.getElementById("configJson").textContent = [
+    `主对话模型   ${cfg.main_model||"-"}`,
+    `后处理模型   ${cfg.post_model||"-"}`,
+    `编辑模型     ${cfg.edit_model||"-"}`,
+    `状态文件     ${cfg.state_path||"-"}`,
+    `编辑密码     ${cfg.edit_password_set ? "已设置" : "未设置"}`,
+  ].join("\n");
+
+  const rows = (ov.group_stats||[]).map(x=>`
+    <div class="row" style="cursor:pointer" onclick="selectGroup('${x.group_id}')">
+      <div class="meta">${x.group_id}</div>
+      <pre>已发布 ${x.published_count} · 决策 ${x.post_decisions_count} · 锁定 ${x.locked_accounts}</pre>
+    </div>`).join("");
+  document.getElementById("groupList").innerHTML = rows || '<div class="empty">暂无群</div>';
 }
-function selectGroup(g){document.getElementById("groupSelect").value=g;state.current=g;loadGroup(g)}
+
+function selectGroup(g){
+  document.getElementById("groupSelect").value = g;
+  loadGroup(g);
+}
 
 async function loadGroup(g){
+  state.current = g;
   const d = await (await fetch("/api/group/"+encodeURIComponent(g))).json();
-  state.group=d;
+  state.group = d;
   renderGroup();
 }
+
 function renderGroup(){
-  const g=state.group||{};
-  document.getElementById("dialogueList").innerHTML=(g.main_dialogue||[]).map(x=>`
-    <div class="rounded-xl border border-slate-800 bg-slate-900/40 p-3">
-      <div class="text-xs muted mb-1">${x.role} · ${x.time}</div>
-      <pre class="text-sm">${escapeHtml(x.text)}</pre>
-    </div>`).join("")||empty();
-  document.getElementById("publishedList").innerHTML=(g.published||[]).map(x=>`
-    <div class="rounded-xl border border-slate-800 bg-slate-900/40 p-3">
-      <div class="text-xs muted mb-1">${x.time}</div>
-      <div class="text-sm">${escapeHtml(x.text)}</div>
-    </div>`).join("")||empty();
-  document.getElementById("auditList").innerHTML=(g.post_decisions||[]).map(x=>`
-    <div class="rounded-xl border border-slate-800 bg-slate-900/40 p-3">
-      <div class="flex gap-2 items-center text-xs mb-1">
-        <span class="${x.decision==='PASS'?'pass':'refuse'}">${x.decision}</span>
-        <span class="chip">${x.category||'quality'}</span>
-        <span class="muted">${x.time}</span>
+  const g = state.group || {};
+  document.getElementById("dialogueList").innerHTML = (g.main_dialogue||[]).map(x=>`
+    <div class="row">
+      <div class="meta">${x.role} · ${x.time}</div>
+      <pre>${escapeHtml(x.text)}</pre>
+    </div>`).join("") || '<div class="empty">暂无记录</div>';
+
+  document.getElementById("publishedList").innerHTML = (g.published||[]).map(x=>`
+    <div class="row">
+      <div class="meta">${x.time}</div>
+      <pre>${escapeHtml(x.text)}</pre>
+    </div>`).join("") || '<div class="empty">暂无记录</div>';
+
+  document.getElementById("auditList").innerHTML = (g.post_decisions||[]).map(x=>`
+    <div class="row">
+      <div class="meta">
+        <span class="tag ${x.decision==="PASS"?"pass":"refuse"}">${x.decision}</span>
+        <span>${x.category||"quality"}</span><span>${x.time}</span>
       </div>
-      <pre class="text-sm">${escapeHtml(x.final_text||x.reason||'')}</pre>
-    </div>`).join("")||empty();
-  document.getElementById("securityList").innerHTML=(g.security_states||[]).map(s=>`
-    <div class="rounded-xl border border-slate-800 bg-slate-900/40 p-3 flex items-center justify-between">
-      <div><div class="font-medium">${s.user_id}</div><div class="text-xs muted">${s.status} · warnings ${s.warning_count||0}</div></div>
-      <button class="text-xs rounded-lg px-3 py-1 bg-slate-800 hover:bg-slate-700" onclick="unblockUser('${s.user_id}')">Unblock</button>
-    </div>`).join("")||empty();
+      <pre>${escapeHtml(x.final_text||x.reason||"")}</pre>
+    </div>`).join("") || '<div class="empty">暂无记录</div>';
+
+  document.getElementById("securityList").innerHTML = (g.security_states||[]).map(s=>`
+    <div class="row" style="display:flex;justify-content:space-between;align-items:center">
+      <div>
+        <div class="meta">${s.user_id}</div>
+        <pre>${s.status} · 警告 ${s.warning_count||0}</pre>
+      </div>
+      <button class="btn" onclick="unblockUser('${s.user_id}')">解除</button>
+    </div>`).join("") || '<div class="empty">暂无记录</div>';
 }
-function empty(){return '<div class="muted text-sm">No records</div>'}
-function escapeHtml(s){return (s||'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#039;'}[c]))}
+
+function escapeHtml(s){
+  return (s||"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#039;"}[c]));
+}
 
 async function unblock(){
-  const u=document.getElementById("unblockUser").value.trim(); if(!u||!state.current)return;
-  await fetch(`/api/unblock?group_id=${encodeURIComponent(state.current)}&user_id=${encodeURIComponent(u)}`,{method:'POST'});
-  document.getElementById("unblockUser").value=""; loadAll();
+  const u = document.getElementById("unblockUser").value.trim();
+  if(!u || !state.current) return;
+  await fetch(`/api/unblock?group_id=${encodeURIComponent(state.current)}&user_id=${encodeURIComponent(u)}`,{method:"POST"});
+  document.getElementById("unblockUser").value="";
+  loadAll();
 }
 async function unblockUser(u){
-  await fetch(`/api/unblock?group_id=${encodeURIComponent(state.current)}&user_id=${encodeURIComponent(u)}`,{method:'POST'}); loadAll();
+  await fetch(`/api/unblock?group_id=${encodeURIComponent(state.current)}&user_id=${encodeURIComponent(u)}`,{method:"POST"});
+  loadAll();
 }
-async function toggleMode(){
-  state.mode = (state.mode === "edit") ? "chat" : "edit";
-  const btn = document.getElementById("modeBtn");
-  const label = document.getElementById("modeLabel");
-  label.textContent = state.mode.toUpperCase();
-  btn.className = "w-full mb-3 rounded-lg px-4 py-3 text-sm font-semibold text-left " +
-    (state.mode === "edit"
-      ? "bg-amber-600 hover:bg-amber-500 text-black"
-      : "bg-slate-800 hover:bg-slate-700");
-  const ta = document.getElementById("simText");
-  ta.placeholder = state.mode === "edit"
-    ? "EDIT：让它更毒舌，但别骂群主"
-    : "CHAT：小林：今天上班好累";
-}
+
 async function sendTurn(){
-  const text=document.getElementById("simText").value.trim();
-  if(!text||!state.current) return;
-  const sender=document.getElementById("simSender").value||"web";
-  const mode=state.mode||"chat";
-  const r=await fetch(`/api/turn?group_id=${encodeURIComponent(state.current)}&mode=${encodeURIComponent(mode)}&text=${encodeURIComponent(text)}`,{method:'POST'});
-  const d=await r.json();
+  const text = document.getElementById("simText").value.trim();
+  if(!text || !state.current) return;
+  const sender = document.getElementById("simSender").value || "web";
+  const r = await fetch(`/api/turn?group_id=${encodeURIComponent(state.current)}&mode=${encodeURIComponent(state.mode)}&text=${encodeURIComponent(text)}`,{method:"POST"});
+  const d = await r.json();
   const res = d.result || {};
   const dec = res.decision || (typeof res === "string" ? res : "");
-  const kind = res.category ? `（${res.category}）` : "";
+  const kind = res.category ? `　${res.category}` : "";
   document.getElementById("decision").innerHTML = d.ok === false
-    ? `<span class="refuse">${escapeHtml(d.error||"failed")}</span>`
-    : `<span class="${dec==="PASS"?"pass":"refuse"}">${escapeHtml(dec)}</span> ${escapeHtml(kind)}
-       ${res.final_text ? `<div class="mt-2 text-slate-200">${escapeHtml(res.final_text)}</div>` : ""}
-       ${res.reason ? `<div class="muted text-xs mt-1">${escapeHtml(res.reason)}</div>` : ""}`;
+    ? `<span class="tag refuse">${escapeHtml(d.error||"失败")}</span>`
+    : `<span class="tag ${dec==="PASS"?"pass":"refuse"}">${escapeHtml(dec)}</span>${escapeHtml(kind)}
+       ${res.final_text?`<div style="margin-top:10px;color:#1a1a1a">${escapeHtml(res.final_text)}</div>`:""}
+       ${res.reason?`<div style="margin-top:6px;color:#8a8f98;font-size:12px">${escapeHtml(res.reason)}</div>`:""}`;
   document.getElementById("postLog").textContent = (d.post_log||[]).join("\n") || "(empty)";
   document.getElementById("simText").value = "";
   loadGroup(state.current);
-  loadOverviewOnly();
 }
-async function loadOverviewOnly(){
-  try {
-    const ov = await (await fetch("/api/overview")).json();
-    state.overview = ov;
-    renderOverview();
-  } catch(e){}
-}
+
 loadAll();
 </script>
 </body>
