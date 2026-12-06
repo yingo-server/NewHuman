@@ -4,6 +4,13 @@
 
 架构重写。v0.1 的单文件状态与文本日志全部替换为按群目录 + 结构化 JSON。
 
+### 文档与许可
+
+- 架构文档合并为单一 `ARCHITECTURE.md`
+- 版本号统一由 `src/newhuman/version.py` 提供，`pyproject.toml` 与之一致并有测试校验
+- 双许可证：`LICENSE`（AGPL-3.0-or-later）+ `LICENSE-COMMERCIAL.md`
+- 源文件加 SPDX 头
+
 ### 数据
 
 - 每个群一个目录：`dialogue.json` / `post_dialogue.json` / `message.json` / `debug-YYYY-MM-DD.json` / `stats.json` / `memos/`
