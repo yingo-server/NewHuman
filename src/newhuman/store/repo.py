@@ -345,12 +345,13 @@ class Repo:
                 hourly[hour] = hourly.get(hour, 0) + 1
             for step in t.get("steps", []):
                 kind = step.get("kind")
-                if kind == "llm":
-                    m = step.get("model")
-                    if m:
-                        by_model[m] = by_model.get(m, 0) + 1
+                if kind in ("llm", "post"):
+                    if kind == "llm":
+                        m = step.get("model")
+                        if m:
+                            by_model[m] = by_model.get(m, 0) + 1
                     dur = step.get("duration_ms")
-                    if isinstance(dur, int):
+                    if isinstance(dur, int) and dur > 0:
                         latency.append(dur)
                 if kind == "final":
                     d = step.get("decision")
