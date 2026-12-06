@@ -201,11 +201,22 @@ def test_segment_long_reply_splits():
 
 
 def test_segment_blank_line_blocks():
-    from newhuman.post.gate import split_segments
+    from newhuman.post.gate import MIN_SEGMENT_CHARS, split_segments
 
-    text = "第一段说完了。\n\n第二段另起一行接着说，说完就收。"
+    head = "第一段把话说完，这里故意写长一些好超过阈值。"
+    tail = "第二段另起一行接着说，同样写长一点保证能独立成段。"
+    text = head + "\n\n" + tail
+    assert len(text) > MIN_SEGMENT_CHARS
     parts = split_segments(text)
-    assert parts == ["第一段说完了。", "第二段另起一行接着说，说完就收。"]
+    assert parts == [head, tail], parts
+
+
+def test_segment_under_threshold_is_single():
+    from newhuman.post.gate import MIN_SEGMENT_CHARS, split_segments
+
+    text = "短句一。短句二。短句三。"
+    assert len(text) <= MIN_SEGMENT_CHARS
+    assert split_segments(text) == [text]
 
 
 def test_post_result_derives_segments():
