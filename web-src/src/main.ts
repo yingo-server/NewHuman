@@ -8,11 +8,13 @@ import { renderFoot, registerSections, setNavigator, bindShell, paint, currentTa
 import { renderRun, runActions, probeModel } from "./features/run/overview";
 import { renderLogs, logActions, fillLogs, bindLogs, copyLogs } from "./features/run/logs";
 import { renderGroupList, } from "./features/groups";
-import { detailHeader } from "./features/groups/detail";
+import { detailHeader, renderGroupDetail } from "./features/groups/detail";
 import { renderBots, onCreateBot, onToggleBot, onTestBot, onDeleteBot } from "./features/bots";
 import { renderRules, onSaveSettings, onSavePrompt, onResetPrompt } from "./features/rules";
 import { DOC_SECTIONS } from "./features/docs/content";
 import { maybeEl } from "./core/html";
+import { renderNav } from "./app/shell";
+import { errorBox } from "./ui/blocks";
 import { toast } from "./ui/feedback";
 
 /* ---------------- navigation ---------------- */
@@ -81,11 +83,24 @@ async function route(): Promise<void> {
   // group detail uses #/groups/chat?bot=x&group=y
   if (section === "groups" && ["chat", "persona", "security", "stats"].includes(sub) && h.group) {
     store.select(h.bot, h.group);
-    await paint("groups", sub);
     const content = maybeEl("content");
-    if (content) {
-      const header = detailHeader(store.current ?? { group_id: h.group }, sub as never);
-      content.innerHTML = header + (content.innerHTML || "");
+    if (!content) return;
+    const crumb = maybeEl("crumb");
+    const title = maybeEl("title");
+    const subtitle = maybeEl("subtitle");
+    const actions = maybeEl("actions");
+    if (crumb) crumb.textContent = `NewHuman / 群聊 / ${store.label}`;
+    if (title) title.textContent = store.label;
+    if (subtitle) subtitle.textContent = "对话、人格与安全，按群隔离";
+    if (actions) actions.innerHTML = "";
+    renderNav();
+    renderFoot();
+    try {
+      content.innerHTML =
+        detailHeader(store.current ?? { group_id: h.group }, sub as never) +
+        (await renderGroupDetail(sub as never));
+    } catch (err) {
+      content.innerHTML = errorBox((err as Error).message);
     }
     return;
   }
