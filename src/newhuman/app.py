@@ -142,6 +142,10 @@ class App:
             "raw_text": text,
             "ts": now_ts(),
         }
+        if self.settings.memory_mode not in {"off", "window"}:
+            asyncio.create_task(
+                self.pipeline._index(group_id, record["id"], text, "chat")
+            )
         result = await self.pipeline.run_chat(group_id, [record], emit=emit,
                                              publish=False, record=False)
 

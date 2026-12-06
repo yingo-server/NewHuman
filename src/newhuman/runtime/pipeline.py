@@ -195,8 +195,7 @@ class Pipeline:
             steps.append({"kind": "publish", "channel": "qq", "ok": published,
                           "message_id": rec["id"]})
             # index the spoken line so later turns can recall it by meaning
-            if rec.get("id"):
-                await self._index(gid, rec["id"], final_text, "published")
+            await self._index(gid, rec.get("id") or f"{turn_id}_out", final_text, "published")
         else:
             rec = (self.repo.add_out(gid, turn_id, "refused", "chat", trigger_ids,
                                      candidate, None, reason=result.reason)
