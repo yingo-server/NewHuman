@@ -36,9 +36,14 @@ def index():
 @app.get("/api/overview")
 def overview():
     repo = app_state.repo
+    stats = repo.flush_global_stats()
+    groups = []
+    for g in repo.groups():
+        counts = repo.count_messages(g["group_id"])
+        groups.append({**g, **counts})
     return {
-        "stats": repo.flush_global_stats(),
-        "groups": repo.groups(),
+        "stats": stats,
+        "groups": groups,
         "memos": len(repo.all_pending_memos()),
     }
 

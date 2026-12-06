@@ -4,24 +4,26 @@ import time
 
 from newhuman.context import EDIT_SYSTEM, MAIN_SYSTEM, ContextBuilder
 from newhuman.llm.client import LLMClient
-from newhuman.post.gate import PostGate, PostResult
+from newhuman.post.gate import PostGate, PostResult, normalize
 from newhuman.runtime.command import LOCKED_REPLY, warning_text
 from newhuman.settings import Settings
 from newhuman.store.repo import Repo, new_id, now_ts
 
 
 def _extract_candidate(raw: str) -> str | None:
-    line = None
-    for ln in (raw or "").splitlines():
-        s = ln.strip()
-        if s.lower().startswith("me:") or s.startswith("我："):
-            line = s.split(":", 1)[-1].split("：", 1)[-1].strip()
-    if not line or line.lower() in {"<pass>", "pass", "[pass]"}:
+    lines = [ln.strip() for ln in (raw or "").splitlines() if ln.strip()]
+    if not lines:
         return None
+    line = lines[-1]
+    if line.lower() in {"pass", "<pass>", "[pass]", "me: <pass>", "me: pass"}:
+        return None
+    for prefix in ("me:", "我：", "我:"):
+        if line.lower().startswith(prefix) or line.startswith(prefix):
+            line = line.split(":", 1)[-1].split("：", 1)[-1].strip()
     for bad in ("【", "↳", "本次模拟", "注入参数"):
         if bad in line:
             return None
-    return line
+    return line or None
 
 
 class Pipeline:
@@ -67,6 +69,9 @@ class Pipeline:
         except Exception as e:  # noqa: BLE001
             self.repo.add_security_event(gid, {"kind": "llm_error", "action": "drop",
                                                "note": str(e)[:160]})
+            if emit:
+                await emit({"type": "final", "decision": "refuse", "final_text": "",
+                            "reason": "模型调用失败", "category": "not_speakable"})
             return {"turn_id": turn_id, "decision": "refuse", "reason": "llm error"}
 
         for key in usage_total:
@@ -183,7 +188,7 @@ class Pipeline:
             max_tokens=self.settings.max_tokens_edit,
             on_delta=on_delta,
         )
-        reply = data["content"]
+        reply = normalize(data["content"])
         self.repo.append_dialogue(gid, "assistant", reply)
         self.repo.add_stats(gid, 0, 0, data["usage"])
         self.repo.debug_append(gid, {"id": turn_id, "ts": now_ts(), "source": "web",

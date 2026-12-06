@@ -272,6 +272,12 @@ label.field{display:block;font-size:12px;color:var(--muted);margin:0 0 6px}
 
 <script>
 const $ = id => document.getElementById(id);
+const stripMd = s => (s ?? "").toString()
+  .replace(/\*\*(.+?)\*\*/g, "$1")
+  .replace(/(?<!\*)\*(?!\*)([^*\n]+?)(?<!\*)\*(?!\*)/g, "$1")
+  .replace(/`([^`]*)`/g, "$1")
+  .replace(/^\s{0,3}#{1,6}\s*/gm, "")
+  .replace(/^\s*[-*+]\s+/gm, "");
 const esc = s => (s ?? "").toString().replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#039;'}[c]));
 const state = { view: "overview", group: "", mode: "chat", prompt: "main", overview: null, streaming: false };
 
@@ -322,9 +328,10 @@ async function loadOverview() {
       stat("群聊接入", (d.groups || []).length, "个群"),
     ].join("");
     $("groupTable").innerHTML = (d.groups || []).length ? d.groups.map(g => `
-      <div class="item" onclick="openGroup('${esc(g.group_id)}')">
-        <div class="grow">
-          <div class="name">${esc(g.note || g.group_id)}</div>
+      <div class="item" data-gid="${esc(g.group_id)}" onclick="openGroup('${esc(g.group_id)}')"
+           oncontextmenu="event.preventDefault();editNote('${esc(g.group_id)}')">
+        <div class="grow" style="min-width:0">
+          <div class="name" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(g.note || g.group_id)}</div>
           <div class="meta">${esc(g.group_id)} · ${esc(g.protocol || "")} · 收 ${g.in_count || 0} / 发 ${g.out_count || 0}</div>
         </div>
         <div class="meta">${g.last_active_at ? timeAgo(g.last_active_at) : "—"}</div>
@@ -356,14 +363,35 @@ async function loadGroupView() {
   }
   if (!state.group || !groups.find(g => g.group_id === state.group)) state.group = groups[0].group_id;
   $("groupList").innerHTML = groups.map(g => `
-    <div class="item ${g.group_id === state.group ? "on" : ""}" onclick="openGroup('${esc(g.group_id)}')">
-      <div class="grow">
-        <div class="name" style="font-size:13px">${esc(g.note || g.group_id)}</div>
+    <div class="item ${g.group_id === state.group ? "on" : ""}" data-gid="${esc(g.group_id)}"
+         onclick="openGroup('${esc(g.group_id)}')"
+         oncontextmenu="event.preventDefault();editNote('${esc(g.group_id)}')">
+      <div class="grow" style="min-width:0">
+        <div class="name" style="font-size:13px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(g.note || g.group_id)}</div>
         <div class="meta">${g.out_count || 0} 条回复</div>
       </div>
     </div>`).join("");
   await refreshMessages();
 }
+let pressTimer = null;
+document.addEventListener("pointerdown", e => {
+  const item = e.target.closest("[data-gid]");
+  if (!item) return;
+  pressTimer = setTimeout(() => editNote(item.dataset.gid), 600);
+});
+document.addEventListener("pointerup", () => { clearTimeout(pressTimer); });
+document.addEventListener("pointercancel", () => { clearTimeout(pressTimer); });
+
+async function editNote(gid) {
+  const cur = (state.overview?.groups || []).find(g => g.group_id === gid);
+  const note = prompt("群备注（留空则显示群 ID）", cur?.note || "");
+  if (note === null) return;
+  await fetch(`/api/groups/${encodeURIComponent(gid)}/note?note=${encodeURIComponent(note)}`, {method:"POST"});
+  toast("备注已保存");
+  if (state.view === "overview") loadOverview();
+  if (state.view === "groups") loadGroupView();
+}
+
 function openGroup(gid) {
   state.group = gid;
   navigate("groups");
@@ -382,7 +410,7 @@ function renderRecord(r) {
   if (r.dir === "in") {
     return `<div class="msg">
       <div class="who"><b>${esc(r.sender_name || r.sender_id)}</b><span class="idtag">${esc((r.sender_id||"").slice(-4))}</span></div>
-      <div class="text">${esc(r.raw_text)}</div>
+      <div class="text">${esc(stripMd(r.raw_text))}</div>
       ${r.rate_limited ? `<span class="badge">限流</span>` : ""}
     </div>`;
   }
@@ -390,7 +418,7 @@ function renderRecord(r) {
   const label = r.status === "replaced" ? `<span class="badge">后处理改写</span>` : (refused ? `<span class="badge red">未发送</span>` : "");
   return `<div class="msg out ${refused ? "refused" : ""}" onclick="toggleSplit(this, '${esc(r.turn_id||"")}')">
     <div class="who">我 ${label}</div>
-    <div class="text">${esc(refused ? (r.reason || "未发送") : (r.post_text || r.raw_text))}</div>
+    <div class="text">${esc(stripMd(refused ? (r.reason || "未发送") : (r.post_text || r.raw_text)))}</div>
     <div class="split hidden">
       <div><h4>原始输出</h4><pre>${esc(r.raw_text || "")}</pre>
         <span class="link" onclick="event.stopPropagation();showTurn(event, '${esc(r.turn_id||"")}')">查看过程</span></div>
@@ -441,7 +469,7 @@ async function loadEditHistory() {
   $("editThread").scrollTop = $("editThread").scrollHeight;
 }
 function bubble(role, text) {
-  const out = role !== "operator";
+  const out = role === "operator";
   return `<div class="msg ${out ? "out" : ""}"><div class="who">${role === "operator" ? "你" : role === "system" ? "系统" : "AI"}</div><div class="text" id=""></div></div>`.replace(
     '<div class="text" id=""></div>', `<div class="text">${esc(text)}</div>`);
 }
@@ -615,6 +643,7 @@ $("promptReset").onclick = async () => {
 
 // ---------- boot ----------
 navigate(sessionStorage.getItem("nh.view") || "overview", false);
+loadOverview();
 setInterval(() => { if (state.view === "overview") loadOverview(); }, 15000);
 </script>
 </body>

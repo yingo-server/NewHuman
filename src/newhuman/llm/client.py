@@ -13,7 +13,11 @@ log = logging.getLogger(__name__)
 EFFORTS = {"off", "none", "minimal", "low", "medium", "high"}
 
 _THINK = re.compile(r"<think\b.*?</think>", re.S | re.I)
-_PREFIX = re.compile(r"^\s*(?:thinking\s*process|思考过程|reasoning)\s*[:：]?", re.I)
+_PREFIX = re.compile(
+    r"^\s*(?:here'?s\s+(?:a\s+)?thinking\s*process|thinking\s*process|let\s+me\s+think|"
+    r"思考过程|分析过程|reasoning)\s*[:：]?",
+    re.I,
+)
 
 
 def strip_reasoning(text: str) -> str:
@@ -21,8 +25,13 @@ def strip_reasoning(text: str) -> str:
         return ""
     out = _THINK.sub("", text).strip()
     if _PREFIX.match(out):
-        lines = [ln for ln in out.splitlines() if ln.strip()]
-        return "" if not lines else ""
+        # reasoning leaked into content: prefer a trailing JSON object,
+        # otherwise keep the last non-empty line (usually the real answer)
+        i, j = out.rfind("{"), out.rfind("}")
+        if i != -1 and j > i:
+            return out[i:j + 1]
+        lines = [ln.strip() for ln in out.splitlines() if ln.strip()]
+        return lines[-1] if lines else ""
     return out
 
 
@@ -68,8 +77,23 @@ class LLMClient:
                 reasoning = (getattr(msg, "reasoning_content", None)
                              or getattr(msg, "reasoning", None) or "")
                 if not content:
-                    last = RuntimeError(f"empty content from {name}")
-                    continue
+                    # reasoning-only response: ask once more, explicitly
+                    resp2 = await self.client.chat.completions.create(
+                        model=name,
+                        temperature=temperature,
+                        max_tokens=max_tokens,
+                        messages=[{"role": "system", "content": system},
+                                  {"role": "user", "content": user +
+                                   "\n\n上一次你只输出了思考过程。这次直接给出最终结果，不要任何解释。"}],
+                        **thinking_kwargs("off"),
+                    )
+                    msg2 = resp2.choices[0].message
+                    content = strip_reasoning((getattr(msg2, "content", None) or "").strip())
+                    if not content:
+                        last = RuntimeError(f"empty content from {name}")
+                        continue
+                    resp = resp2
+                    msg = msg2
                 usage = getattr(resp, "usage", None)
                 return {
                     "content": content,
@@ -125,8 +149,12 @@ class LLMClient:
                             await on_delta(text)
                 content = strip_reasoning("".join(parts))
                 if not content:
-                    last = RuntimeError(f"empty content from {name}")
-                    continue
+                    retry = await self.chat(
+                        model=name, system=system,
+                        user=user + "\n\n上一次你只输出了思考过程。这次直接给出最终结果，不要任何解释。",
+                        temperature=temperature, thinking="off", max_tokens=max_tokens,
+                    )
+                    return retry
                 return {
                     "content": content,
                     "reasoning": "".join(reasoning_parts),

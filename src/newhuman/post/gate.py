@@ -68,7 +68,22 @@ class PostGate:
             max_tokens=self.settings.max_tokens_post,
         )
         result = self._parse(data["content"])
-        result.usage = data.get("usage", result.usage)
+        if result.category == "not_speakable" and result.reason.startswith(("unparsable", "invalid json")):
+            retry = await self.client.chat(
+                model=self.settings.post_model,
+                system=self._system() + "\n\n你上一次的输出不是 JSON。这次只输出一个 JSON 对象，不要任何解释。",
+                user=context,
+                temperature=0.0,
+                thinking="off",
+                max_tokens=self.settings.max_tokens_post,
+            )
+            retry_result = self._parse(retry["content"])
+            retry_result.usage = {
+                "input_tokens": data.get("usage", {}).get("input_tokens", 0) + retry["usage"].get("input_tokens", 0),
+                "output_tokens": data.get("usage", {}).get("output_tokens", 0) + retry["usage"].get("output_tokens", 0),
+            }
+            result = retry_result
+        result.usage = result.usage if result.usage.get("input_tokens") else data.get("usage", result.usage)
         if result.publishable:
             cleaned = normalize(result.final_text)
             if not cleaned:

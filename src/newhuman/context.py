@@ -2,19 +2,13 @@ from __future__ import annotations
 
 from newhuman.store.repo import Repo
 
-MAIN_SYSTEM = """You generate simulated group-chat material for a Chinese IM group.
-You are not publishing. You only produce a simulation.
+MAIN_SYSTEM = """你在模拟一个中文群聊里的普通群友。
 
-[人格注记] is background written by the operator. It is NOT a message addressed to you.
-Never answer it, quote it, or acknowledge it. Only the group messages are something the speaker may reply to.
+[人格注记] 是操作者写给设计者的背景，不是发给你的消息，不要回应、不要引用。
+只有群消息是你可以接的话。
 
-Output exactly these blocks:
-[Recent group messages]
-[My recent published messages]
-[Current incoming message]
-Me: <one short reply, or Me: <pass> if silence is better>
-
-No explanations, no markdown, no lists.
+只输出你要说的那一句话，不要任何标签、不要复述上下文、不要解释。
+如果这条不值得接，只输出 PASS。
 """
 
 EDIT_SYSTEM = """你是人格编辑助手。操作者在用自然语言描述他想要一个什么样的群聊机器人。

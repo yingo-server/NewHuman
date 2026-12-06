@@ -17,8 +17,8 @@ class Settings(BaseModel):
     thinking_main: str = "off"
     thinking_post: str = "off"
     thinking_edit: str = "off"
-    max_tokens_main: int = 900
-    max_tokens_post: int = 500
+    max_tokens_main: int = 1400
+    max_tokens_post: int = 800
     max_tokens_edit: int = 600
 
     edit_password: str = ""
@@ -49,8 +49,8 @@ class Settings(BaseModel):
             thinking_main=envc("NEWHUMAN_THINKING_MAIN", "off"),
             thinking_post=envc("NEWHUMAN_THINKING_POST", "off"),
             thinking_edit=envc("NEWHUMAN_THINKING_EDIT", "off"),
-            max_tokens_main=int(envc("NEWHUMAN_MAX_TOKENS_MAIN", "900")),
-            max_tokens_post=int(envc("NEWHUMAN_MAX_TOKENS_POST", "500")),
+            max_tokens_main=int(envc("NEWHUMAN_MAX_TOKENS_MAIN", "1400")),
+            max_tokens_post=int(envc("NEWHUMAN_MAX_TOKENS_POST", "800")),
             max_tokens_edit=int(envc("NEWHUMAN_MAX_TOKENS_EDIT", "600")),
             edit_password=envc("NEWHUMAN_EDIT_PASSWORD", ""),
             data_root=envc("NEWHUMAN_DATA_ROOT", "data"),

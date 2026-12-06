@@ -251,6 +251,13 @@ class Repo:
                            "usage": {"input_tokens": 0, "output_tokens": 0}}, mutate)
         self.touch_index(gid, in_count, out_count, usage)
 
+    def count_messages(self, gid: str) -> dict:
+        records = self.messages(gid, 100000)
+        return {
+            "in_count": sum(1 for r in records if r["dir"] == "in"),
+            "out_count": sum(1 for r in records if r["dir"] == "out" and r["status"] != "refused"),
+        }
+
     def group_stats(self, gid: str) -> dict:
         return read_json(self.gdir(gid) / "stats.json",
                          {"schema": 1, "day": today(), "in_count": 0, "out_count": 0,
@@ -262,13 +269,14 @@ class Repo:
                  "usage": {"input_tokens": 0, "output_tokens": 0}}
         for gid in self.group_ids():
             s = self.group_stats(gid)
+            counts = self.count_messages(gid)
             groups[gid] = {
-                "in_count": s.get("in_count", 0),
-                "out_count": s.get("out_count", 0),
+                "in_count": counts["in_count"],
+                "out_count": counts["out_count"],
                 "usage": s.get("usage", {"input_tokens": 0, "output_tokens": 0}),
             }
-            total["in_count"] += s.get("in_count", 0)
-            total["out_count"] += s.get("out_count", 0)
+            total["in_count"] += counts["in_count"]
+            total["out_count"] += counts["out_count"]
             total["usage"]["input_tokens"] += s.get("usage", {}).get("input_tokens", 0)
             total["usage"]["output_tokens"] += s.get("usage", {}).get("output_tokens", 0)
         data = {"schema": 1, "day": today(), **total, "groups": groups, "updated_at": now_ts()}
