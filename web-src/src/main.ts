@@ -11,7 +11,7 @@ import { renderGroupList, } from "./features/groups";
 import { detailHeader, renderGroupDetail } from "./features/groups/detail";
 import { renderBots, onCreateBot, onToggleBot, onTestBot, onDeleteBot } from "./features/bots";
 import { renderRules, onSaveSettings, onSavePrompt, onResetPrompt } from "./features/rules";
-import { DOC_SECTIONS } from "./features/docs/content";
+import { renderDocs } from "./features/docs/content";
 import { maybeEl } from "./core/html";
 import { renderNav } from "./app/shell";
 import { errorBox } from "./ui/blocks";
@@ -58,11 +58,7 @@ const SECTIONS = [
     label: "说明",
     title: "说明",
     subtitle: "架构、术语与首次配置",
-    tabs: DOC_SECTIONS,
-    render: async (sub: string) => {
-      const found = DOC_SECTIONS.find((s) => s.key === sub) ?? DOC_SECTIONS[0];
-      return found?.render() ?? "";
-    },
+    render: async () => renderDocs(),
   },
 ];
 

@@ -131,4 +131,44 @@ export const NAV_HELP: Term[] = [
   { term: "说明", body: "就是你正在看的这一页。" },
 ];
 
-export const DOC_SECTIONS: Array<{ key: string; label: string; render: () => string }> = [];
+function section(title: string, body: string[], code?: string): string {
+  const paras = body.map((line) => `<p>${line}</p>`).join("");
+  return `<section class="doc-sec"><h3>${title}</h3>${paras}${
+    code ? `<pre class="code">${code}</pre>` : ""
+  }</section>`;
+}
+
+function termList(items: Term[]): string {
+  return `<dl class="terms">${items
+    .map(
+      (t) =>
+        `<dt>${t.term}</dt><dd>${t.body}${t.detail ? `<em>${t.detail}</em>` : ""}</dd>`,
+    )
+    .join("")}</dl>`;
+}
+
+/** Full documentation page, rendered from the structured content above. */
+export function renderDocs(): string {
+  return `
+    <div class="card">
+      <div class="card-head">
+        <div class="card-title">NewHuman 是什么</div>
+        <div class="card-note">先读这一页，再看其他页面</div>
+      </div>
+      ${ARCH.map((s) => section(s.title, s.body, s.code)).join("")}
+    </div>
+    <div class="card">
+      <div class="card-head">
+        <div class="card-title">术语</div>
+        <div class="card-note">界面上出现的专有名词</div>
+      </div>
+      ${termList(TERMS)}
+    </div>
+    <div class="card">
+      <div class="card-head">
+        <div class="card-title">界面</div>
+        <div class="card-note">每个分区做什么</div>
+      </div>
+      ${termList(NAV_HELP)}
+    </div>`;
+}
