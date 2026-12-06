@@ -18,6 +18,8 @@ import {
   editMeta,
   renderEdit,
 } from "./views/edit";
+import { bindBots, botsActions, botsMeta, renderBots } from "./views/bots";
+import { bindSecurity, renderSecurity, securityActions, securityMeta } from "./views/security";
 import {
   bindMemos,
   memosActions,
@@ -43,6 +45,8 @@ const NAV: Array<{ view: View; label: string; badge?: boolean }> = [
   { view: "groups", label: "群聊" },
   { view: "edit", label: "编辑" },
   { view: "memos", label: "备忘", badge: true },
+  { view: "security", label: "安全" },
+  { view: "bots", label: "机器人" },
   { view: "settings", label: "设置" },
 ];
 
@@ -50,12 +54,21 @@ const TEMPLATES: Record<View, string> = {
   overview: `
     <section class="view" id="view-overview">
       <div class="grid g4" id="ov-stats"></div>
-      <div class="card" style="margin-top:14px">
-        <div class="card-head">
-          <div class="card-title">群聊接入</div>
-          <div class="card-note">点击进入只读记录</div>
+      <div class="grid g2" style="margin-top:14px">
+        <div class="card">
+          <div class="card-head">
+            <div class="card-title">运行</div>
+            <div class="card-note">进程信息</div>
+          </div>
+          <div class="list" id="ov-runtime"></div>
         </div>
-        <div class="list" id="ov-groups"></div>
+        <div class="card">
+          <div class="card-head">
+            <div class="card-title">群聊接入</div>
+            <div class="card-note">点击进入只读记录</div>
+          </div>
+          <div class="list" id="ov-groups"></div>
+        </div>
       </div>
     </section>`,
   groups: `
@@ -94,6 +107,65 @@ const TEMPLATES: Record<View, string> = {
             <span class="hint">Enter 发送 · Shift+Enter 换行</span>
             <button class="btn primary" id="ed-send">发送</button>
           </div>
+        </div>
+      </div>
+    </section>`,
+  security: `
+    <section class="view" id="view-security">
+      <div class="card">
+        <div class="card-head">
+          <div class="card-title">黑名单</div>
+          <div class="card-note">按群隔离，解除后立即恢复</div>
+        </div>
+        <div class="row" style="gap:8px;margin-bottom:12px;flex-wrap:wrap">
+          <select class="select" id="sec-scope" style="max-width:320px"></select>
+        </div>
+        <div class="row" style="gap:8px;margin-bottom:12px;flex-wrap:wrap">
+          <input class="input grow" id="sec-sender" placeholder="用户 ID" style="max-width:320px">
+          <select class="select" id="sec-hours" style="max-width:160px">
+            <option value="0">永久</option>
+            <option value="1">1 小时</option>
+            <option value="6">6 小时</option>
+            <option value="24">24 小时</option>
+          </select>
+          <button class="btn primary" id="sec-add">拉黑</button>
+        </div>
+        <div class="list" id="sec-list"></div>
+      </div>
+      <div class="card">
+        <div class="card-head">
+          <div class="card-title">处置记录</div>
+          <div class="card-note">最近 50 条</div>
+        </div>
+        <div class="list" id="sec-events"></div>
+      </div>
+    </section>`,
+  bots: `
+    <section class="view" id="view-bots">
+      <div class="card">
+        <div class="card-head">
+          <div class="card-title">已接入机器人</div>
+          <div class="card-note">主动消息需要平台单独授权</div>
+        </div>
+        <div class="list" id="bt-list"></div>
+      </div>
+      <div class="card">
+        <div class="card-head">
+          <div class="card-title">添加机器人</div>
+          <div class="card-note">密钥写进环境变量，不入库</div>
+        </div>
+        <div class="grid g2">
+          <label class="field"><span>ID（字母数字与 - _）</span>
+            <input class="input" id="bt-id" placeholder="bot_fanyou"></label>
+          <label class="field"><span>显示名</span>
+            <input class="input" id="bt-name" placeholder="氾忧"></label>
+          <label class="field"><span>App ID</span>
+            <input class="input mono" id="bt-appid" placeholder="1905424410"></label>
+          <label class="field"><span>密钥环境变量名</span>
+            <input class="input mono" id="bt-secret" placeholder="QQ_APP_SECRET_FANYOU"></label>
+        </div>
+        <div class="row" style="justify-content:flex-end">
+          <button class="btn primary" id="bt-add">添加</button>
         </div>
       </div>
     </section>`,
@@ -145,15 +217,19 @@ const META: Record<View, () => Meta> = {
   groups: groupsMeta,
   edit: editMeta,
   memos: memosMeta,
+  security: securityMeta,
+  bots: botsMeta,
   settings: settingsMeta,
 };
 
-const ACTIONS: Record<View, (state: AppState) => string> = {
-  overview: overviewActions,
-  groups: groupsActions,
-  edit: editActions,
-  memos: memosActions,
-  settings: settingsActions,
+const ACTIONS: Record<View, () => string> = {
+  overview: () => overviewActions(),
+  groups: () => groupsActions(),
+  edit: () => editActions(),
+  memos: () => memosActions(),
+  security: () => securityActions(),
+  bots: () => botsActions(),
+  settings: () => settingsActions(),
 };
 
 const state = new AppState();
@@ -175,7 +251,7 @@ async function render(view: View): Promise<void> {
   $("title").textContent = meta.title;
   $("subtitle").textContent = meta.subtitle;
   $("crumb").innerHTML = `NewHuman <b>/ ${esc(meta.title)}</b>`;
-  $("actions").innerHTML = ACTIONS[view](state);
+  $("actions").innerHTML = ACTIONS[view]();
 
   document.querySelectorAll<HTMLElement>(".navbtn").forEach((b) => {
     b.classList.toggle("on", b.dataset.view === view);
@@ -188,6 +264,13 @@ async function render(view: View): Promise<void> {
     bindGroups(state);
     bindEdit(state);
     bindMemos(state);
+    bindSecurity(state);
+    bindBots(
+      () => state.bot,
+      (id) => {
+        state.bot = id;
+      },
+    );
     bindSettings(state);
     delegate($("views"), "[data-act]", (target) => void onAction(target.dataset.act ?? "", view));
     delegate($("views"), "[data-gid]", (target) => {
@@ -213,6 +296,8 @@ async function loadView(view: View, force = false): Promise<void> {
   if (view === "groups") await renderGroups(state);
   if (view === "edit") await renderEdit(state);
   if (view === "memos") await renderMemos(state);
+  if (view === "security") await renderSecurity(state);
+  if (view === "bots") await renderBots();
   if (view === "settings") await renderSettings(state);
   state.cache.set(key, $("views").innerHTML);
 }

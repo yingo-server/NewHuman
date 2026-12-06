@@ -19,13 +19,15 @@ from newhuman.store.repo import Repo, now_ts
 class App:
     """Composition root: ingress, debounce, pipeline, stats."""
 
-    def __init__(self, settings: Settings, send=None):
+    def __init__(self, settings: Settings, send=None, bot_id: str = "default"):
         self.settings = settings
-        self.repo = Repo(settings.data_root)
+        self.bot_id = bot_id
+        self.repo = Repo(settings.data_root, bot_id)
         self.client = LLMClient(settings)
         self.post = PostGate(self.client, settings)
         self.sender = send
-        self.pipeline = Pipeline(self.repo, self.client, self.post, settings, self._send)
+        self.pipeline = Pipeline(self.repo, self.client, self.post, settings,
+                                 self._send, self.warn_injection)
         self.limiter = RateLimiter(
             user_window=settings.rate_user_window,
             user_limit=settings.rate_user_limit,
@@ -40,6 +42,16 @@ class App:
         self.debouncer = Debouncer(flush, window=settings.debounce_seconds)
         self._stats_task: asyncio.Task | None = None
         self.on_change = None  # optional callback(group_id) for live UI updates
+
+    async def warn_injection(self, group_id: str, sender_id: str, reason: str) -> None:
+        """Publish the security notice in place of the reply that was withheld."""
+        self.repo.set_filtered(group_id, sender_id, now_ts() + 1800, "temp")
+        self.repo.add_security_event(group_id, {
+            "sender_id": sender_id, "kind": "injection", "action": "warn_30m",
+            "note": reason,
+        })
+        await self._send(group_id, warning_text(sender_id))
+        self.changed(group_id)
 
     def changed(self, group_id: str) -> None:
         if self.on_change is None:

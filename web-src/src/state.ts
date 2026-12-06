@@ -4,7 +4,24 @@
 
 import type { StreamEvent } from "./types";
 
-export type View = "overview" | "groups" | "edit" | "memos" | "settings";
+export type View =
+  | "overview"
+  | "groups"
+  | "edit"
+  | "memos"
+  | "security"
+  | "bots"
+  | "settings";
+
+export const VIEWS: View[] = [
+  "overview",
+  "groups",
+  "edit",
+  "memos",
+  "security",
+  "bots",
+  "settings",
+];
 
 export interface Meta {
   title: string;
@@ -59,6 +76,7 @@ export class ViewCache {
 
 export class AppState {
   view: View = "overview";
+  bot = "";
   group = "";
   mode: "chat" | "edit" = "chat";
   prompt = "main";
@@ -84,7 +102,7 @@ export class AppState {
   restore(): View {
     try {
       const saved = sessionStorage.getItem(this.storageKey);
-      if (saved && ["overview", "groups", "edit", "memos", "settings"].includes(saved)) {
+      if (saved && VIEWS.includes(saved as View)) {
         return saved as View;
       }
     } catch {

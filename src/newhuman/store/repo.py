@@ -1,8 +1,21 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright (c) 2026 NewHuman
 # Dual-licensed: see LICENSE and LICENSE-COMMERCIAL.md
+"""Persistence layer.
+
+Every group lives under one bot, so a group that hosts several bots keeps
+several fully isolated contexts:
+
+    data/
+      runtime.json                 first_run_at, last_start_at, starts
+      bots/<bot_id>/bot.json       bot config (secrets stay in env)
+      bots/<bot_id>/index.json     groups this bot has seen
+      bots/<bot_id>/groups/<group_id>/{group,dialogue,post_dialogue,message,...}
+      stats.json                   global aggregate, refreshed every 5 minutes
+"""
 from __future__ import annotations
 
+import json
 import time
 import uuid
 from pathlib import Path
@@ -28,25 +41,59 @@ def today() -> str:
     return time.strftime("%Y-%m-%d")
 
 
-class Repo:
-    """Single access point for every JSON file on disk."""
+def safe(name: str) -> str:
+    """Filesystem-safe directory name for an external identifier."""
+    out = "".join(c if (c.isalnum() or c in "-_.") else "_" for c in str(name))
+    return out[:96] or "_"
 
-    def __init__(self, root: str = "data"):
+
+class Repo:
+    """All disk access for one bot. Groups of different bots never share state."""
+
+    def __init__(self, root: str = "data", bot_id: str = "default"):
         self.root = Path(root)
-        ensure_dir(self.root)
-        ensure_dir(self.root / "groups")
-        ensure_dir(self.root / "prompts")
+        self.bot_id = bot_id
+        self.bot_dir = self.root / "bots" / safe(bot_id)
+        self.groups_dir = self.bot_dir / "groups"
+        ensure_dir(self.groups_dir)
+        self.record_boot()
+
+    # ---------- runtime ----------
+    @property
+    def runtime_path(self) -> Path:
+        return self.root / "runtime.json"
+
+    def record_boot(self) -> dict:
+        """Stamp first ever run, latest start and total starts."""
+        def mutate(data):
+            data.setdefault("first_run_at", now_ts())
+            data["last_start_at"] = now_ts()
+            data["starts"] = data.get("starts", 0) + 1
+
+        return update_json(self.runtime_path, {"schema": 1}, mutate)
+
+    def runtime(self) -> dict:
+        data = read_json(self.runtime_path, {"schema": 1})
+        first = data.get("first_run_at")
+        last = data.get("last_start_at")
+        return {
+            "first_run_at": first,
+            "last_start_at": last,
+            "starts": data.get("starts", 0),
+            "uptime_seconds": max(0, now_ts() - last) if last else 0,
+            "age_seconds": max(0, now_ts() - first) if first else 0,
+        }
 
     # ---------- paths ----------
     def gdir(self, gid: str) -> Path:
-        p = self.root / "groups" / gid
+        p = self.groups_dir / safe(gid)
         ensure_dir(p)
         ensure_dir(p / "memos" / "pending")
         ensure_dir(p / "memos" / "resolved")
         return p
 
     def index_path(self) -> Path:
-        return self.root / "index.json"
+        return self.bot_dir / "index.json"
 
     def stats_path(self) -> Path:
         return self.root / "stats.json"
@@ -66,6 +113,7 @@ class Repo:
                 meta_path,
                 {
                     "schema": 1,
+                    "bot_id": self.bot_id,
                     "group_id": gid,
                     "note": "",
                     "protocol": protocol,
@@ -90,24 +138,24 @@ class Repo:
             items = data.setdefault("groups", [])
             for item in items:
                 if item["group_id"] == gid:
-                    break
-            else:
-                items.append(
-                    {
-                        "group_id": gid,
-                        "note": "",
-                        "protocol": protocol,
-                        "connected_at": now_ts(),
-                        "last_active_at": 0,
-                        "in_count": 0,
-                        "out_count": 0,
-                        "usage": {"input_tokens": 0, "output_tokens": 0},
-                    }
-                )
+                    return
+            items.append(
+                {
+                    "group_id": gid,
+                    "note": "",
+                    "protocol": protocol,
+                    "connected_at": now_ts(),
+                    "last_active_at": 0,
+                    "in_count": 0,
+                    "out_count": 0,
+                    "usage": {"input_tokens": 0, "output_tokens": 0},
+                }
+            )
 
         update_json(self.index_path(), {"schema": 1, "groups": []}, mutate)
 
-    def touch_index(self, gid: str, in_count: int = 0, out_count: int = 0, usage: dict | None = None) -> None:
+    def touch_index(self, gid: str, in_count: int = 0, out_count: int = 0,
+                    usage: dict | None = None) -> None:
         def mutate(data):
             for item in data.setdefault("groups", []):
                 if item["group_id"] != gid:
@@ -171,9 +219,7 @@ class Repo:
             if rec["dir"] == "in":
                 mark = "（限流）" if rec.get("rate_limited") else ""
                 out.append(f"{rec['sender_name']}({rec['sender_id'][-4:]}){mark}: {rec['raw_text']}")
-            else:
-                if rec["status"] == "refused":
-                    continue
+            elif rec["status"] != "refused":
                 out.append(f"我: {rec.get('post_text') or rec.get('raw_text')}")
         return out[-limit:]
 
@@ -181,7 +227,9 @@ class Repo:
         texts = [
             r.get("post_text") or r.get("raw_text")
             for r in self.messages(gid, 300)
-            if r["dir"] == "out" and r["status"] in ("sent", "replaced") and r.get("kind") == "chat"
+            if r["dir"] == "out"
+            and r["status"] in ("sent", "replaced")
+            and r.get("kind") == "chat"
         ]
         return [t for t in texts if t][-limit:]
 
@@ -193,7 +241,8 @@ class Repo:
         data = read_json(self.dialogue_path(gid), {"schema": 1, "entries": []})
         return data.get("entries", [])[-limit:]
 
-    def append_dialogue(self, gid: str, role: str, text: str, memo_id: str | None = None) -> dict:
+    def append_dialogue(self, gid: str, role: str, text: str,
+                        memo_id: str | None = None) -> dict:
         entry = {"id": new_id("entry"), "ts": now_ts(), "role": role,
                  "text": text, "memo_id": memo_id}
         append_json_list(self.dialogue_path(gid), "entries", entry)
@@ -212,13 +261,16 @@ class Repo:
         append_json_list(path, "turns", turn)
 
     # ---------- security ----------
+    def security_path(self, gid: str) -> Path:
+        return self.gdir(gid) / "security.json"
+
     def security(self, gid: str) -> dict:
-        return read_json(self.gdir(gid) / "security.json",
+        return read_json(self.security_path(gid),
                          {"schema": 1, "group_id": gid, "events": [], "filtered": []})
 
     def add_security_event(self, gid: str, evt: dict) -> None:
         evt = {"id": new_id("evt"), "ts": now_ts(), **evt}
-        append_json_list(self.gdir(gid) / "security.json", "events", evt)
+        append_json_list(self.security_path(gid), "events", evt)
 
     def set_filtered(self, gid: str, sender_id: str, until: int | None, level: str) -> None:
         def mutate(data):
@@ -227,7 +279,7 @@ class Repo:
                 items.append({"sender_id": sender_id, "until": until, "level": level})
             data["filtered"] = items
 
-        update_json(self.gdir(gid) / "security.json",
+        update_json(self.security_path(gid),
                     {"schema": 1, "group_id": gid, "events": [], "filtered": []}, mutate)
 
     def filtered_until(self, gid: str, sender_id: str) -> int:
@@ -237,7 +289,8 @@ class Repo:
         return 0
 
     # ---------- stats ----------
-    def add_stats(self, gid: str, in_count: int = 0, out_count: int = 0, usage: dict | None = None) -> None:
+    def add_stats(self, gid: str, in_count: int = 0, out_count: int = 0,
+                  usage: dict | None = None) -> None:
         path = self.gdir(gid) / "stats.json"
 
         def mutate(data):
@@ -267,22 +320,28 @@ class Repo:
                           "usage": {"input_tokens": 0, "output_tokens": 0}})
 
     def flush_global_stats(self) -> dict:
+        """Aggregate every bot and every group into data/stats.json."""
         groups: dict[str, dict] = {}
         total = {"in_count": 0, "out_count": 0,
                  "usage": {"input_tokens": 0, "output_tokens": 0}}
-        for gid in self.group_ids():
-            s = self.group_stats(gid)
-            counts = self.count_messages(gid)
-            groups[gid] = {
-                "in_count": counts["in_count"],
-                "out_count": counts["out_count"],
-                "usage": s.get("usage", {"input_tokens": 0, "output_tokens": 0}),
-            }
-            total["in_count"] += counts["in_count"]
-            total["out_count"] += counts["out_count"]
-            total["usage"]["input_tokens"] += s.get("usage", {}).get("input_tokens", 0)
-            total["usage"]["output_tokens"] += s.get("usage", {}).get("output_tokens", 0)
-        data = {"schema": 1, "day": today(), **total, "groups": groups, "updated_at": now_ts()}
+        for bot_id, repo in iter_bot_repos(self.root):
+            for gid in repo.group_ids():
+                s = repo.group_stats(gid)
+                counts = repo.count_messages(gid)
+                key = f"{bot_id}/{gid}"
+                groups[key] = {
+                    "bot_id": bot_id,
+                    "group_id": gid,
+                    "in_count": counts["in_count"],
+                    "out_count": counts["out_count"],
+                    "usage": s.get("usage", {"input_tokens": 0, "output_tokens": 0}),
+                }
+                total["in_count"] += counts["in_count"]
+                total["out_count"] += counts["out_count"]
+                total["usage"]["input_tokens"] += s.get("usage", {}).get("input_tokens", 0)
+                total["usage"]["output_tokens"] += s.get("usage", {}).get("output_tokens", 0)
+        data = {"schema": 1, "day": today(), **total, "groups": groups,
+                "updated_at": now_ts()}
         write_json(self.stats_path(), data)
         return data
 
@@ -292,6 +351,7 @@ class Repo:
         memo = {
             "schema": 1,
             "id": new_id("memo"),
+            "bot_id": self.bot_id,
             "group_id": gid,
             "group_note": self.group_meta(gid).get("note", ""),
             "ts": now_ts(),
@@ -328,20 +388,17 @@ class Repo:
 
     def mark_memo_read(self, gid: str) -> int:
         count = 0
-        unread = 0
         for memo in self.memos(gid, "pending"):
-            path = self.gdir(gid) / "memos" / "pending" / f"{memo['id']}.json"
             if not memo.get("read"):
                 memo["read"] = True
-                write_json(path, memo)
+                write_json(self.gdir(gid) / "memos" / "pending" / f"{memo['id']}.json", memo)
                 count += 1
-        for memo in self.memos(gid, "pending"):
-            if not memo.get("read"):
-                unread += 1
+        unread = sum(1 for m in self.memos(gid, "pending") if not m.get("read"))
         update_json(self.gdir(gid) / "group.json", {}, lambda d: d.update(memo_unread=unread))
         return count
 
-    def resolve_memo(self, gid: str, memo_id: str, status: str, suggested: str | None = None) -> dict | None:
+    def resolve_memo(self, gid: str, memo_id: str, status: str,
+                     suggested: str | None = None) -> dict | None:
         memo = self.memo(gid, memo_id)
         if not memo:
             return None
@@ -356,3 +413,58 @@ class Repo:
         unread = sum(1 for m in self.memos(gid, "pending") if not m.get("read"))
         update_json(self.gdir(gid) / "group.json", {}, lambda d: d.update(memo_unread=unread))
         return memo
+
+
+# ---------- bot registry ----------
+
+def bots_path(root: str | Path) -> Path:
+    return Path(root) / "bots.json"
+
+
+def load_bots(root: str = "data") -> list[dict]:
+    data = read_json(bots_path(root), {"schema": 1, "bots": []})
+    return data.get("bots", [])
+
+
+def save_bots(root: str, bots: list[dict]) -> None:
+    write_json(bots_path(root), {"schema": 1, "bots": bots, "updated_at": now_ts()})
+
+
+def upsert_bot(root: str, bot: dict) -> list[dict]:
+    bots = load_bots(root)
+    for i, existing in enumerate(bots):
+        if existing["id"] == bot["id"]:
+            bots[i] = {**existing, **bot}
+            break
+    else:
+        bots.append(bot)
+    save_bots(root, bots)
+    return bots
+
+
+def remove_bot(root: str, bot_id: str) -> bool:
+    bots = load_bots(root)
+    kept = [b for b in bots if b["id"] != bot_id]
+    if len(kept) == len(bots):
+        return False
+    save_bots(root, kept)
+    return True
+
+
+def iter_bot_repos(root: str | Path) -> list[tuple[str, Repo]]:
+    """One Repo per bot directory on disk, registered or not."""
+    base = Path(root) / "bots"
+    out: list[tuple[str, Repo]] = []
+    if not base.exists():
+        return out
+    for d in sorted(base.iterdir()):
+        if d.is_dir():
+            out.append((d.name, Repo(str(root), d.name)))
+    return out
+
+
+def all_pending_memos(root: str = "data") -> list[dict]:
+    out: list[dict] = []
+    for _, repo in iter_bot_repos(root):
+        out.extend(repo.all_pending_memos())
+    return sorted(out, key=lambda m: m.get("ts", 0), reverse=True)

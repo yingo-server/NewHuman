@@ -85,6 +85,7 @@ export type Decision = "pass" | "replace" | "refuse";
 export interface Memo {
   schema: number;
   id: string;
+  bot_id: string;
   group_id: string;
   group_note: string;
   ts: number;
@@ -141,9 +142,54 @@ export type StreamEvent =
       type: "final";
       decision: Decision | "edit";
       final_text: string;
+      segments?: string[];
       reason: string;
       category: string;
       published?: boolean;
     }
   | { type: "error"; message: string }
   | { type: "done" };
+
+
+export interface BlockedSender {
+  sender_id: string;
+  level: string;
+  until: number;
+  permanent: boolean;
+  expired: boolean;
+  remaining: number | null;
+}
+
+export interface SecurityEvent {
+  id: string;
+  ts: number;
+  sender_id?: string;
+  kind?: string;
+  action?: string;
+  note?: string;
+  turn_id?: string | null;
+}
+
+export interface SecurityResponse {
+  filtered: BlockedSender[];
+  events: SecurityEvent[];
+}
+
+export interface Bot {
+  id: string;
+  name: string;
+  protocol: string;
+  app_id: string;
+  secret_env: string;
+  active_message: boolean;
+  enabled: boolean;
+  groups?: number;
+}
+
+export interface RuntimeInfo {
+  first_run_at: number;
+  last_start_at: number;
+  starts: number;
+  uptime_seconds: number;
+  age_seconds: number;
+}

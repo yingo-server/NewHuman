@@ -9,7 +9,7 @@ import time
 from newhuman.context import EDIT_SYSTEM, MAIN_SYSTEM, ContextBuilder
 from newhuman.llm.client import LLMClient
 from newhuman.post.gate import PostGate, PostResult, normalize
-from newhuman.runtime.command import LOCKED_REPLY, warning_text
+from newhuman.runtime.command import LOCKED_REPLY
 from newhuman.settings import Settings
 from newhuman.store.repo import Repo, new_id, now_ts
 
@@ -32,12 +32,13 @@ def _extract_candidate(raw: str) -> str | None:
 
 class Pipeline:
     def __init__(self, repo: Repo, client: LLMClient, post: PostGate,
-                 settings: Settings, send):
+                 settings: Settings, send, warn_injection=None):
         self.repo = repo
         self.client = client
         self.post = post
         self.settings = settings
         self.send = send          # async (group_id, text) -> None
+        self.warn_injection = warn_injection or (lambda *a, **k: None)
         self.ctx = ContextBuilder(repo)
 
     # ---------------- main chat turn ----------------
@@ -133,12 +134,7 @@ class Pipeline:
             final_text = result.final_text
             status = "replaced" if result.decision == "replace" else "sent"
             if publish:
-                try:
-                    await self.send(gid, final_text)
-                    published = True
-                except Exception as e:  # noqa: BLE001
-                    self.repo.add_security_event(gid, {"kind": "send_error", "action": "drop",
-                                                       "note": str(e)[:160]})
+                published = await self._send_segments(gid, result.segments)
             rec = (self.repo.add_out(gid, turn_id, status, "chat", trigger_ids,
                                      candidate, final_text, reason=result.reason)
                    if record else {"id": ""})
@@ -163,15 +159,37 @@ class Pipeline:
                                      "mode": "chat", "steps": steps})
 
         if result.category == "injection":
-            self._handle_injection(gid, sender, turn_id, result)
+            await self.warn_injection(gid, sender, result.reason)
 
         if emit:
             await emit({"type": "final", "decision": result.decision,
-                        "final_text": final_text, "reason": result.reason,
-                        "category": result.category, "published": published})
+                        "final_text": final_text, "segments": result.segments,
+                        "reason": result.reason, "category": result.category,
+                        "published": published})
         return {"turn_id": turn_id, "decision": result.decision,
-                "final_text": final_text, "reason": result.reason,
-                "category": result.category, "published": published}
+                "final_text": final_text, "segments": result.segments,
+                "reason": result.reason, "category": result.category,
+                "published": published}
+
+    async def _send_segments(self, gid: str, segments: list[str]) -> bool:
+        """Send each segment as its own message.
+
+        The sender decides per call whether a passive token is still usable or
+        active messaging must take over. A short gap between segments keeps the
+        burst from looking machine-generated.
+        """
+        sent_any = False
+        for i, text in enumerate(segments):
+            if i:
+                await asyncio.sleep(0.6 + min(len(text), 40) * 0.03)
+            try:
+                await self.send(gid, text)
+                sent_any = True
+            except Exception as e:  # noqa: BLE001
+                self.repo.add_security_event(gid, {"kind": "send_error", "action": "drop",
+                                                   "note": f"segment {i + 1}: {str(e)[:120]}"})
+                break
+        return sent_any
 
     # ---------------- edit turn ----------------
     async def run_edit(self, gid: str, text: str, emit=None) -> dict:
@@ -206,22 +224,5 @@ class Pipeline:
         return {"turn_id": turn_id, "reply": reply}
 
     # ---------------- security ----------------
-    def _handle_injection(self, gid: str, sender: str, turn_id: str, result: PostResult) -> None:
-        until = self.repo.filtered_until(gid, sender)
-        permanent = until > 10 ** 12
-        if permanent:
-            return
-        if until > time.time():
-            self.repo.set_filtered(gid, sender, 10 ** 13, "permanent")
-            self.repo.add_security_event(gid, {"sender_id": sender, "kind": "injection",
-                                               "action": "lock", "turn_id": turn_id,
-                                               "note": result.reason})
-            return
-        self.repo.set_filtered(gid, sender, now_ts() + 1800, "temp")
-        self.repo.add_security_event(gid, {"sender_id": sender, "kind": "injection",
-                                           "action": "warn_30m", "turn_id": turn_id,
-                                           "note": result.reason})
-        asyncio.create_task(self.send(gid, warning_text(sender)))
-
     def locked_reply_needed(self, gid: str, sender: str) -> bool:
         return self.repo.filtered_until(gid, sender) > time.time()

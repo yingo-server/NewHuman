@@ -57,7 +57,7 @@ export async function renderEdit(state: AppState): Promise<void> {
 async function loadHistory(state: AppState): Promise<void> {
   const thread = $("ed-thread");
   if (!state.group) return;
-  const data = await api.dialogue(state.group, 30);
+  const data = await api.dialogue(state.bot, state.group, 30);
   const entries: DialogueEntry[] = data.entries;
   thread.innerHTML = entries.length
     ? entries
@@ -172,7 +172,7 @@ async function send(state: AppState): Promise<void> {
   };
 
   try {
-    await api.streamTurn(state.group, text, state.mode, (ev: StreamEvent) => {
+    await api.streamTurn(state.bot, state.group, text, state.mode, (ev: StreamEvent) => {
       if (ev.type === "delta") {
         if (receipt.isConnected) receipt.remove();
         replyText.textContent = (replyText.textContent ?? "") + ev.text;

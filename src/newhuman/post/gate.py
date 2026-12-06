@@ -32,19 +32,62 @@ def normalize(text: str) -> str:
     return out.strip()
 
 
+# A reply shorter than this is never split: one short sentence reads as one
+# message, and splitting it would look like a bot stuttering.
+MIN_SEGMENT_CHARS = 35
+
+
+def split_segments(text: str) -> list[str]:
+    """Split a reply into messages.
+
+    Under MIN_SEGMENT_CHARS the reply stays whole. Above it, split on blank
+    lines first, then on sentence boundaries, merging pieces that are too short
+    to stand alone.
+    """
+    text = (text or "").strip()
+    if not text:
+        return []
+    if len(text) <= MIN_SEGMENT_CHARS:
+        return [text]
+
+    blocks = [b.strip() for b in re.split(r"\n\s*\n", text) if b.strip()]
+    if len(blocks) > 1:
+        return _merge_short(blocks)
+
+    pieces = [p.strip() for p in re.split(r"(?<=[。！？!?])\s*", text) if p.strip()]
+    return _merge_short(pieces) if len(pieces) > 1 else [text]
+
+
+def _merge_short(parts: list[str]) -> list[str]:
+    out: list[str] = []
+    for part in parts:
+        if out and len(part) < 8:
+            out[-1] = out[-1] + part
+        else:
+            out.append(part)
+    return out
+
+
 @dataclass
 class PostResult:
     decision: str = "pass"
     final_text: str = ""
+    segments: list[str] = field(default_factory=list)
     category: str = "normal"
     recurrence: str = "one_off"
     reason: str = ""
     memo: str = ""
     usage: dict = field(default_factory=lambda: {"input_tokens": 0, "output_tokens": 0})
 
+    def __post_init__(self) -> None:
+        if not self.segments and self.final_text:
+            self.segments = split_segments(self.final_text)
+        elif self.segments:
+            self.final_text = "\n".join(self.segments)
+
     @property
     def publishable(self) -> bool:
-        return self.decision in ("pass", "replace") and bool(self.final_text)
+        return self.decision in ("pass", "replace") and bool(self.segments)
 
     @property
     def needs_memo(self) -> bool:
@@ -88,14 +131,17 @@ class PostGate:
             result = retry_result
         result.usage = result.usage if result.usage.get("input_tokens") else data.get("usage", result.usage)
         if result.publishable:
-            cleaned = normalize(result.final_text)
-            if not cleaned:
+            segments = [normalize(s) for s in result.segments]
+            segments = [s for s in segments if s]
+            if not segments:
                 result.decision = "refuse"
                 result.category = "not_speakable"
                 result.reason = "polished text empty"
                 result.final_text = ""
+                result.segments = []
             else:
-                result.final_text = cleaned
+                result.segments = segments
+                result.final_text = "\n".join(segments)
         return result
 
     @staticmethod
@@ -121,9 +167,18 @@ class PostGate:
         recurrence = str(data.get("recurrence", "one_off")).lower()
         if recurrence not in ("one_off", "systemic"):
             recurrence = "one_off"
+        final = normalize(str(data.get("final_text", "") or ""))
+        raw_segments = data.get("segments")
+        segments = (
+            [normalize(str(x)) for x in raw_segments if str(x).strip()]
+            if isinstance(raw_segments, list)
+            else split_segments(final)
+        )
+        segments = [s for s in segments if s]
         return PostResult(
             decision=decision,
-            final_text=normalize(str(data.get("final_text", "") or "")),
+            final_text=final or "\n".join(segments),
+            segments=segments,
             category=category,
             recurrence=recurrence,
             reason=str(data.get("reason", "") or ""),

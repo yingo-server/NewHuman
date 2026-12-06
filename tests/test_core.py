@@ -180,3 +180,41 @@ def test_identifiers_stay_on_one_line():
     gid, uid = "E348A0B5F121BE88AF6FBEF7844211FB", "67121AABAAE4812DB39D402CE1DB9C36"
     for text in (help_text(gid, uid), warning_text(uid)):
         assert any(line == f"GROUP_ID: {gid}" or line == f"USER_ID: {uid}" for line in text.splitlines())
+
+
+def test_segment_under_35_stays_whole():
+    from newhuman.post.gate import split_segments
+
+    short = "累就别硬撑，回去躺着"
+    assert len(short) < 35
+    assert split_segments(short) == [short]
+
+
+def test_segment_long_reply_splits():
+    from newhuman.post.gate import split_segments
+
+    long = "我也想啊。可是这周还有个汇报要交，周三之前必须把材料写完，不然又得被追着问进度了。"
+    assert len(long) > 35
+    parts = split_segments(long)
+    assert len(parts) >= 2
+    assert "".join(parts).replace(" ", "") == long.replace(" ", "")
+
+
+def test_segment_blank_line_blocks():
+    from newhuman.post.gate import split_segments
+
+    text = "第一段说完了。\n\n第二段另起一行接着说，说完就收。"
+    parts = split_segments(text)
+    assert parts == ["第一段说完了。", "第二段另起一行接着说，说完就收。"]
+
+
+def test_post_result_derives_segments():
+    from newhuman.post.gate import PostResult
+
+    r = PostResult(decision="pass", final_text="累就别硬撑")
+    assert r.segments == ["累就别硬撑"]
+    assert r.publishable is True
+
+    empty = PostResult(decision="refuse", final_text="")
+    assert empty.segments == []
+    assert empty.publishable is False

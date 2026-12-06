@@ -7,7 +7,27 @@ import { $, esc, fmt, skeleton, timeAgo } from "../dom";
 import type { AppState, View } from "../state";
 import type { Group } from "../types";
 
+function duration(seconds: number | undefined): string {
+  const s = Math.max(0, Math.floor(seconds ?? 0));
+  const d = Math.floor(s / 86400);
+  const h = Math.floor((s % 86400) / 3600);
+  const m = Math.floor((s % 3600) / 60);
+  if (d) return `${d}d ${h}h`;
+  if (h) return `${h}h ${m}m`;
+  if (m) return `${m}m ${s % 60}s`;
+  return `${s}s`;
+}
+
+function dateOf(ts: number | undefined): string {
+  if (!ts) return "—";
+  const d = new Date(ts * 1000);
+  const p = (n: number) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
+}
+
 export async function renderOverview(state: AppState): Promise<void> {
+  // overview is fetched once per visit; the SSE stream pushes change notices
+  // and invalidate() re-renders only then.
   const stats = $("ov-stats");
   const list = $("ov-groups");
   stats.innerHTML = skeleton(2);
@@ -38,8 +58,35 @@ export async function renderOverview(state: AppState): Promise<void> {
       <div class="stat">
         <div class="stat-k">群聊接入</div>
         <div class="stat-v">${data.groups.length}</div>
-        <div class="stat-m">待处理备忘 ${data.memos}</div>
+        <div class="stat-m">${data.bots} 个机器人 · 待处理备忘 ${data.memos}</div>
       </div>`;
+
+    const rt = data.runtime || {};
+    const run = $("ov-runtime");
+    if (run) {
+      run.innerHTML = `
+        <div class="row">
+          <div class="row-main">
+            <div class="row-name">运行时长</div>
+            <div class="row-meta">本次启动至今</div>
+          </div>
+          <div class="row-side mono">${duration(rt.uptime_seconds)}</div>
+        </div>
+        <div class="row">
+          <div class="row-main">
+            <div class="row-name">首次运行</div>
+            <div class="row-meta">${esc(dateOf(rt.first_run_at))}</div>
+          </div>
+          <div class="row-side mono">${rt.age_seconds ? duration(rt.age_seconds) : "—"}</div>
+        </div>
+        <div class="row">
+          <div class="row-main">
+            <div class="row-name">启动次数</div>
+            <div class="row-meta">累计</div>
+          </div>
+          <div class="row-side mono">${fmt(rt.starts)}</div>
+        </div>`;
+    }
 
     list.innerHTML = data.groups.length
       ? data.groups

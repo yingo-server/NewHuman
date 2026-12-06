@@ -3,69 +3,159 @@
 # Dual-licensed: see LICENSE and LICENSE-COMMERCIAL.md
 """QQ official protocol runner.
 
-Replies are sent through the passive-reply endpoint (msg_id scoped). Sending an
-unsolicited message requires a separate permission that this bot does not hold;
-when no msg_id is available the send is dropped and logged instead of failing.
+One process can host several bots. Each bot gets its own Repo, so a group that
+hosts two bots keeps two fully isolated contexts.
+
+Reply mode per bot:
+
+  passive  reply with the msg_id of the @ message that triggered the turn.
+           Works without extra permission, but a msg_id expires and allows only
+           a handful of replies, so long segmented replies fall back to active.
+
+  active   send without msg_id. Requires the platform's proactive-message
+           permission. Used when passive is unavailable or exhausted.
 """
 from __future__ import annotations
 
 import os
+import sys
+import time
 
 import botpy
 from botpy.message import GroupMessage
 
 from newhuman.app import App
 from newhuman.settings import Settings
+from newhuman.store.repo import load_bots, safe, upsert_bot
+
+# A msg_id is valid for a short window and allows a limited number of replies.
+PASSIVE_TTL_SECONDS = 300
+PASSIVE_MAX_REPLIES = 5
 
 settings = Settings.from_env()
 intents = botpy.Intents(public_messages=True)
 
 
-class NewHumanClient(botpy.Client):
-    def __init__(self, **kwargs):
+class BotRunner(botpy.Client):
+    def __init__(self, bot: dict, **kwargs):
         super().__init__(**kwargs)
-        self.app = App(settings, send=self.send_group)
-        # group_openid -> msg_id of the most recent inbound @ message
-        self.reply_token: dict[str, str] = {}
+        self.bot = bot
+        self.bot_id = bot["id"]
+        self.app = App(settings, send=self.send_group, bot_id=self.bot_id)
+        # group_id -> (msg_id, issued_at, replies_used)
+        self.passive: dict[str, tuple[str, float, int]] = {}
 
     async def on_ready(self):
-        print("[NewHuman] official QQ bot ready")
+        print(f"[NewHuman] bot {self.bot_id} ready")
         self.app.start_background()
 
     async def send_group(self, group_id: str, text: str) -> None:
-        msg_id = self.reply_token.get(group_id)
-        if not msg_id:
-            print(f"[NewHuman] drop: no reply token for {group_id}")
+        token = self.passive.get(group_id)
+        now = time.monotonic()
+        active_allowed = bool(self.bot.get("active_message"))
+
+        use_passive = False
+        msg_id = ""
+        if token:
+            msg_id, issued, used = token
+            if now - issued < PASSIVE_TTL_SECONDS and used < PASSIVE_MAX_REPLIES:
+                use_passive = True
+
+        if not use_passive and not active_allowed:
+            # Passive budget exhausted (msg_id expired or its reply quota used up)
+            # and proactive messaging is off: the remaining segments are dropped.
+            print(f"[NewHuman] {self.bot_id}/{group_id}: passive budget spent, "
+                  f"active messaging disabled; dropping")
+            self.app.repo.add_security_event(group_id, {
+                "kind": "send_blocked", "action": "drop",
+                "note": "passive budget spent; enable active_message for longer replies",
+            })
             return
+
         try:
-            await self.api.post_group_message(
-                group_openid=group_id,
-                msg_id=msg_id,
-                msg_type=0,
-                content=text,
-            )
+            if use_passive:
+                await self.api.post_group_message(
+                    group_openid=group_id, msg_id=msg_id, msg_type=0, content=text
+                )
+                self.passive[group_id] = (msg_id, issued, used + 1)
+            else:
+                await self.api.post_group_message(
+                    group_openid=group_id, msg_type=0, content=text
+                )
         except Exception as e:  # noqa: BLE001
-            print(f"[NewHuman] send failed: {e}")
+            print(f"[NewHuman] {self.bot_id}/{group_id} send failed: {e}")
 
     async def on_group_at_message_create(self, message: GroupMessage):
         text = (message.content or "").strip()
         group_id = str(getattr(message, "group_openid", "") or "")
         author = getattr(message, "author", None)
         sender_id = str(getattr(author, "member_openid", "") or "")
-        sender_name = sender_id[-4:] if sender_id else "unknown"
         if not group_id or not text:
             return
 
-        self.reply_token[group_id] = str(getattr(message, "id", "") or "")
+        self.passive[group_id] = (
+            str(getattr(message, "id", "") or ""),
+            time.monotonic(),
+            0,
+        )
         await self.app.incoming(
             group_id=group_id,
             sender_id=sender_id,
-            sender_name=sender_name,
+            sender_name=sender_id[-4:] if sender_id else "unknown",
             text=text,
             mentioned=True,
             protocol="qq_official",
         )
 
 
-client = NewHumanClient(intents=intents)
-client.run(appid=os.getenv("QQ_APP_ID", ""), secret=os.getenv("QQ_APP_SECRET", ""))
+def bots_from_env() -> list[dict]:
+    """Env bot always exists; extra bots come from data/bots.json."""
+    registered = [b for b in load_bots(settings.data_root) if b.get("enabled", True)]
+    env_bot = {
+        "id": os.getenv("NEWHUMAN_BOT_ID", "default"),
+        "name": os.getenv("NEWHUMAN_BOT_NAME", "default"),
+        "protocol": "qq_official",
+        "app_id": os.getenv("QQ_APP_ID", ""),
+        "secret_env": "QQ_APP_SECRET",
+        "active_message": os.getenv("NEWHUMAN_ACTIVE_MESSAGE", "0") in ("1", "true", "yes"),
+        "enabled": True,
+    }
+    if env_bot["app_id"]:
+        upsert_bot(settings.data_root, env_bot)
+    seen = {b["id"] for b in registered}
+    if env_bot["app_id"] and env_bot["id"] not in seen:
+        registered.append(env_bot)
+    return registered
+
+
+def main() -> None:
+    bots = bots_from_env()
+    if not bots:
+        print("[NewHuman] no bot configured; set QQ_APP_ID and QQ_APP_SECRET")
+        sys.exit(1)
+    if len(bots) == 1:
+        b = bots[0]
+        BotRunner(b, intents=intents).run(
+            appid=b["app_id"], secret=os.getenv(b.get("secret_env", "QQ_APP_SECRET"), "")
+        )
+        return
+    # Several bots in one process: run each client on its own task.
+    import asyncio
+
+    async def run_all():
+        tasks = []
+        for b in bots:
+            client = BotRunner(b, intents=intents)
+            tasks.append(
+                client.start(
+                    appid=b["app_id"],
+                    secret=os.getenv(b.get("secret_env", "QQ_APP_SECRET"), ""),
+                )
+            )
+        await asyncio.gather(*tasks)
+
+    asyncio.run(run_all())
+
+
+if __name__ == "__main__":
+    main()

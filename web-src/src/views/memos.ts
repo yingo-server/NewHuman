@@ -24,7 +24,7 @@ export async function renderMemos(state: AppState): Promise<void> {
     host.innerHTML = memos
       .map(
         (m) => `
-      <div class="memo ${m.read ? "" : "unread"}" data-gid="${esc(m.group_id)}" data-mid="${esc(m.id)}">
+      <div class="memo ${m.read ? "" : "unread"}" data-gid="${esc(m.group_id)}" data-bot="${esc(m.bot_id ?? "")}" data-mid="${esc(m.id)}">
         <div class="memo-head">
           <div class="row-main">
             <div class="row-name">${esc(m.group_note || m.group_id)}</div>
@@ -46,7 +46,7 @@ export async function renderMemos(state: AppState): Promise<void> {
       .join("");
 
     for (const m of memos.filter((x) => !x.read)) {
-      void api.memoRead(m.group_id, m.id);
+      void api.memoRead(m.bot_id, m.group_id, m.id);
     }
   } catch (err) {
     host.innerHTML = `<div class="empty"><b>读取失败</b>${esc((err as Error).message)}</div>`;
@@ -75,6 +75,7 @@ export function bindMemos(state: AppState): void {
     if (!card) return;
 
     const groupId = card.dataset.gid ?? "";
+    const botId = card.dataset.bot ?? "";
     const memoId = card.dataset.mid ?? "";
     const textarea = card.querySelector<HTMLTextAreaElement>('[data-role="suggest"]');
     const act = btn.dataset.act;
@@ -87,7 +88,7 @@ export function bindMemos(state: AppState): void {
       }
       busy(btn, true, "写入中");
       try {
-        await api.memoApprove(groupId, memoId, suggested);
+        await api.memoApprove(botId, groupId, memoId, suggested);
         toast("已写入主对话");
         await renderMemos(state);
       } catch (err) {
@@ -100,7 +101,7 @@ export function bindMemos(state: AppState): void {
     if (act === "reject") {
       busy(btn, true, "处理中");
       try {
-        await api.memoReject(groupId, memoId);
+        await api.memoReject(botId, groupId, memoId);
         toast("已驳回");
         await renderMemos(state);
       } catch (err) {

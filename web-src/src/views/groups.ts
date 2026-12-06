@@ -32,7 +32,7 @@ function renderRecord(rec: MessageRecord, index: number, prev: MessageRecord | n
 
   const refused = rec.status === "refused";
   const text = refused ? rec.reason || "未发送" : rec.post_text || rec.raw_text;
-  const canExpand = Boolean(rec.turn_id) && !refused;
+  const canExpand = Boolean(rec.turn_id);
 
   return `${day}<div class="msg out ${refused ? "refused" : ""} ${canExpand ? "click" : ""}"
        data-idx="${index}" data-turn="${esc(rec.turn_id ?? "")}">
@@ -51,8 +51,8 @@ function renderRecord(rec: MessageRecord, index: number, prev: MessageRecord | n
                <button class="linkbtn" data-act="trace" data-part="raw">查看过程</button>
              </div>
              <div>
-               <h4>后处理输出</h4>
-               <pre data-part="post">${esc(plain(rec.post_text || "—"))}</pre>
+               <h4>${refused ? "后处理判定" : "后处理输出"}</h4>
+               <pre data-part="post">${esc(plain(rec.post_text || rec.reason || "—"))}</pre>
                <button class="linkbtn" data-act="trace" data-part="post">查看过程</button>
              </div>
            </div>`
@@ -108,7 +108,7 @@ async function loadThread(state: AppState): Promise<void> {
   const subEl = $("gp-sub");
   if (!state.group) return;
 
-  const data = await api.messages(state.group, 200);
+  const data = await api.messages(state.bot, state.group, 200);
   nameEl.textContent = data.group.note || state.group;
   subEl.textContent = state.group;
 
@@ -205,7 +205,7 @@ async function loadTrace(
   const original = pre.textContent ?? "";
   pre.textContent = "加载中…";
   try {
-    const detail: TurnDetail = await api.turn(state.group, turnId);
+    const detail: TurnDetail = await api.turn(state.bot, state.group, turnId);
     pre.textContent = detail.steps
       .map((s) => JSON.stringify(s, null, 2))
       .join("\n\n");
@@ -223,7 +223,7 @@ function editNote(state: AppState, groupId: string): void {
     value: current?.note ?? "",
     placeholder: "例如：大学同学群",
     onConfirm: async (value) => {
-      await api.setNote(groupId, value);
+      await api.setNote(state.bot, groupId, value);
       toast("备注已保存");
       state.group = groupId;
       await renderGroups(state);
