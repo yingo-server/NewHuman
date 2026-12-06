@@ -168,19 +168,32 @@ export function bindGroups(state: AppState): void {
     editNote(state, row.dataset.gid ?? "");
   });
 
-  delegate(root, "#gp-thread .msg.out.click", (msg) => {
+  // Single handler: the trace button lives inside the clickable bubble, so a
+  // second listener on the same root would still toggle the bubble.
+  root.addEventListener("click", (ev) => {
+    const target = ev.target as HTMLElement;
+
+    const traceBtn = target.closest<HTMLElement>('#gp-thread [data-act="trace"]');
+    if (traceBtn) {
+      const msg = traceBtn.closest<HTMLElement>(".msg");
+      if (!msg) return;
+      const split = msg.querySelector<HTMLElement>(".split");
+      if (split) split.hidden = false;   // make sure the panel stays open
+      const part = traceBtn.dataset.part ?? "raw";
+      const pre = msg.querySelector<HTMLElement>(`pre[data-part="${part}"]`);
+      const turnId = msg.dataset.turn ?? "";
+      if (!pre || !turnId) return;
+      traceBtn.textContent = "加载中…";
+      void loadTrace(state, turnId, pre).finally(() => {
+        traceBtn.textContent = "查看过程";
+      });
+      return;
+    }
+
+    const msg = target.closest<HTMLElement>("#gp-thread .msg.out.click");
+    if (!msg) return;
     const split = msg.querySelector<HTMLElement>(".split");
     if (split) split.hidden = !split.hidden;
-  });
-
-  delegate(root, '#gp-thread [data-act="trace"]', (btn, ev) => {
-    ev.stopPropagation();
-    const msg = btn.closest<HTMLElement>(".msg");
-    if (!msg) return;
-    const pre = msg.querySelector<HTMLElement>(`pre[data-part="${btn.dataset.part}"]`);
-    const turnId = msg.dataset.turn ?? "";
-    if (!pre || !turnId) return;
-    void loadTrace(state, turnId, pre);
   });
 }
 

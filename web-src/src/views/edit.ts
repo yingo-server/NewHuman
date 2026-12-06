@@ -7,9 +7,15 @@ import { $, busy, esc, plain, toast } from "../dom";
 import type { AppState, Meta } from "../state";
 import type { DialogueEntry, StreamEvent } from "../types";
 
-function bubble(who: string, text: string, extraClass = ""): string {
+function modeTag(mode: "chat" | "edit"): string {
+  return mode === "edit"
+    ? `<span class="tag warn">EDIT</span>`
+    : `<span class="tag">CHAT</span>`;
+}
+
+function bubble(who: string, text: string, extraClass = "", mode?: "chat" | "edit"): string {
   return `<div class="msg ${extraClass}">
-    <div class="msg-who"><b>${esc(who)}</b></div>
+    <div class="msg-who"><b>${esc(who)}</b>${mode ? modeTag(mode) : ""}</div>
     <div class="msg-text">${esc(plain(text))}</div>
   </div>`;
 }
@@ -55,13 +61,10 @@ async function loadHistory(state: AppState): Promise<void> {
   const entries: DialogueEntry[] = data.entries;
   thread.innerHTML = entries.length
     ? entries
-        .map((e) =>
-          bubble(
-            e.role === "operator" ? "你" : e.role === "system" ? "系统" : "AI",
-            e.text,
-            e.role === "operator" ? "out" : "",
-          ),
-        )
+        .map((e) => {
+          const who = e.role === "operator" ? "你" : e.role === "system" ? "系统" : "编辑模型";
+          return bubble(who, e.text, e.role === "operator" ? "out" : "", "edit");
+        })
         .join("")
     : `<div class="empty"><b>还没有人格记录</b>切到 EDIT 说第一句话，比如「这个群爱抬杠，说话短一点，别当客服」。</div>`;
   thread.scrollTop = thread.scrollHeight;
@@ -137,14 +140,20 @@ async function send(state: AppState): Promise<void> {
   const empty = thread.querySelector(".empty");
   if (empty) empty.remove();
 
-  thread.insertAdjacentHTML("beforeend", bubble("你", text, "out"));
+  thread.insertAdjacentHTML("beforeend", bubble("你", text, "out", state.mode));
 
   const reply = document.createElement("div");
   reply.className = "msg";
-  reply.innerHTML = `<div class="msg-who"><b>${state.mode === "edit" ? "AI" : "模拟"}</b></div>
+  reply.innerHTML = `<div class="msg-who"><b>${state.mode === "edit" ? "编辑模型" : "主对话"}</b>${modeTag(state.mode)}</div>
                     <div class="msg-text"></div>`;
   thread.appendChild(reply);
   const replyText = reply.querySelector<HTMLElement>(".msg-text")!;
+
+  // visible send receipt, replaced by the reply once it arrives
+  const receipt = document.createElement("div");
+  receipt.className = "msg-status";
+  receipt.innerHTML = `<span class="spinner"></span>已发送 · 等待模型响应`;
+  thread.appendChild(receipt);
 
   let post: HTMLDetailsElement | null = null;
   let postLabel: HTMLElement | null = null;
@@ -165,6 +174,7 @@ async function send(state: AppState): Promise<void> {
   try {
     await api.streamTurn(state.group, text, state.mode, (ev: StreamEvent) => {
       if (ev.type === "delta") {
+        if (receipt.isConnected) receipt.remove();
         replyText.textContent = (replyText.textContent ?? "") + ev.text;
       } else if (ev.type === "stage") {
         if (postLabel) {
@@ -172,6 +182,14 @@ async function send(state: AppState): Promise<void> {
             ev.stage === "post" ? "后处理中…" : ev.stage === "edit" ? "生成中…" : "生成中…";
         }
       } else if (ev.type === "final") {
+        if (receipt.isConnected) {
+          receipt.className = "msg-status ok";
+          receipt.innerHTML = ev.decision === "refuse"
+            ? `已发送 · 后处理拒绝，未发布`
+            : state.mode === "edit"
+              ? `已发送 · 已写入人格`
+              : `已发送 · 后处理通过`;
+        }
         if (state.mode === "edit") {
           post?.remove();
           if (ev.final_text) replyText.textContent = ev.final_text;
@@ -192,6 +210,8 @@ async function send(state: AppState): Promise<void> {
           }
         }
       } else if (ev.type === "error") {
+        receipt.className = "msg-status bad";
+        receipt.textContent = `失败 · ${ev.message || "未知错误"}`;
         toast(ev.message || "出错了", true);
       }
       thread.scrollTop = thread.scrollHeight;
@@ -199,6 +219,8 @@ async function send(state: AppState): Promise<void> {
 
     if (state.mode === "edit") await loadHistory(state);
   } catch (err) {
+    receipt.className = "msg-status bad";
+    receipt.textContent = `失败 · ${(err as Error).message}`;
     toast(`发送失败：${(err as Error).message}`, true);
     if (postLabel) postLabel.textContent = "发送失败";
   } finally {

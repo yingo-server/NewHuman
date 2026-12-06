@@ -35,9 +35,19 @@ class App:
 
         async def flush(gid: str, records: list[dict]):
             await self.pipeline.run_chat(gid, records, publish=True)
+            self.changed(gid)
 
         self.debouncer = Debouncer(flush, window=settings.debounce_seconds)
         self._stats_task: asyncio.Task | None = None
+        self.on_change = None  # optional callback(group_id) for live UI updates
+
+    def changed(self, group_id: str) -> None:
+        if self.on_change is None:
+            return
+        try:
+            self.on_change(group_id)
+        except Exception:
+            pass
 
     # ---------------- outbound ----------------
     async def _send(self, group_id: str, text: str) -> None:
@@ -69,6 +79,7 @@ class App:
             self.repo.add_out(group_id, None, "sent", "command", [], body, None)
             self.repo.add_stats(group_id, 1, 1, None)
             await self._send(group_id, body)
+            self.changed(group_id)
             return {"command": "help"}
 
         if self.pipeline.locked_reply_needed(group_id, sender_id):
@@ -77,6 +88,7 @@ class App:
             if mentioned:
                 self.repo.add_out(group_id, None, "sent", "command", [], LOCKED_REPLY, None)
                 await self._send(group_id, LOCKED_REPLY)
+            self.changed(group_id)
             return {"locked": True}
 
         allowed = self.limiter.allow(group_id, sender_id)
@@ -97,19 +109,28 @@ class App:
 
     # ---------------- web ----------------
     async def web_turn(self, group_id: str, text: str, mode: str = "chat", emit=None) -> dict:
+        """Web-side turn. Never publishes to QQ, but always joins the shared context."""
         self.repo.ensure_group(group_id, "web")
         if mode == "edit":
             return await self.pipeline.run_edit(group_id, text, emit=emit)
 
+        # The drill message enters the main dialogue so the next turn, from any
+        # source, sees it. Only the outbound publish is suppressed.
+        self.repo.append_dialogue(group_id, "operator", f"[演练] {text}")
+
         record = {
-            "id": f"web_{int(time.time()*1000)}",
+            "id": f"web_{int(time.time() * 1000)}",
             "sender_id": "web",
-            "sender_name": "测试",
+            "sender_name": "演练",
             "raw_text": text,
             "ts": now_ts(),
         }
         result = await self.pipeline.run_chat(group_id, [record], emit=emit,
                                              publish=False, record=False)
+
+        final = result.get("final_text") or ""
+        if final:
+            self.repo.append_dialogue(group_id, "assistant", f"[演练] {final}")
         return result
 
     # ---------------- memos ----------------

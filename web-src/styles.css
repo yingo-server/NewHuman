@@ -635,6 +635,29 @@ p { margin: 0; }
 
 /* ---------------------------------------------------------------- postbox */
 
+.msg-status {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 11.5px;
+  color: var(--text-3);
+  padding: 2px 4px;
+  animation: msg-in var(--dur-2) var(--ease-out) both;
+}
+.msg-status.ok { color: var(--ok); }
+.msg-status.bad { color: var(--danger); }
+.msg-status .spinner {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  border: 1.6px solid currentColor;
+  border-top-color: transparent;
+  animation: spin 620ms linear infinite;
+  flex: none;
+}
+.msg-status.ok .spinner,
+.msg-status.bad .spinner { display: none; }
+
 .postbox {
   margin-top: 8px;
   border: 1px solid var(--line);

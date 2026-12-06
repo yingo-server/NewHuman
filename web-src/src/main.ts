@@ -198,14 +198,36 @@ async function render(view: View): Promise<void> {
     bound = true;
   }
 
+  await loadView(view);
+}
+
+/** Render a view, reusing the cached HTML when it is still fresh. */
+async function loadView(view: View, force = false): Promise<void> {
+  const key = view === "groups" || view === "edit" ? `${view}:${state.group}` : view;
+  const cached = force ? null : state.cache.get(key);
+  if (cached) {
+    $("views").innerHTML = cached;
+    return;
+  }
   if (view === "overview") await renderOverview(state);
   if (view === "groups") await renderGroups(state);
   if (view === "edit") await renderEdit(state);
   if (view === "memos") await renderMemos(state);
   if (view === "settings") await renderSettings(state);
+  state.cache.set(key, $("views").innerHTML);
+}
+
+/** Drop cached markup and re-render the current view in place. */
+export async function invalidate(prefix = ""): Promise<void> {
+  state.cache.drop(prefix);
+  await loadView(state.view, true);
 }
 
 async function onAction(act: string, view: View): Promise<void> {
+  if (act === "refresh") {
+    await invalidate();
+    return;
+  }
   if (view === "overview") await onOverviewAction(act, state, go);
   if (view === "groups") await onGroupsAction(act, state);
   if (view === "memos") await onMemosAction(act, state);
@@ -234,10 +256,36 @@ async function boot(): Promise<void> {
   });
 
   go(state.restore());
+  void connectLive();
+}
 
-  window.setInterval(() => {
-    if (state.view === "overview") void renderOverview(state);
-  }, 15000);
+/** Server-sent events: the server pushes a notice when any group changes. */
+async function connectLive(): Promise<void> {
+  if (state.live) return;
+  try {
+    const src = new EventSource("/api/events");
+    src.addEventListener("change", (ev) => {
+      const data = (ev as MessageEvent).data as string;
+      try {
+        const payload = JSON.parse(data) as { group_id?: string };
+        if (!payload.group_id || payload.group_id === state.group) {
+          void invalidate();
+        } else {
+          state.cache.drop();
+        }
+      } catch {
+        void invalidate();
+      }
+    });
+    src.onerror = () => {
+      src.close();
+      state.live = null;
+      window.setTimeout(() => void connectLive(), 4000);
+    };
+    state.live = src;
+  } catch {
+    window.setTimeout(() => void connectLive(), 4000);
+  }
 }
 
 void boot();

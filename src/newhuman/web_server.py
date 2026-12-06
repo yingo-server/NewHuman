@@ -27,7 +27,44 @@ async def lifespan(_: FastAPI):
     await app_state.shutdown()
 
 
+_subscribers: set[asyncio.Queue] = set()
+
+
+def notify(group_id: str) -> None:
+    """Push a change notice to every connected browser."""
+    for q in list(_subscribers):
+        try:
+            q.put_nowait(group_id)
+        except Exception:
+            _subscribers.discard(q)
+
+
+@app.get("/api/events")
+async def events(request: Request):
+    queue: asyncio.Queue = asyncio.Queue(maxsize=64)
+    _subscribers.add(queue)
+
+    async def gen():
+        try:
+            yield "retry: 3000\n\n"
+            while True:
+                if await request.is_disconnected():
+                    break
+                try:
+                    group_id = await asyncio.wait_for(queue.get(), timeout=20)
+                    payload = json.dumps({"group_id": group_id}, ensure_ascii=False)
+                    yield f"event: change\ndata: {payload}\n\n"
+                except asyncio.TimeoutError:
+                    yield ": keepalive\n\n"
+        finally:
+            _subscribers.discard(queue)
+
+    return StreamingResponse(gen(), media_type="text/event-stream",
+                             headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
+
+
 app = FastAPI(title="NewHuman", lifespan=lifespan)
+app_state.on_change = notify
 
 def _find_web_dir() -> Path:
     """Locate the prebuilt bundle. Built by CI, fetched by install.sh."""
@@ -80,6 +117,7 @@ def groups():
 def set_note(group_id: str, note: str = ""):
     app_state.repo.ensure_group(group_id)
     app_state.repo.set_note(group_id, note)
+    notify(group_id)
     return {"ok": True}
 
 
@@ -128,7 +166,13 @@ async def chat(group_id: str, request: Request):
         finally:
             await queue.put({"type": "done"})
 
-    task = asyncio.create_task(run())
+    async def wrapped():
+        try:
+            await run()
+        finally:
+            notify(group_id)
+
+    task = asyncio.create_task(wrapped())
 
     async def gen():
         yield "event: open\ndata: {}\n\n"
@@ -137,8 +181,6 @@ async def chat(group_id: str, request: Request):
             yield "data: " + json.dumps(ev, ensure_ascii=False) + "\n\n"
             if ev.get("type") in ("done", "error"):
                 break
-        await task
-
     return StreamingResponse(gen(), media_type="text/event-stream",
                              headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
 
