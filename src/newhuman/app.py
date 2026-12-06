@@ -5,17 +5,15 @@ from newhuman.context.state import StateDerivator
 from newhuman.domain.events import EventKind, now_ts
 from newhuman.llm.openai_client import OpenAIClient
 from newhuman.logbus import LogBus
+from newhuman.prompts.templates import EDIT_SYSTEM
 from newhuman.main.simulator import Extractor, Simulator
 from newhuman.memory.retriever import Retriever
 from newhuman.memory.store import CorrectionMemory, OwnFinalMemory, ShortTermMemory
-from newhuman.persona.manager import PersonaManager
 from newhuman.post.gate import PostGate
-from newhuman.prompts.templates import EDIT_SYSTEM, render_persona
 from newhuman.publish.publisher import Publisher
 from newhuman.runtime.group_runtime import GroupRuntime
 from newhuman.runtime.registry import RuntimeRegistry
 from newhuman.runtime.router import TRUSTED_SOURCES, Router
-from newhuman.security.injection import injection_score
 from newhuman.security.manager import SecurityManager, SecurityPolicy
 from newhuman.settings import Settings
 from newhuman.store.repositories.repository import Repository
