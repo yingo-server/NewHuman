@@ -75,7 +75,7 @@ export const api = {
 
   /* ---------- bots ---------- */
   bots: (force = false): Promise<Bot[]> =>
-    cache.load("bots", () => request("/api/bots"), force),
+    cache.load("bots", async () => (await request<{ bots: Bot[] }>("/api/bots")).bots, force),
 
   saveBot: async (bot: Partial<Bot> & { app_secret?: string }): Promise<{ ok: boolean; bot: Bot }> => {
     const out = await request<{ ok: boolean; bot: Bot }>("/api/bots", {
