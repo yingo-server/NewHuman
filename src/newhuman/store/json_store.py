@@ -44,6 +44,25 @@ class JsonStore:
                 pass
             raise
 
+    def ensure_group(self, group_id: str) -> dict[str, Any]:
+        """Create the group record on disk if it does not exist yet."""
+        with self._lock:
+            data = self._read()
+            groups = data.setdefault("groups", {})
+            g = groups.setdefault(
+                group_id,
+                {
+                    "main_dialogue": [],
+                    "chat_memory": [],
+                    "published": [],
+                    "corrections": [],
+                    "post_decisions": [],
+                    "security_states": {},
+                },
+            )
+            self._write(data)
+            return g
+
     def group(self, group_id: str) -> dict[str, Any]:
         with self._lock:
             data = self._read()

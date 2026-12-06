@@ -112,6 +112,16 @@ class WebAdmin:
         self.security.unblock(group_id, user_id)
         return True
 
+    def create_group(self, group_id: str) -> dict[str, Any]:
+        group_id = (group_id or "").strip()
+        if not group_id:
+            return {"ok": False, "error": "群 ID 不能为空"}
+        if len(group_id) > 64:
+            return {"ok": False, "error": "群 ID 太长"}
+        existing = group_id in self.repository._read().get("groups", {})
+        self.repository.ensure_group(group_id)
+        return {"ok": True, "group_id": group_id, "created": not existing}
+
     def simulate(self, text: str, group_id: str, sender_id: str = "web-admin") -> dict[str, Any]:
         return self.turn(text, group_id, mode="chat", sender_id=sender_id)
 

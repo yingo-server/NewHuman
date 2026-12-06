@@ -38,6 +38,11 @@ def turn(group_id: str, text: str, mode: str = "chat"):
     return admin.turn(text, group_id, mode=mode)
 
 
+@app.post("/api/group/create")
+def create_group(group_id: str):
+    return admin.create_group(group_id)
+
+
 @app.get("/")
 def index():
     return FileResponse("web/index.html")
