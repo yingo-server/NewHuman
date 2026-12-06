@@ -229,3 +229,75 @@ def test_post_result_derives_segments():
     empty = PostResult(decision="refuse", final_text="")
     assert empty.segments == []
     assert empty.publishable is False
+
+
+def test_vector_store_roundtrip(tmp_path):
+    from newhuman.store.vectors import VectorStore
+
+    store = VectorStore(tmp_path, "g1")
+    store.upsert("m1", 100, "今天上班好累", [1.0, 0.0, 0.0], "bge-m3")
+    store.upsert("m2", 101, "周末去吃火锅", [0.0, 1.0, 0.0], "bge-m3")
+    assert store.count() == 2
+    assert store.model() == "bge-m3"
+
+    hits = store.search([0.9, 0.1, 0.0], k=2)
+    assert hits and hits[0]["id"] == "m1"
+
+
+def test_vector_store_excludes_recent(tmp_path):
+    from newhuman.store.vectors import VectorStore
+
+    store = VectorStore(tmp_path, "g1")
+    store.upsert("m1", 1, "a", [1.0, 0.0], "m")
+    store.upsert("m2", 2, "b", [1.0, 0.0], "m")
+    hits = store.search([1.0, 0.0], k=5, exclude_ids={"m1"})
+    assert [h["id"] for h in hits] == ["m2"]
+
+
+def test_vector_store_prunes_to_keep(tmp_path):
+    from newhuman.store.vectors import VectorStore
+
+    store = VectorStore(tmp_path, "g1", keep=3)
+    for i in range(6):
+        store.upsert(f"m{i}", i, f"t{i}", [1.0, 0.0], "m")
+    assert store.count() == 3
+
+
+def test_memory_mode_off_skips_embedding():
+    """off/window must never call the embedding endpoint."""
+    import asyncio
+
+    from newhuman.runtime.pipeline import Pipeline
+
+    class FakeClient:
+        calls = 0
+
+        async def embed(self, text):
+            FakeClient.calls += 1
+            return [1.0, 0.0]
+
+    class FakeRepo:
+        root = "/tmp"
+
+        def messages(self, gid, limit=15):
+            return []
+
+        def add_security_event(self, gid, evt):
+            pass
+
+    class S:
+        memory_mode = "window"
+        embed_model = "bge-m3"
+
+    pipe = Pipeline(FakeRepo(), FakeClient(), None, S(), None)
+    out = asyncio.run(pipe._recall("g1", [{"raw_text": "hi", "id": "x"}]))
+    assert out == []
+    assert FakeClient.calls == 0
+
+
+def test_bot_secret_file_roundtrip(tmp_path):
+    from newhuman.store.repo import read_bot_secret, write_bot_secret
+
+    write_bot_secret(str(tmp_path), "alpha", "s3cr3t")
+    bot = {"id": "alpha", "secret_env": "NOPE_NOT_SET"}
+    assert read_bot_secret(str(tmp_path), bot) == "s3cr3t"

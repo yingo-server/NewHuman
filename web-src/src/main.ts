@@ -2,7 +2,7 @@
 // Copyright (c) 2026 NewHuman
 // Dual-licensed: see LICENSE and LICENSE-COMMERCIAL.md
 
-import { cache } from "./core/api";
+import { api, cache } from "./core/api";
 import { store, parseHash } from "./core/store";
 import { renderFoot, registerSections, setNavigator, bindShell, paint, currentTab } from "./app/shell";
 import { renderRun, runActions, probeModel } from "./features/run/overview";
@@ -115,6 +115,15 @@ async function action(act: string, el: HTMLElement): Promise<void> {
       break;
     case "probe":
       await probeModel(el);
+      return;
+    case "probe-memory": {
+      const res = await api.probeMemory();
+      toast(
+        res.ok ? `向量可用 · ${res.model} · ${res.dim} 维` : `向量不可用：${res.error ?? "未知原因"}`,
+        !res.ok,
+      );
+      return;
+    }
       break;
     case "copy":
       await copyLogs();

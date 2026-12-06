@@ -634,6 +634,19 @@ def set_password(password: str = ""):
     )
 
 
+@app.post("/api/memory/probe")
+async def memory_probe():
+    """Check whether the configured embedding model actually answers."""
+    from newhuman.llm.client import LLMClient
+
+    client = LLMClient(settings)
+    vec = await client.embed("ping")
+    if vec is None:
+        return {"ok": False, "model": settings.embed_model,
+                "error": "无可用向量模型，回退为上下文注入"}
+    return {"ok": True, "model": settings.embed_model, "dim": len(vec)}
+
+
 @app.get("/api/settings")
 def get_settings():
     return {
@@ -647,6 +660,8 @@ def get_settings():
         "max_tokens": {"main": settings.max_tokens_main, "post": settings.max_tokens_post,
                        "edit": settings.max_tokens_edit},
         "debounce": settings.debounce_seconds,
+        "embed_model": settings.embed_model,
+        "memory_mode": settings.memory_mode,
         "rate": {"user_window": settings.rate_user_window,
                  "user_limit": settings.rate_user_limit,
                  "user_minute": settings.rate_user_minute,

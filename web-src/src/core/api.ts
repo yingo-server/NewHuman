@@ -254,6 +254,9 @@ export const api = {
   health: (force = false): Promise<HealthInfo> =>
     cache.load("health", () => request("/api/health"), force),
 
+  probeMemory: (): Promise<{ ok: boolean; model?: string; dim?: number; error?: string }> =>
+    request("/api/memory/probe", { method: "POST" }),
+
   probe: (): Promise<{ ok: boolean; model?: string; reply?: string; error?: string }> =>
     request("/api/health/probe", { method: "POST" }),
 

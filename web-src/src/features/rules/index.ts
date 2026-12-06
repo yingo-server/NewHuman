@@ -53,8 +53,16 @@ export async function renderRules(force = false): Promise<string> {
           ${input("防抖秒数", "s-debounce", settings.debounce, "连续消息合并等待时间", "number")}
           ${input("单账号 10 秒上限", "s-user-limit", settings.rate.user_limit, "超过仍记录但不触发", "number")}
           ${input("单群每分钟上限", "s-group-limit", settings.rate.group_minute, "整群超过后停止触发", "number")}
+          ${input("向量模型", "s-embed-model", settings.embed_model || "", "留空或不可用则只用上下文窗口")}
+          ${select("记忆模式", "s-memory-mode", settings.memory_mode || "auto", [
+            ["auto", "auto — 有向量模型就语义召回，否则窗口"],
+            ["vector", "vector — 只用语义召回，失败即报错"],
+            ["window", "window — 只用最近消息窗口"],
+            ["off", "off — 关闭额外召回"],
+          ], "向量检索关闭时靠上下文注入补足")}
           <div class="form-actions">
             ${button("保存参数", { act: "save-settings", variant: "primary" })}
+            ${button("测试向量模型", { act: "probe-memory" })}
           </div>
         </form>
       </div>
@@ -69,6 +77,27 @@ export async function renderRules(force = false): Promise<string> {
   } catch (err) {
     return errorBox((err as Error).message);
   }
+}
+
+function select(
+  label: string,
+  id: string,
+  value: string,
+  options: Array<[string, string]>,
+  hint: string,
+): string {
+  return `<label class="field">
+    <span>${esc(label)}</span>
+    <select id="${id}">
+      ${options
+        .map(
+          ([v, text]) =>
+            `<option value="${esc(v)}"${v === value ? " selected" : ""}>${esc(text)}</option>`,
+        )
+        .join("")}
+    </select>
+    <small>${esc(hint)}</small>
+  </label>`;
 }
 
 function input(label: string, id: string, value: unknown, hint: string, type = "text"): string {
@@ -113,6 +142,8 @@ export async function onSaveSettings(root: HTMLElement): Promise<void> {
       debounce_seconds: Number(val("s-debounce")),
       rate_user_limit: Number(val("s-user-limit")),
       rate_group_minute: Number(val("s-group-limit")),
+      embed_model: val("s-embed-model"),
+      memory_mode: val("s-memory-mode"),
     });
     toast("已保存并生效");
   } catch (err) {

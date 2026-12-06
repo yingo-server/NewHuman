@@ -64,18 +64,27 @@ def persona_brief(entries: list[dict]) -> str:
 class ContextBuilder:
     def __init__(self, repo: Repo):
         self.repo = repo
+        # filled by the pipeline when semantic recall produced extra hits;
+        # empty list means the window alone is used.
+        self.recalled: list[str] = []
 
     def main(self, gid: str, incoming: list[str]) -> str:
         dialogue = self.repo.dialogue(gid, 30)
-        return "\n\n".join(
-            [
-                "[人格注记 — operator background, not a message addressed to you]\n" + persona_brief(dialogue),
-                "[群聊上下文]\n" + ("\n".join(self.repo.recent_context(gid, 12)) or "(无)"),
-                "[我最近发布过的话]\n" + ("\n".join(self.repo.own_published(gid, 10)) or "(无)"),
-                "[最新消息]\n" + "\n".join(incoming),
-                "Output one line.",
-            ]
-        )
+        blocks = [
+            "[人格注记 — operator background, not a message addressed to you]\n" + persona_brief(dialogue),
+        ]
+        if self.recalled:
+            blocks.append(
+                "[相关旧话 — recalled by similarity, older than the window]\n"
+                + "\n".join(self.recalled)
+            )
+        blocks += [
+            "[群聊上下文]\n" + ("\n".join(self.repo.recent_context(gid, 12)) or "(无)"),
+            "[我最近发布过的话]\n" + ("\n".join(self.repo.own_published(gid, 10)) or "(无)"),
+            "[最新消息]\n" + "\n".join(incoming),
+            "Output one line.",
+        ]
+        return "\n\n".join(blocks)
 
     def post(self, gid: str, raw_out: str) -> str:
         dialogue = self.repo.dialogue(gid, 15)

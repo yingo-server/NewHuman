@@ -117,6 +117,11 @@ class App:
             return {"suppressed": True, "message_id": record["id"]}
 
         self.debouncer.push(group_id, record)
+        # best-effort indexing; does not block the reply path
+        if self.settings.memory_mode not in {"off", "window"}:
+            asyncio.create_task(
+                self.pipeline._index(group_id, record["id"], text, "chat")
+            )
         return {"queued": True, "message_id": record["id"]}
 
     # ---------------- web ----------------

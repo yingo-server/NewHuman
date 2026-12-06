@@ -62,6 +62,17 @@ class LLMClient:
                 chain.append(name)
         return chain
 
+    async def embed(self, text: str) -> list[float] | None:
+        """Return an embedding, or None when no embedding model is reachable."""
+        model = (self.settings.embed_model or "").strip()
+        if not model or not text.strip():
+            return None
+        try:
+            resp = await self.client.embeddings.create(model=model, input=text[:2000])
+            return list(resp.data[0].embedding)
+        except Exception:
+            return None
+
     async def chat(self, model: str, system: str, user: str, temperature: float = 0.8,
                    thinking: str = "off", max_tokens: int = 600) -> dict:
         last: Exception | None = None

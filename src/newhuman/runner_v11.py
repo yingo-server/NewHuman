@@ -1,36 +1,88 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright (c) 2026 NewHuman
 # Dual-licensed: see LICENSE and LICENSE-COMMERCIAL.md
+"""OneBot v11 runner.
+
+Unlike the official QQ protocol, OneBot delivers every group message, so this
+is the path to choose when the bot must follow a conversation rather than only
+answer mentions.
+
+Multiple bots are supported: each bot from bots.json with `protocol` of
+`onebot_v11` gets its own App instance, and every App keeps its own storage
+under `data/bots/<bot_id>/`. Messages are routed by the sending account.
+"""
 from __future__ import annotations
 
-from nonebot import on_message
+import asyncio
+
+from nonebot import get_bots, on_message
 from nonebot.adapters.onebot.v11 import GroupMessageEvent
 from nonebot.plugin import PluginMetadata
 
 from newhuman.app import App
 from newhuman.settings import Settings
+from newhuman.store.repo import load_bots
 
 __plugin_meta__ = PluginMetadata(
     name="newhuman",
-    description="NewHuman group persona runtime",
+    description="NewHuman group persona runtime (OneBot v11)",
     usage="Auto handles group messages",
 )
 
 _settings = Settings.from_env()
-_app: App | None = None
+_apps: dict[str, App] = {}
+_lock = asyncio.Lock()
 
 
-def get_app() -> App:
-    global _app
-    if _app is None:
-        from nonebot import get_bot
+def _onebot_bots() -> list[dict]:
+    """Registered bots that speak OneBot, or a single default if none."""
+    bots = [b for b in load_bots(_settings.data_root)
+            if b.get("enabled", True)
+            and (b.get("protocol") or "").lower() in {"onebot_v11", "onebot", "v11"}]
+    return bots
 
-        async def send(group_id: str, text: str) -> None:
-            bot = get_bot()
-            await bot.send_group_msg(group_id=int(group_id), message=text)
 
-        _app = App(_settings, send=send)
-    return _app
+async def _send_for(bot_id: str, group_id: str, text: str) -> None:
+    """Send through whichever OneBot connection serves this bot."""
+    candidates = get_bots().values()
+    for conn in candidates:
+        try:
+            await conn.send_group_msg(group_id=int(group_id), message=text)
+            return
+        except Exception:
+            continue
+    raise RuntimeError(f"no OneBot connection available for bot {bot_id}")
+
+
+async def _app_for(bot_id: str) -> App:
+    async with _lock:
+        app = _apps.get(bot_id)
+        if app is not None:
+            return app
+        app = App(
+            _settings,
+            bot_id=bot_id,
+            send=lambda gid, text, _b=bot_id: _send_for(_b, gid, text),
+        )
+        app.start_background()
+        _apps[bot_id] = app
+        return app
+
+
+def _resolve_bot_id(event: GroupMessageEvent) -> str:
+    """Map a OneBot event to a registered bot id.
+
+    OneBot does not surface the receiving account in the event, so when only one
+    OneBot bot is registered we use it; otherwise we match on self_id.
+    """
+    bots = _onebot_bots()
+    if len(bots) == 1:
+        return bots[0]["id"]
+    self_id = str(getattr(event, "self_id", "") or "")
+    for bot in bots:
+        if str(bot.get("app_id") or bot.get("self_id") or "") == self_id:
+            return bot["id"]
+    return (bots[0]["id"] if bots else "default")
 
 
 matcher = on_message(priority=10, block=False)
@@ -41,15 +93,20 @@ async def handle(event: GroupMessageEvent):
     text = event.get_plaintext().strip()
     if not text:
         return
-    app = get_app()
-    if app._stats_task is None:
-        app.start_background()
-    sender_name = getattr(event, "sender", None)
-    name = (getattr(sender_name, "card", "") or getattr(sender_name, "nickname", "")) if sender_name else ""
+
+    bot_id = _resolve_bot_id(event)
+    app = await _app_for(bot_id)
+
+    sender = getattr(event, "sender", None)
+    name = ""
+    if sender is not None:
+        name = getattr(sender, "card", "") or getattr(sender, "nickname", "")
+    user_id = str(event.user_id)
+
     await app.incoming(
         group_id=str(event.group_id),
-        sender_id=str(event.user_id),
-        sender_name=name or str(event.user_id)[-4:],
+        sender_id=user_id,
+        sender_name=name or user_id[-4:],
         text=text,
         mentioned=event.is_tome(),
         protocol="onebot_v11",

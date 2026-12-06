@@ -160,6 +160,8 @@ export interface SettingsInfo {
   thinking: { main: string; post: string; edit: string };
   max_tokens: { main: number; post: number; edit: number };
   debounce: number;
+  embed_model: string;
+  memory_mode: string;
   rate: { user_window: number; user_limit: number; user_minute: number; group_minute: number };
 }
 

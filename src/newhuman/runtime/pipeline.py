@@ -12,6 +12,7 @@ from newhuman.post.gate import PostGate, PostResult, normalize
 from newhuman.runtime.command import LOCKED_REPLY
 from newhuman.settings import Settings
 from newhuman.store.repo import Repo, new_id, now_ts
+from newhuman.store.vectors import VectorStore
 
 
 def _extract_candidate(raw: str) -> str | None:
@@ -41,6 +42,50 @@ class Pipeline:
         self.warn_injection = warn_injection or (lambda *a, **k: None)
         self.ctx = ContextBuilder(repo)
 
+    # ---------------- semantic recall ----------------
+
+    async def _recall(self, gid: str, records: list[dict]) -> list[str]:
+        """Return older messages similar to this turn's input.
+
+        Memory mode:
+          off     never embed, window only
+          window  never embed, window only
+          vector  embed and search, fall back to window on failure
+          auto    try vector, silently fall back when no embedding model
+        """
+        mode = (self.settings.memory_mode or "auto").lower()
+        if mode in {"off", "window"}:
+            return []
+        query = " ".join(r["raw_text"] for r in records).strip()
+        if not query:
+            return []
+        vec = await self.client.embed(query)
+        if vec is None:
+            if mode == "vector":
+                self.repo.add_security_event(gid, {
+                    "kind": "embed_error", "action": "fallback",
+                    "note": f"embedding unavailable; using window (model={self.settings.embed_model})",
+                })
+            return []
+        store = VectorStore(self.repo.gdir(gid), gid)
+        recent_ids = {r["id"] for r in self.repo.messages(gid, 15)}
+        hits = store.search(vec, k=4, exclude_ids=recent_ids)
+        return [f"(旧) {h['text']}" for h in hits if h.get("text")]
+
+    async def _index(self, gid: str, message_id: str, text: str, kind: str = "chat") -> None:
+        """Best-effort indexing. Never raises into the chat path."""
+        mode = (self.settings.memory_mode or "auto").lower()
+        if mode in {"off", "window"}:
+            return
+        try:
+            vec = await self.client.embed(text)
+            if vec is None:
+                return
+            store = VectorStore(self.repo.gdir(gid), gid)
+            store.upsert(message_id, now_ts(), text, vec, self.settings.embed_model, kind)
+        except Exception:
+            pass
+
     # ---------------- main chat turn ----------------
     async def run_chat(self, gid: str, records: list[dict], emit=None,
                        publish: bool = True, record: bool = True) -> dict:
@@ -51,6 +96,7 @@ class Pipeline:
         steps: list[dict] = [{"kind": "in", "texts": [r["raw_text"] for r in records]}]
         usage_total = {"input_tokens": 0, "output_tokens": 0}
 
+        self.ctx.recalled = await self._recall(gid, records)
         context_main = self.ctx.main(gid, incoming)
         steps.append({"kind": "context", "main_chars": len(context_main)})
 
@@ -148,6 +194,9 @@ class Pipeline:
                                       result.memo or result.reason, turn_id)
             steps.append({"kind": "publish", "channel": "qq", "ok": published,
                           "message_id": rec["id"]})
+            # index the spoken line so later turns can recall it by meaning
+            if rec.get("id"):
+                await self._index(gid, rec["id"], final_text, "published")
         else:
             rec = (self.repo.add_out(gid, turn_id, "refused", "chat", trigger_ids,
                                      candidate, None, reason=result.reason)

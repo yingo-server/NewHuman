@@ -19,6 +19,7 @@ WRITABLE = {
     "max_tokens_main", "max_tokens_post", "max_tokens_edit",
     "debounce_seconds", "rate_user_window", "rate_user_limit",
     "rate_user_minute", "rate_group_minute",
+    "embed_model", "memory_mode",
 }
 
 
@@ -66,6 +67,8 @@ class Settings(BaseModel):
     edit_password: str = ""
     data_root: str = "data"
     prompt_dir: str = "data/prompts"
+    embed_model: str = "bge-m3"
+    memory_mode: str = "auto"
     debounce_seconds: float = 3.0
 
     rate_user_window: int = 10
@@ -142,6 +145,8 @@ class Settings(BaseModel):
             edit_password=envc("NEWHUMAN_EDIT_PASSWORD", ""),
             data_root=envc("NEWHUMAN_DATA_ROOT", "data"),
             prompt_dir=envc("NEWHUMAN_PROMPT_DIR", "data/prompts"),
+            embed_model=envc("NEWHUMAN_EMBED_MODEL", "bge-m3"),
+            memory_mode=envc("NEWHUMAN_MEMORY_MODE", "auto"),
             debounce_seconds=float(envc("NEWHUMAN_DEBOUNCE", "3")),
             web_port=int(envc("NEWHUMAN_WEB_PORT", "3005")),
         )
