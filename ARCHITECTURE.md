@@ -139,26 +139,46 @@ debug 是唯一允许"全量记录"的地方
 
 ```text
 src/newhuman/
-├─ app.py              组装、入口、限流、防抖、备忘流转
-├─ cli.py              命令行：serve / chat / status / groups / memo
-├─ console.py          NewHuman 交互菜单
-├─ context.py          提示词与主对话 / 后处理上下文装配
+├─ app.py              组装根：入口、限流、防抖、备忘流转、统计
+├─ context.py          三个提示词 + 主对话 / 后处理上下文装配
 ├─ settings.py         环境变量配置
 ├─ version.py          版本、作者、许可证的唯一来源
+├─ cli.py              命令行：serve / chat / status / groups / memo
+├─ console.py          NewHuman 交互菜单
 ├─ llm/client.py       OpenAI 兼容客户端：回退链、流式、usage、思考开关
-├─ post/gate.py        后处理：润色、判定、JSON 契约
+├─ post/gate.py        后处理：润色、判定、JSON 契约、解析重试
 ├─ runtime/
-│   ├─ command.py      /help、锁定回复、警告文本
-│   ├─ debounce.py     每群 3 秒合并
+│   ├─ command.py      /help、锁定回复、安全通知文本
+│   ├─ debounce.py     每群 3 秒合并，12 秒 / 30 条硬上限
 │   ├─ ratelimit.py    滑动窗口
 │   └─ pipeline.py     一轮的完整编排
 ├─ store/
 │   ├─ jsonio.py       原子读写与文件锁
 │   ├─ repo.py         所有落盘访问的唯一入口
 │   └─ prompt_store.py 提示词文件
-├─ runner_official.py  qq-botpy，群 @ 消息
+├─ runner_official.py  qq-botpy，群 @ 消息，被动回复
 ├─ runner_v11.py       NoneBot2 + OneBot v11
 └─ web_server.py       FastAPI + SSE
+
+web-src/                前端源码，CI 构建，服务器只下载产物
+```
+
+### 分层约定
+
+```text
+runner_*  只做协议适配，不含业务判断
+app       只做编排，不直接写文件
+pipeline  只编排一轮，不碰存储细节
+repo      唯一落盘入口，其他层不得直接读写 JSON
+gate      只判定与润色，不发布
+```
+
+### QQ 官方协议的限制
+
+```text
+只能收到群 @ 消息（GROUP_AT_MESSAGE_CREATE）
+回复必须走被动回复接口，带 msg_id
+主动消息需要单独的接口权限，本项目不申请
 ```
 
 ## 8. Web

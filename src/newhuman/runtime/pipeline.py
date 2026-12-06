@@ -3,6 +3,7 @@
 # Dual-licensed: see LICENSE and LICENSE-COMMERCIAL.md
 from __future__ import annotations
 
+import asyncio
 import time
 
 from newhuman.context import EDIT_SYSTEM, MAIN_SYSTEM, ContextBuilder
@@ -74,13 +75,13 @@ class Pipeline:
                                                "note": str(e)[:160]})
             if emit:
                 await emit({"type": "final", "decision": "refuse", "final_text": "",
-                            "reason": "模型调用失败", "category": "not_speakable"})
+                            "reason": "llm_error", "category": "not_speakable"})
             return {"turn_id": turn_id, "decision": "refuse", "reason": "llm error"}
 
         for key in usage_total:
             usage_total[key] += main["usage"].get(key, 0)
         steps.append({"kind": "llm", "model": main["model"], "usage": main["usage"],
-                      "thinking": main.get("reasoning", ""), "stream": []})
+                      "thinking": main.get("reasoning", "")})
 
         candidate = _extract_candidate(main["content"])
         if candidate is None:
@@ -108,7 +109,7 @@ class Pipeline:
         if emit:
             await emit({"type": "stage", "stage": "post"})
 
-        result = await self.post.audit(gid, candidate, post_context)
+        result = await self.post.audit(candidate, post_context)
         for key in usage_total:
             usage_total[key] += result.usage.get(key, 0)
         steps.append({"kind": "post", "decision": result.decision,
@@ -220,8 +221,6 @@ class Pipeline:
         self.repo.add_security_event(gid, {"sender_id": sender, "kind": "injection",
                                            "action": "warn_30m", "turn_id": turn_id,
                                            "note": result.reason})
-        import asyncio
-
         asyncio.create_task(self.send(gid, warning_text(sender)))
 
     def locked_reply_needed(self, gid: str, sender: str) -> bool:

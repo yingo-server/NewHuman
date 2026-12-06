@@ -113,3 +113,53 @@ def test_memo_lifecycle(tmp_path):
     assert resolved["status"] == "approved"
     assert repo.memos("g1", "pending") == []
     assert repo.group_meta("g1")["memo_unread"] == 0
+
+
+def test_debounce_hard_cap_and_merge():
+    import asyncio
+
+    from newhuman.runtime.debounce import Debouncer
+
+    flushed: list[tuple[str, int]] = []
+
+    async def flush(gid: str, records: list[dict]) -> None:
+        flushed.append((gid, len(records)))
+
+    async def scenario():
+        d = Debouncer(flush, window=0.05, hard_cap=10.0, max_items=3)
+        for i in range(3):
+            d.push("g", {"id": f"m{i}"})
+        await asyncio.sleep(0.1)
+        assert flushed == [("g", 3)], flushed
+
+        # second batch: window expiry merges
+        flushed.clear()
+        d.push("g", {"id": "a"})
+        d.push("g", {"id": "b"})
+        await asyncio.sleep(0.15)
+        assert flushed == [("g", 2)], flushed
+
+    asyncio.run(scenario())
+
+
+def test_debounce_resets_window():
+    import asyncio
+
+    from newhuman.runtime.debounce import Debouncer
+
+    flushed: list[int] = []
+
+    async def flush(gid: str, records: list[dict]) -> None:
+        flushed.append(len(records))
+
+    async def scenario():
+        d = Debouncer(flush, window=0.1, hard_cap=10.0, max_items=30)
+        d.push("g", {"id": "a"})
+        await asyncio.sleep(0.06)
+        d.push("g", {"id": "b"})   # resets the timer
+        await asyncio.sleep(0.06)
+        assert flushed == []        # not yet
+        await asyncio.sleep(0.08)
+        assert flushed == [2]
+
+    asyncio.run(scenario())

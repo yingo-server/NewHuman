@@ -6,7 +6,6 @@ from __future__ import annotations
 import asyncio
 import time
 
-from newhuman.context import ContextBuilder
 from newhuman.llm.client import LLMClient
 from newhuman.post.gate import PostGate
 from newhuman.runtime.command import LOCKED_REPLY, help_text, is_help

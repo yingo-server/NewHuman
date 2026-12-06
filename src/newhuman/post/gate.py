@@ -61,7 +61,7 @@ class PostGate:
 
         return PromptStore(self.settings.prompt_dir).get(PromptStore.DEFAULT_POST, POST_SYSTEM)
 
-    async def audit(self, group_id: str, raw_out: str, context: str) -> PostResult:
+    async def audit(self, raw_out: str, context: str) -> PostResult:
         data = await self.client.chat(
             model=self.settings.post_model,
             system=self._system(),

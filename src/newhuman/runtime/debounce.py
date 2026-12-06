@@ -22,25 +22,24 @@ class Debouncer:
     def push(self, group_id: str, record: dict) -> None:
         buf = self.buffers.setdefault(group_id, [])
         buf.append(record)
-        self.first_at.setdefault(group_id, time.monotonic())
+        now = time.monotonic()
+        self.first_at.setdefault(group_id, now)
 
         task = self.tasks.get(group_id)
         if task and not task.done():
             task.cancel()
-        self.tasks[group_id] = asyncio.create_task(self._schedule(group_id))
 
-        if len(buf) >= self.max_items:
-            self.tasks[group_id].cancel()
+        # hard cap: the oldest message has waited long enough, or the buffer is full
+        if len(buf) >= self.max_items or now - self.first_at[group_id] >= self.hard_cap:
             self.tasks[group_id] = asyncio.create_task(self._flush(group_id))
+            return
+
+        self.tasks[group_id] = asyncio.create_task(self._schedule(group_id))
 
     async def _schedule(self, group_id: str) -> None:
         try:
             await asyncio.sleep(self.window)
-            started = self.first_at.get(group_id, time.monotonic())
-            if time.monotonic() - started < self.hard_cap:
-                await self._flush(group_id)
-            else:
-                await self._flush(group_id)
+            await self._flush(group_id)
         except asyncio.CancelledError:
             return
 
@@ -58,5 +57,3 @@ class Debouncer:
                 task.cancel()
             await self._flush(gid)
 
-    def pending(self, group_id: str) -> int:
-        return len(self.buffers.get(group_id, []))

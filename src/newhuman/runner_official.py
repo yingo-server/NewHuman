@@ -1,9 +1,14 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright (c) 2026 NewHuman
 # Dual-licensed: see LICENSE and LICENSE-COMMERCIAL.md
+"""QQ official protocol runner.
+
+Replies are sent through the passive-reply endpoint (msg_id scoped). Sending an
+unsolicited message requires a separate permission that this bot does not hold;
+when no msg_id is available the send is dropped and logged instead of failing.
+"""
 from __future__ import annotations
 
-import asyncio
 import os
 
 import botpy
@@ -20,31 +25,38 @@ class NewHumanClient(botpy.Client):
     def __init__(self, **kwargs):
         super().__init__(**kwargs)
         self.app = App(settings, send=self.send_group)
+        # group_openid -> msg_id of the most recent inbound @ message
+        self.reply_token: dict[str, str] = {}
 
     async def on_ready(self):
         print("[NewHuman] official QQ bot ready")
         self.app.start_background()
 
     async def send_group(self, group_id: str, text: str) -> None:
-        for attempt in (0, 1):
-            try:
-                await self.api.post_group_message(
-                    group_openid=group_id, msg_type=0, content=text
-                )
-                return
-            except Exception as e:  # noqa: BLE001
-                if attempt == 1:
-                    print(f"[NewHuman] send failed: {e}")
-                await asyncio.sleep(0.5)
+        msg_id = self.reply_token.get(group_id)
+        if not msg_id:
+            print(f"[NewHuman] drop: no reply token for {group_id}")
+            return
+        try:
+            await self.api.post_group_message(
+                group_openid=group_id,
+                msg_id=msg_id,
+                msg_type=0,
+                content=text,
+            )
+        except Exception as e:  # noqa: BLE001
+            print(f"[NewHuman] send failed: {e}")
 
     async def on_group_at_message_create(self, message: GroupMessage):
         text = (message.content or "").strip()
         group_id = str(getattr(message, "group_openid", "") or "")
         author = getattr(message, "author", None)
-        sender_id = str(getattr(author, "member_openid", "") or getattr(author, "id", "") or "")
-        sender_name = str(getattr(author, "username", "") or "") or sender_id[-4:]
+        sender_id = str(getattr(author, "member_openid", "") or "")
+        sender_name = sender_id[-4:] if sender_id else "unknown"
         if not group_id or not text:
             return
+
+        self.reply_token[group_id] = str(getattr(message, "id", "") or "")
         await self.app.incoming(
             group_id=group_id,
             sender_id=sender_id,
