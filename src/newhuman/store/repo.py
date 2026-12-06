@@ -343,6 +343,10 @@ class Repo:
             if ts:
                 hour = time.localtime(ts).tm_hour
                 hourly[hour] = hourly.get(hour, 0) + 1
+            # older records stored the verdict on the turn itself
+            legacy = t.get("decision")
+            if legacy in decided:
+                decided[legacy] += 1
             for step in t.get("steps", []):
                 kind = step.get("kind")
                 if kind in ("llm", "post"):
@@ -353,9 +357,9 @@ class Repo:
                     dur = step.get("duration_ms")
                     if isinstance(dur, int) and dur > 0:
                         latency.append(dur)
-                if kind == "final":
+                if kind in ("final", "publish", "post"):
                     d = step.get("decision")
-                    if d in decided:
+                    if d in decided and legacy not in decided:
                         decided[d] += 1
                     c = step.get("category")
                     if c:
