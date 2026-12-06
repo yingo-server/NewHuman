@@ -1,10 +1,11 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright (c) 2026 NewHuman
 # Dual-licensed: see LICENSE and LICENSE-COMMERCIAL.md
-"""Interactive console. Read-only inspection plus a few safe actions.
+"""Interactive console.
 
-Everything that mutates configuration lives in the WebUI; this menu exists so
-an operator on a terminal can see state and run a drill without a browser.
+Read state, run a drill, manage blocklist and memos, edit prompts and runtime
+parameters, all without a browser. Writes go through the same code paths as the
+WebUI so behaviour cannot drift.
 """
 from __future__ import annotations
 
@@ -13,58 +14,97 @@ import json
 import subprocess
 
 from newhuman.app import App
-from newhuman.settings import Settings
+from newhuman.settings import Settings, WRITABLE
+from newhuman.store.prompt_store import PromptStore
 from newhuman.version import VERSION_DISPLAY
 
+PROMPTS = ["main", "post", "edit"]
+
 MENU = [
-    ("1", "status", "services, models, groups"),
-    ("2", "groups", "list groups with counters"),
-    ("3", "bots", "registered bots"),
+    ("1", "status", "services, models, counters"),
+    ("2", "groups", "list groups, pick current"),
+    ("3", "bots", "registered bots, test credentials"),
     ("4", "health", "health checks"),
-    ("5", "drill", "run one chat turn, never publishes"),
-    ("6", "memos", "pending approvals"),
-    ("7", "restart", "restart both systemd units"),
+    ("5", "drill", "run one turn (never publishes)"),
+    ("6", "memos", "list / approve / reject"),
+    ("7", "security", "blocklist: list / block / unblock"),
+    ("8", "prompt", "view or edit a prompt"),
+    ("9", "params", "runtime parameters"),
+    ("10", "talk", "append one line to persona"),
+    ("11", "logs", "recent system log"),
+    ("12", "restart", "restart both units"),
     ("0", "quit", ""),
 ]
 
 
-def _row(key: str, name: str, note: str) -> str:
-    return f"  [{key}] {name:<8} {note}"
+# ---------- helpers ----------
+
+def _ask(label: str, default: str = "") -> str:
+    suffix = f" [{default}]" if default else ""
+    value = input(f"  {label}{suffix}: ").strip()
+    return value or default
 
 
-def _show_status(app: App) -> None:
+def _pick_group(app: App) -> str:
+    groups = app.repo.group_ids()
+    if not groups:
+        print("  no groups yet")
+        return ""
+    if len(groups) == 1:
+        return groups[0]
+    for i, gid in enumerate(groups, 1):
+        print(f"  [{i}] {gid}")
+    raw = _ask("pick", "1")
+    try:
+        return groups[int(raw) - 1]
+    except (ValueError, IndexError):
+        print("  invalid choice")
+        return ""
+
+
+def _table(rows: list[list[str]], widths: list[int]) -> None:
+    for row in rows:
+        cells = [str(c)[:w].ljust(w) for c, w in zip(row, widths)]
+        print("  " + "  ".join(cells).rstrip())
+
+
+# ---------- commands ----------
+
+def cmd_status(app: App) -> None:
     s = app.settings
-    print("  base url     ", s.openai_base_url)
-    print("  main model   ", s.main_model, f"thinking={s.thinking_main}")
-    print("  post model   ", s.post_model, f"thinking={s.thinking_post}")
-    print("  edit model   ", s.edit_model, f"thinking={s.thinking_edit}")
-    print("  debounce     ", f"{s.debounce_seconds}s")
-    print("  data root    ", s.data_root)
+    rt = app.repo.runtime()
+    print(f"  base url      {s.openai_base_url}")
+    print(f"  main model    {s.main_model}  thinking={s.thinking_main}  max={s.max_tokens_main}")
+    print(f"  post model    {s.post_model}  thinking={s.thinking_post}  max={s.max_tokens_post}")
+    print(f"  edit model    {s.edit_model}  thinking={s.thinking_edit}  max={s.max_tokens_edit}")
+    print(f"  debounce      {s.debounce_seconds}s")
+    print(f"  data root     {s.data_root}")
+    print(f"  first run     {rt.get('first_run_at', 0)}")
+    print(f"  starts        {rt.get('starts', 0)}")
     for unit in ("newhuman-web", "newhuman-qq"):
         try:
-            out = subprocess.run(
-                ["systemctl", "is-active", unit],
-                capture_output=True, text=True, timeout=5,
-            )
-            print(f"  {unit:<14}", out.stdout.strip() or "unknown")
+            out = subprocess.run(["systemctl", "is-active", unit],
+                                 capture_output=True, text=True, timeout=5)
+            print(f"  {unit:<14}{out.stdout.strip() or 'unknown'}")
         except Exception:
-            print(f"  {unit:<14}", "(systemd unavailable)")
+            print(f"  {unit:<14}(systemd unavailable)")
 
 
-def _show_groups(app: App) -> None:
-    groups = app.repo.groups()
+def cmd_groups(app: App) -> None:
+    groups = app.repo.group_ids()
     if not groups:
-        print("  no groups yet; add the bot to a QQ group and @ it once")
+        print("  no groups; add the bot to a QQ group and @ it once")
         return
-    for g in groups:
-        counts = app.repo.count_messages(g["group_id"])
-        print(
-            f"  {g['group_id']:<36} in={counts['in_count']:<5} out={counts['out_count']:<5}"
-            f" {g.get('protocol', '')}"
-        )
+    rows = [["GROUP_ID", "IN", "OUT", "PROTOCOL", "NOTE"]]
+    for gid in groups:
+        counts = app.repo.count_messages(gid)
+        meta = app.repo.group_meta(gid)
+        rows.append([gid, counts["in_count"], counts["out_count"],
+                     meta.get("protocol", ""), meta.get("note", "")])
+    _table(rows, [36, 6, 6, 14, 20])
 
 
-def _show_bots(app: App) -> None:
+def cmd_bots(app: App) -> None:
     from newhuman.store.repo import load_bots
 
     bots = load_bots(app.settings.data_root)
@@ -77,44 +117,194 @@ def _show_bots(app: App) -> None:
             flags.append("active-message")
         if not b.get("enabled", True):
             flags.append("disabled")
-        print(f"  {b['id']:<14} {b.get('protocol', ''):<14} {b.get('app_id', ''):<14} {' '.join(flags)}")
+        print(f"  {b['id']:<14} {b.get('protocol', ''):<14} "
+              f"{b.get('app_id', ''):<14} {' '.join(flags)}")
+    if _ask("test which bot (blank = skip)") and bots:
+        choice = bots[0]["id"]
+        import httpx
+
+        try:
+            r = httpx.post(
+                "https://bots.qq.com/app/getAppAccessToken",
+                json={"appId": bots[0].get("app_id", ""),
+                      "clientSecret": _secret_for(app, bots[0])},
+                timeout=10,
+            )
+            data = r.json()
+            if data.get("access_token"):
+                print(f"  {choice}: ok, token valid {data.get('expires_in')}s")
+            else:
+                print(f"  {choice}: rejected — {data}")
+        except Exception as e:  # noqa: BLE001
+            print(f"  {choice}: request failed — {e}")
 
 
-def _show_health(app: App) -> None:
+def _secret_for(app: App, bot: dict) -> str:
+    import os
+
+    env_key = bot.get("secret_env") or "QQ_APP_SECRET"
+    return os.getenv(env_key, "")
+
+
+def cmd_health(app: App) -> None:
     s = app.settings
-    checks = {
-        "model credentials": bool(s.openai_api_key),
-        "edit password": bool(s.edit_password),
-    }
-    for name, ok in checks.items():
-        print(f"  {name:<20} {'ok' if ok else 'missing'}")
+    checks = [
+        ("model credentials", bool(s.openai_api_key)),
+        ("edit password", bool(s.edit_password)),
+        ("bots registered", len(__import__("newhuman.store.repo", fromlist=["load_bots"]).load_bots(s.data_root)) > 0),
+        ("groups connected", len(app.repo.group_ids()) > 0),
+    ]
+    for name, ok in checks:
+        print(f"  {name:<22} {'ok' if ok else 'missing'}")
 
 
-def _show_memos(app: App) -> None:
+def cmd_drill(app: App) -> None:
+    gid = _pick_group(app)
+    if not gid:
+        return
+    text = _ask("message")
+    if not text:
+        return
+    result = asyncio.run(app.web_turn(gid, text, mode="chat"))
+    print(json.dumps(result, ensure_ascii=False, indent=2))
+
+
+def cmd_memos(app: App) -> None:
     memos = app.repo.all_pending_memos()
     if not memos:
         print("  no pending approvals")
         return
     for m in memos:
         print(f"  {m['group_id']:<36} {m['id']}  {m.get('problem', '')[:60]}")
+    action = _ask("approve / reject / skip", "skip")
+    if action not in {"approve", "reject"}:
+        return
+    memo_id = _ask("memo id")
+    gid = _ask("group id")
+    if action == "approve":
+        text = _ask("text to write into persona", "（未填写）")
+        app.approve_memo(gid, memo_id, text)
+        print("  approved")
+    else:
+        app.reject_memo(gid, memo_id)
+        print("  rejected")
 
 
-def _drill(app: App) -> None:
-    group = input("  group id (blank = first): ").strip()
-    if not group:
-        groups = app.repo.groups()
-        if not groups:
-            print("  no groups")
-            return
-        group = groups[0]["group_id"]
-    text = input("  message: ").strip()
+def cmd_security(app: App) -> None:
+    gid = _pick_group(app)
+    if not gid:
+        return
+    state = app.repo.security(gid)
+    filtered = state.get("filtered", [])
+    if not filtered:
+        print("  no accounts restricted")
+    else:
+        import time as _t
+
+        now = _t.time()
+        for item in filtered:
+            until = item.get("until") or 0
+            left = max(0, int(until - now))
+            print(f"  {item.get('sender_id', ''):<36} {item.get('level', ''):<10} "
+                  f"{'permanent' if not until else f'{left}s left'}")
+    action = _ask("block / unblock / skip", "skip")
+    if action == "block":
+        sender = _ask("sender id")
+        level = _ask("level (permanent / 1h / 6h / 24h)", "permanent")
+        import time as _t
+
+        seconds = {"1h": 3600, "6h": 21600, "24h": 86400}.get(level, 0)
+        until = _t.time() + seconds if seconds else 0
+        app.repo.set_filtered(gid, sender, until or None, "manual")
+        print("  blocked")
+    elif action == "unblock":
+        sender = _ask("sender id")
+        app.repo.set_filtered(gid, sender, None, "manual")
+        print("  unblocked")
+
+
+def cmd_prompt(app: App) -> None:
+    store = PromptStore(app.settings.prompt_dir)
+    name = _ask("prompt (main / post / edit)", "post")
+    if name not in PROMPTS:
+        print("  unknown prompt")
+        return
+    from newhuman.context import EDIT_SYSTEM, MAIN_SYSTEM
+    from newhuman.prompts.post_system import POST_SYSTEM as POST_DEFAULT
+
+    defaults = {"main": MAIN_SYSTEM, "post": POST_DEFAULT, "edit": EDIT_SYSTEM}
+    current = store.get(name, defaults[name])
+    print(f"\n--- {name} ({len(current)} chars) ---")
+    print(current)
+    print("--- end ---")
+    action = _ask("edit / reset / skip", "skip")
+    if action == "edit":
+        print("  paste new text, end with a single line containing .")
+        lines = []
+        while True:
+            line = input()
+            if line.strip() == ".":
+                break
+            lines.append(line)
+        store.set(name, "\n".join(lines))
+        print("  saved; next generation uses it")
+    elif action == "reset":
+        store.reset(name)
+        print("  restored default")
+
+
+def cmd_params(app: App) -> None:
+    s = app.settings
+    print("  current values:")
+    for key in sorted(WRITABLE):
+        print(f"    {key:<24}{getattr(s, key, '')}")
+    edits = _ask("set key=value pairs (comma separated, blank = skip)")
+    if not edits:
+        return
+    values: dict = {}
+    for pair in edits.split(","):
+        if "=" not in pair:
+            continue
+        key, _, raw = pair.partition("=")
+        key, raw = key.strip(), raw.strip()
+        if key not in WRITABLE:
+            print(f"  skipped unknown key {key}")
+            continue
+        try:
+            current = getattr(s, key)
+            values[key] = type(current)(raw) if not isinstance(current, bool) else raw in {"1", "true", "yes"}
+        except Exception:
+            values[key] = raw
+    written = s.write_overrides(values)
+    print(f"  written: {written}")
+
+
+def cmd_talk(app: App) -> None:
+    gid = _pick_group(app)
+    if not gid:
+        return
+    text = _ask("what to tell the persona")
     if not text:
         return
-    result = asyncio.run(app.web_turn(group, text, mode="chat"))
-    print(json.dumps(result, ensure_ascii=False, indent=2))
+    result = asyncio.run(app.web_turn(gid, text, mode="edit"))
+    print(f"  persona replied: {str(result.get('reply', result))[:200]}")
 
 
-def _restart() -> None:
+def cmd_logs(app: App) -> None:
+    unit = _ask("unit (web / qq)", "web")
+    unit = "newhuman-qq" if unit == "qq" else "newhuman-web"
+    lines = _ask("lines", "30")
+    try:
+        out = subprocess.run(
+            ["journalctl", "-u", unit, "-n", lines, "--no-pager"],
+            capture_output=True, text=True, timeout=15,
+        )
+        print(out.stdout[-4000:])
+    except Exception as e:  # noqa: BLE001
+        print(f"  failed: {e}")
+
+
+def cmd_restart() -> None:
     for unit in ("newhuman-web", "newhuman-qq"):
         try:
             subprocess.run(["systemctl", "restart", unit], check=False, timeout=30)
@@ -123,33 +313,41 @@ def _restart() -> None:
             print(f"  {unit}: {e}")
 
 
+HANDLERS = {
+    "1": cmd_status,
+    "2": cmd_groups,
+    "3": cmd_bots,
+    "4": cmd_health,
+    "5": cmd_drill,
+    "6": cmd_memos,
+    "7": cmd_security,
+    "8": cmd_prompt,
+    "9": cmd_params,
+    "10": cmd_talk,
+    "11": cmd_logs,
+}
+
+
 def main() -> None:
     settings = Settings.from_env()
     app = App(settings)
     print(f"\n  {VERSION_DISPLAY} console")
-    print("  type a number, or q to quit\n")
+    print("  number to run, q to quit\n")
     while True:
         for key, name, note in MENU:
-            print(_row(key, name, note))
+            print(f"  [{key:>2}] {name:<8} {note}")
         choice = input("\n  > ").strip().lower()
         print()
         if choice in {"q", "quit", "exit", "0"}:
             print("  bye")
             return
-        if choice == "1":
-            _show_status(app)
-        elif choice == "2":
-            _show_groups(app)
-        elif choice == "3":
-            _show_bots(app)
-        elif choice == "4":
-            _show_health(app)
-        elif choice == "5":
-            _drill(app)
-        elif choice == "6":
-            _show_memos(app)
-        elif choice == "7":
-            _restart()
+        if choice == "12":
+            cmd_restart()
+        elif choice in HANDLERS:
+            try:
+                HANDLERS[choice](app)
+            except Exception as e:  # noqa: BLE001
+                print(f"  error: {e}")
         else:
             print("  unknown choice")
         print()
