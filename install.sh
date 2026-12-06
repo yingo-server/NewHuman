@@ -22,8 +22,8 @@ die()  { printf '\033[1;31mxx\033[0m %s\n' "$*" >&2; exit 1; }
 [ "$(id -u)" -eq 0 ] || die "run as root"
 command -v git >/dev/null 2>&1 || die "git is required"
 if [ "$WITH_WEB" = "1" ] && [ "${NEWHUMAN_BUILD_WEB:-0}" != "1" ]; then
-  command -v curl  >/dev/null 2>&1 || die "curl is required to fetch the web bundle"
-  command -v unzip >/dev/null 2>&1 || die "unzip is required to fetch the web bundle"
+  command -v curl   >/dev/null 2>&1 || die "curl is required to fetch the web bundle"
+  command -v python3 >/dev/null 2>&1 || die "python3 is required to unpack the web bundle"
 fi
 
 say "NewHuman installer"
