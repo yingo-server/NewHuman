@@ -86,6 +86,7 @@ class App:
                 user="\n".join(f"{h['role']}: {h['text']}" for h in history)
                 + f"\noperator: {body}",
                 temperature=0.7,
+                thinking=self.settings.thinking_edit,
             )
             self.repository.append_main_dialogue(event.group_id, "operator", body)
             self.repository.append_main_dialogue(event.group_id, "assistant", reply)

@@ -19,6 +19,7 @@ class PostGate:
             system=POST_SYSTEM,
             user=audit_context + "\n\nReturn exactly one line.",
             temperature=0.1,
+            thinking=self.settings.thinking_post,
         ).strip()
         return self._parse(raw, candidate)
 

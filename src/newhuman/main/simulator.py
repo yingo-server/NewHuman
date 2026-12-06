@@ -18,6 +18,7 @@ class Simulator:
             system=MAIN_SYSTEM,
             user=context,
             temperature=0.9,
+            thinking=self.settings.thinking_main,
         )
 
 
