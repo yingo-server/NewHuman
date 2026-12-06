@@ -4,7 +4,6 @@
 
 import { api } from "../api";
 import { $, esc, fmt, skeleton, timeAgo } from "../dom";
-import { renderSetup } from "../setup";
 import type { AppState, View } from "../state";
 import type { Group } from "../types";
 
@@ -103,19 +102,16 @@ export async function renderOverview(state: AppState, force = false): Promise<vo
           .join("")
       : `<div class="empty"><b>还没有接入任何群</b>在 QQ 里把机器人拉进群并 @ 它，或用编辑页演练。</div>`;
 
+    state.groups = data.groups;
     state.setMemoCount(data.memos);
 
-    const persona = await hasPersona(data.groups);
-    renderSetup(
-      {
-        bots: data.bots,
-        groups: data.groups.length,
-        hasModel: Boolean(data.settings?.main_model),
-        hasPassword: Boolean(data.settings?.has_password),
-        persona,
-      },
-      (view) => onNavigate(view),
-    );
+    state.setupCtx = {
+      bots: data.bots,
+      groups: data.groups.length,
+      hasModel: Boolean(data.settings?.main_model),
+      hasPassword: Boolean(data.settings?.has_password),
+      persona: await hasPersona(data.groups),
+    };
   } catch (err) {
     stats.innerHTML = "";
     list.innerHTML = `<div class="empty"><b>读取失败</b>${esc((err as Error).message)}</div>`;
@@ -149,11 +145,7 @@ async function hasPersona(groups: Array<{ group_id: string; bot_id?: string }>):
   return false;
 }
 
-let onNavigate: (view: string) => void = () => {};
 
-export function setNavigator(fn: (view: string) => void): void {
-  onNavigate = fn;
-}
 
 export function overviewMeta(): { title: string; subtitle: string } {
   return { title: "概览", subtitle: "运行状态、消耗与群接入" };

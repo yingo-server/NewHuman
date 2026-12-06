@@ -3,6 +3,7 @@
 // Dual-licensed: see LICENSE and LICENSE-COMMERCIAL.md
 
 import type {
+  Analytics,
   Bot,
   DialogueEntry,
   Group,
@@ -135,6 +136,56 @@ export const api = {
   version: (): Promise<VersionInfo> => request("/api/version"),
   settings: (force = false): Promise<SettingsInfo> =>
     cache.resolve("settings", () => request("/api/settings"), force),
+
+  logs: (unit: string, lines = 300, level = "", q = ""): Promise<{ lines: string[]; count: number }> =>
+    request(`/api/logs${qs({ unit, lines, level, q })}`),
+
+  health: (): Promise<{
+    ok: boolean;
+    checks: Record<string, boolean | number>;
+    process?: {
+      uptime_seconds: number;
+      memory_mb?: number;
+      threads?: number;
+      cpu_seconds?: number;
+      disk_total_gb?: number;
+      disk_used_pct?: number;
+      load?: number[];
+    };
+  }> => request("/api/health"),
+
+  crashes: (): Promise<Record<string, { crashes: number; starts: number }>> =>
+    request("/api/crashes"),
+
+  probe: (): Promise<{ ok: boolean; model?: string; reply?: string; error?: string }> =>
+    request("/api/health/probe", { method: "POST" }),
+
+  testBot: (
+    id: string,
+    payload: { app_id?: string; secret_env?: string; app_secret?: string },
+  ): Promise<{ ok: boolean; message?: string; error?: string; expires_in?: number }> =>
+    request(`/api/bots/${encodeURIComponent(id)}/test`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    }),
+
+  analytics: (botId: string, groupId: string, force = false): Promise<Analytics> =>
+    cache.resolve(
+      `analytics:${botId}:${groupId}`,
+      () =>
+        request(
+          `/api/analytics/${encodeURIComponent(botId)}/${encodeURIComponent(groupId)}`,
+        ),
+      force,
+    ),
+
+  saveSettings: (values: Record<string, string | number>): Promise<{ ok: boolean }> =>
+    request("/api/settings", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(values),
+    }),
 
   groups: (): Promise<{ groups: Group[] }> => request("/api/groups"),
 

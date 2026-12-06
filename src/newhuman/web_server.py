@@ -21,7 +21,11 @@ from newhuman.store.repo import (
     upsert_bot,
 )
 
+import os
+import time as _time
+
 settings = Settings.from_env()
+_PROCESS_START = _time.time()
 apps: dict[str, App] = {}
 
 
@@ -130,6 +134,128 @@ def overview():
     }
 
 
+def _proc_stats() -> dict:
+    """Process and host metrics. Reads /proc; no extra dependency."""
+    import resource
+    import time as _t
+
+    out: dict = {"uptime_seconds": int(_t.time() - _PROCESS_START)}
+    try:
+        with open("/proc/self/status", encoding="utf-8") as fh:
+            for line in fh:
+                if line.startswith("VmRSS:"):
+                    out["memory_mb"] = round(int(line.split()[1]) / 1024, 1)
+                elif line.startswith("Threads:"):
+                    out["threads"] = int(line.split()[1])
+    except OSError:
+        pass
+    try:
+        usage = resource.getrusage(resource.RUSAGE_SELF)
+        out["cpu_seconds"] = round(usage.ru_utime + usage.ru_stime, 1)
+    except Exception:
+        pass
+    try:
+        st = os.statvfs("/")
+        total = st.f_blocks * st.f_frsize
+        free = st.f_bavail * st.f_frsize
+        out["disk_total_gb"] = round(total / 1024 ** 3, 1)
+        out["disk_used_pct"] = round((1 - free / total) * 100, 1) if total else 0
+    except OSError:
+        pass
+    try:
+        load = os.getloadavg()
+        out["load"] = [round(x, 2) for x in load]
+    except OSError:
+        pass
+    return out
+
+
+@app.get("/api/logs")
+def logs(unit: str = "newhuman-web", lines: int = 200, level: str = "", q: str = ""):
+    """Read the systemd journal for a unit, filtered server-side."""
+    import re
+    import subprocess
+
+    cmd = ["journalctl", "-u", unit, "-n", str(min(lines, 2000)), "--no-pager",
+           "-o", "short-iso"]
+    try:
+        raw = subprocess.run(cmd, capture_output=True, text=True, timeout=15).stdout
+    except Exception as e:  # noqa: BLE001
+        raise HTTPException(500, f"journalctl unavailable: {e}")
+
+    rows = []
+    for line in raw.splitlines():
+        if q and q.lower() not in line.lower():
+            continue
+        if level:
+            low = line.lower()
+            if level == "error" and not any(k in low for k in ("error", "fatal", "traceback", "failed")):
+                continue
+            if level == "warn" and not any(k in low for k in ("warn", "error", "fatal", "traceback")):
+                continue
+        rows.append(line)
+    return {"unit": unit, "lines": rows, "count": len(rows)}
+
+
+@app.get("/api/crashes")
+def crashes():
+    """Count abnormal exits for each NewHuman unit, from the journal."""
+    import re
+    import subprocess
+
+    out = {}
+    for unit in ("newhuman-web", "nehuman-qq"):
+        unit = unit.replace("nehuman", "newhuman")
+        try:
+            raw = subprocess.run(
+                ["journalctl", "-u", unit, "--no-pager", "-o", "short-iso"],
+                capture_output=True, text=True, timeout=15,
+            ).stdout
+        except Exception:
+            out[unit] = {"crashes": 0, "starts": 0}
+            continue
+        starts = len(re.findall(r"Started NewHuman", raw))
+        failed = len(re.findall(r"(Failed with result|status=\d+/", raw))
+        out[unit] = {"crashes": failed, "starts": starts}
+    return out
+
+
+@app.post("/api/bots/{bot_id}/test")
+async def bot_test(bot_id: str, request: Request):
+    """Verify the bot credentials by requesting an access token."""
+    import httpx
+
+    body = await request.json() if await request.body() else {}
+    bots_now = load_bots(settings.data_root)
+    bot = next((b for b in bots_now if b["id"] == bot_id), None)
+    if bot is None:
+        raise HTTPException(404, "bot not found")
+
+    app_id = (body.get("app_id") or bot.get("app_id") or "").strip()
+    secret_env = (body.get("secret_env") or bot.get("secret_env") or "QQ_APP_SECRET").strip()
+    secret = body.get("app_secret") or os.environ.get(secret_env, "")
+    if not app_id or not secret:
+        return {"ok": False, "error": f"缺少 app_id 或环境变量 {secret_env}"}
+
+    try:
+        async with httpx.AsyncClient(timeout=12) as client:
+            resp = await client.post(
+                "https://bots.qq.com/app/getAppAccessToken",
+                json={"appId": app_id, "clientSecret": secret},
+            )
+        data = resp.json()
+    except Exception as e:  # noqa: BLE001
+        return {"ok": False, "error": f"请求失败：{e}"}
+
+    if resp.status_code == 200 and data.get("access_token"):
+        return {
+            "ok": True,
+            "expires_in": data.get("expires_in"),
+            "message": f"凭据有效，token 有效期 {data.get('expires_in')} 秒",
+        }
+    return {"ok": False, "error": data.get("errmsg") or f"HTTP {resp.status_code}"}
+
+
 @app.get("/api/health")
 def health():
     """Liveness plus the checks that matter for a working bot."""
@@ -139,8 +265,30 @@ def health():
         "model_configured": bool(settings.openai_api_key),
         "edit_password": bool(settings.edit_password),
         "bots": len(load_bots(settings.data_root)),
+        "api_key": bool(settings.openai_api_key),
     }
-    return {"ok": checks["model_configured"] and checks["bots"] > 0, "checks": checks}
+    return {"ok": checks["model_configured"] and checks["bots"] > 0,
+            "checks": checks, "process": _proc_stats()}
+
+
+@app.post("/api/health/probe")
+async def health_probe():
+    """Actually call the model. Proves the endpoint and key work end to end."""
+    from newhuman.llm.client import LLMClient
+
+    client = LLMClient(settings)
+    try:
+        out = await client.chat(
+            model=settings.post_model,
+            system="Reply with the single word: ok",
+            user="ping",
+            temperature=0,
+            thinking="off",
+            max_tokens=16,
+        )
+        return {"ok": True, "model": settings.post_model, "reply": out[:40]}
+    except Exception as e:  # noqa: BLE001
+        return {"ok": False, "model": settings.post_model, "error": str(e)[:300]}
 
 
 @app.get("/api/version")
@@ -300,6 +448,11 @@ async def chat(bot_id: str, group_id: str, request: Request):
                              headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
 
 
+@app.get("/api/analytics/{bot_id}/{group_id}")
+def analytics(bot_id: str, group_id: str):
+    return get_app(bot_id).repo.analytics(group_id)
+
+
 @app.get("/api/dialogue/{bot_id}/{group_id}")
 def dialogue(bot_id: str, group_id: str, limit: int = 30):
     return {"entries": get_app(bot_id).repo.dialogue(group_id, limit)}
@@ -428,6 +581,44 @@ def reset_prompt(name: str):
         raise HTTPException(404, "unknown prompt")
     PromptStore(settings.prompt_dir).reset(f"{name}.txt")
     return {"ok": True}
+
+
+@app.post("/api/settings")
+async def update_settings(request: Request):
+    """Persist runtime-tunable values. Keys outside the whitelist are ignored."""
+    from newhuman.settings import WRITABLE
+
+    body = await request.json()
+    if not isinstance(body, dict):
+        raise HTTPException(400, "object expected")
+    values = {k: v for k, v in body.items() if k in WRITABLE}
+    if not values:
+        raise HTTPException(400, "no writable field supplied")
+    # numeric fields arrive as strings from form inputs
+    for key in ("max_tokens_main", "max_tokens_post", "max_tokens_edit",
+                "rate_user_window", "rate_user_limit", "rate_user_minute",
+                "rate_group_minute"):
+        if key in values:
+            try:
+                values[key] = int(values[key])
+            except (TypeError, ValueError):
+                raise HTTPException(400, f"{key} must be an integer")
+    if "debounce_seconds" in values:
+        try:
+            values["debounce_seconds"] = float(values["debounce_seconds"])
+        except (TypeError, ValueError):
+            raise HTTPException(400, "debounce_seconds must be a number")
+    written = settings.write_overrides(values)
+    return {"ok": True, "written": written, "restart_required": False}
+
+
+@app.post("/api/settings/password")
+def set_password(password: str = ""):
+    """Edit password is deliberately env-only; report where to set it."""
+    raise HTTPException(
+        400,
+        "编辑口令只能通过环境变量 NEWHUMAN_EDIT_PASSWORD 设置，改后重启服务。",
+    )
 
 
 @app.get("/api/settings")

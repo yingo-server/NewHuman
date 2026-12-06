@@ -319,6 +319,64 @@ class Repo:
                          {"schema": 1, "day": today(), "in_count": 0, "out_count": 0,
                           "usage": {"input_tokens": 0, "output_tokens": 0}})
 
+    def analytics(self, gid: str) -> dict:
+        """Derived metrics for one group: outcome rates, latency, hourly shape."""
+        import json as _json
+        from pathlib import Path as _Path
+
+        turns: list[dict] = []
+        for path in sorted(_Path(self.gdir(gid)).glob("debug-*.json")):
+            try:
+                turns.extend(_json.loads(path.read_text(encoding="utf-8")).get("turns", []))
+            except Exception:
+                continue
+
+        total = len(turns)
+        decided = {"pass": 0, "replace": 0, "refuse": 0}
+        latency: list[int] = []
+        hourly: dict[int, int] = {}
+        by_model: dict[str, int] = {}
+        by_category: dict[str, int] = {}
+
+        for t in turns:
+            ts = t.get("ts", 0)
+            if ts:
+                hour = time.localtime(ts).tm_hour
+                hourly[hour] = hourly.get(hour, 0) + 1
+            for step in t.get("steps", []):
+                kind = step.get("kind")
+                if kind == "llm":
+                    m = step.get("model")
+                    if m:
+                        by_model[m] = by_model.get(m, 0) + 1
+                    dur = step.get("duration_ms")
+                    if isinstance(dur, int):
+                        latency.append(dur)
+                if kind == "final":
+                    d = step.get("decision")
+                    if d in decided:
+                        decided[d] += 1
+                    c = step.get("category")
+                    if c:
+                        by_category[c] = by_category.get(c, 0) + 1
+
+        latency.sort()
+        n = len(latency)
+        return {
+            "turns": total,
+            "outcome": decided,
+            "pass_rate": round(decided["pass"] / total, 3) if total else 0,
+            "refuse_rate": round(decided["refuse"] / total, 3) if total else 0,
+            "latency_ms": {
+                "avg": round(sum(latency) / n) if n else 0,
+                "p50": latency[n // 2] if n else 0,
+                "p95": latency[min(n - 1, int(n * 0.95))] if n else 0,
+            },
+            "hourly": [hourly.get(h, 0) for h in range(24)],
+            "by_model": by_model,
+            "by_category": by_category,
+        }
+
     def flush_global_stats(self) -> dict:
         """Aggregate every bot and every group into data/stats.json."""
         groups: dict[str, dict] = {}

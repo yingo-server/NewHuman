@@ -3,40 +3,36 @@
 // Dual-licensed: see LICENSE and LICENSE-COMMERCIAL.md
 
 import { DataCache } from "./cache";
-import type { StreamEvent } from "./types";
+import type { Group, StreamEvent } from "./types";
 
 export type View =
+  | "docs"
   | "overview"
   | "groups"
   | "edit"
   | "memos"
   | "security"
   | "bots"
+  | "stats"
+  | "logs"
   | "settings";
 
 export const VIEWS: View[] = [
+  "docs",
   "overview",
   "groups",
   "edit",
   "memos",
   "security",
   "bots",
+  "stats",
+  "logs",
   "settings",
 ];
 
 export interface Meta {
   title: string;
   subtitle: string;
-}
-
-export interface Group {
-  group_id: string;
-  note: string;
-  protocol: string;
-  connected_at: number;
-  last_active_at: number;
-  in_count: number;
-  out_count: number;
 }
 
 export class AppState {
@@ -51,6 +47,7 @@ export class AppState {
   overview: unknown = null;
   groups: Group[] = [];
   memoCount = 0;
+  setupCtx: import("./setup").SetupContext | null = null;
   version: { display: string; license: string } | null = null;
   onStream: ((ev: StreamEvent) => void) | null = null;
 
@@ -73,7 +70,7 @@ export class AppState {
     } catch {
       /* ignore */
     }
-    return "overview";
+    return "docs";
   }
 
   setMemoCount(n: number): void {

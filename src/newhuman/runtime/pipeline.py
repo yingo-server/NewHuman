@@ -61,6 +61,7 @@ class Pipeline:
             if emit:
                 await emit({"type": "delta", "stage": "main", "text": text})
 
+        started = time.monotonic()
         try:
             main = await self.client.stream(
                 model=self.settings.main_model,
@@ -78,11 +79,12 @@ class Pipeline:
                 await emit({"type": "final", "decision": "refuse", "final_text": "",
                             "reason": "llm_error", "category": "not_speakable"})
             return {"turn_id": turn_id, "decision": "refuse", "reason": "llm error"}
+        main_ms = int((time.monotonic() - started) * 1000)
 
         for key in usage_total:
             usage_total[key] += main["usage"].get(key, 0)
         steps.append({"kind": "llm", "model": main["model"], "usage": main["usage"],
-                      "thinking": main.get("reasoning", "")})
+                      "thinking": main.get("reasoning", ""), "duration_ms": main_ms})
 
         candidate = _extract_candidate(main["content"])
         if candidate is None:
@@ -110,13 +112,15 @@ class Pipeline:
         if emit:
             await emit({"type": "stage", "stage": "post"})
 
+        post_started = time.monotonic()
         result = await self.post.audit(candidate, post_context)
+        post_ms = int((time.monotonic() - post_started) * 1000)
         for key in usage_total:
             usage_total[key] += result.usage.get(key, 0)
         steps.append({"kind": "post", "decision": result.decision,
                       "final": result.final_text, "category": result.category,
                       "recurrence": result.recurrence, "reason": result.reason,
-                      "usage": result.usage})
+                      "usage": result.usage, "duration_ms": post_ms})
 
         self.repo.append_post_turn(gid, {"id": turn_id, "ts": now_ts(),
                                          "decision": result.decision,

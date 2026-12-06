@@ -32,6 +32,7 @@ export async function renderBots(force = false): Promise<void> {
             <input type="checkbox" data-act="enabled" ${b.enabled ? "checked" : ""}>
             <span>启用</span>
           </label>
+          <button class="btn sm" data-act="test">测试连接</button>
           <button class="btn sm danger" data-act="delete">删除</button>
         </div>`,
           )
@@ -84,6 +85,22 @@ export function bindBots(bot: () => string, setBot: (id: string) => void): void 
 
   root.addEventListener("click", async (ev) => {
     const target = ev.target as HTMLElement;
+
+    const test = target.closest<HTMLElement>('[data-act="test"]');
+    if (test) {
+      const row = test.closest<HTMLElement>("[data-bot]");
+      if (!row) return;
+      busy(test, true, "测试中");
+      try {
+        const out = await api.testBot(row.dataset.bot ?? "", {});
+        toast(out.ok ? out.message ?? "连接成功" : `连接失败：${out.error}`, !out.ok);
+      } catch (err) {
+        toast(`测试失败：${(err as Error).message}`, true);
+      } finally {
+        busy(test, false);
+      }
+      return;
+    }
 
     const del = target.closest<HTMLElement>('[data-act="delete"]');
     if (del) {

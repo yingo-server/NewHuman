@@ -4,6 +4,7 @@
 
 import { api } from "./api";
 import { LiveSocket } from "./cache";
+import { DOC_SECTIONS, GLOSSARY, NAV_HELP } from "./docs";
 import { docsSeen, openDocs } from "./docmodal";
 import { $, delegate, esc, on } from "./dom";
 import { AppState, type Meta, type View } from "./state";
@@ -21,6 +22,8 @@ import {
   renderEdit,
 } from "./views/edit";
 import { bindBots, botsActions, botsMeta, renderBots } from "./views/bots";
+import { bindLogs, logsActions, logsMeta, renderLogs } from "./views/logs";
+import { renderStats, statsActions, statsMeta } from "./views/stats";
 import { bindSecurity, renderSecurity, securityActions, securityMeta } from "./views/security";
 import {
   bindMemos,
@@ -34,8 +37,8 @@ import {
   overviewActions,
   overviewMeta,
   renderOverview,
-  setNavigator,
 } from "./views/overview";
+import { renderSetup } from "./setup";
 import {
   bindSettings,
   renderSettings,
@@ -44,19 +47,46 @@ import {
 } from "./views/settings";
 
 const NAV: Array<{ view: View; label: string; badge?: boolean }> = [
+  { view: "docs", label: "说明" },
   { view: "overview", label: "概览" },
   { view: "groups", label: "群聊" },
   { view: "edit", label: "编辑" },
   { view: "memos", label: "备忘", badge: true },
   { view: "security", label: "安全" },
   { view: "bots", label: "机器人" },
+  { view: "stats", label: "统计" },
+  { view: "logs", label: "日志" },
   { view: "settings", label: "设置" },
 ];
 
 const TEMPLATES: Record<View, string> = {
+  docs: `
+    <section class="view" id="view-docs">
+      <div class="card" id="ov-setup" hidden style="margin-bottom:14px"></div>
+      <div class="card">
+        <div class="card-head">
+          <div class="card-title">架构</div>
+          <div class="card-note">它怎么工作</div>
+        </div>
+        <div class="docpage" id="doc-arch"></div>
+      </div>
+      <div class="card">
+        <div class="card-head">
+          <div class="card-title">术语</div>
+          <div class="card-note">界面里出现的词</div>
+        </div>
+        <div class="docpage" id="doc-terms"></div>
+      </div>
+      <div class="card">
+        <div class="card-head">
+          <div class="card-title">界面</div>
+          <div class="card-note">每个页面是干什么的</div>
+        </div>
+        <div class="docpage" id="doc-nav"></div>
+      </div>
+    </section>`,
   overview: `
     <section class="view" id="view-overview">
-      <div class="card" id="ov-setup" hidden style="margin-bottom:14px"></div>
       <div class="grid g4" id="ov-stats"></div>
       <div class="grid g2" style="margin-top:14px">
         <div class="card">
@@ -122,7 +152,7 @@ const TEMPLATES: Record<View, string> = {
           <div class="card-note">按群隔离，解除后立即恢复</div>
         </div>
         <div class="row" style="gap:8px;margin-bottom:12px;flex-wrap:wrap">
-          <select class="select" id="sec-scope" style="max-width:320px"></select>
+          <select class="select" id="scope" style="max-width:360px"></select>
         </div>
         <div class="row" style="gap:8px;margin-bottom:12px;flex-wrap:wrap">
           <input class="input grow" id="sec-sender" placeholder="用户 ID" style="max-width:320px">
@@ -183,40 +213,77 @@ const TEMPLATES: Record<View, string> = {
         <div id="mm-list"></div>
       </div>
     </section>`,
+  stats: `
+    <section class="view" id="view-stats">
+      <div class="row" style="margin-bottom:14px">
+        <select class="select" id="scope" style="max-width:360px"></select>
+      </div>
+      <div class="grid g3" id="stt-cards"></div>
+      <div class="card" style="margin-top:14px">
+        <div class="card-head"><div class="card-title">时段分布</div></div>
+        <div id="stt-hourly"></div>
+      </div>
+      <div class="grid g3" id="stt-tables" style="margin-top:14px"></div>
+    </section>`,
+  logs: `
+    <section class="view" id="view-logs">
+      <div class="grid g4" id="lg-metrics" style="margin-bottom:14px"></div>
+      <div class="card">
+        <div class="card-head">
+          <div class="card-title">系统日志</div>
+          <div class="card-note">来自 systemd journal</div>
+        </div>
+        <div class="row" style="gap:8px;margin-bottom:12px;flex-wrap:wrap">
+          <select class="select" id="lg-unit" style="max-width:200px">
+            <option value="newhuman-web">newhuman-web</option>
+            <option value="newhuman-qq">newhuman-qq</option>
+          </select>
+          <select class="select" id="lg-level" style="max-width:140px">
+            <option value="">全部级别</option>
+            <option value="warn">警告以上</option>
+            <option value="error">仅错误</option>
+          </select>
+          <input class="input grow" id="lg-q" placeholder="关键词" style="max-width:240px">
+          <button class="btn" id="lg-search">筛选</button>
+          <button class="btn ghost" id="lg-copy">复制</button>
+          <button class="btn" id="lg-probe">探测模型</button>
+        </div>
+        <pre class="logbox" id="lg-box"></pre>
+      </div>
+    </section>`,
   settings: `
     <section class="view" id="view-settings">
       <div class="card">
         <div class="card-head">
-          <div class="card-title">运行配置</div>
-          <div class="card-note">由环境变量决定，只读</div>
+          <div class="card-title">运行参数</div>
+          <div class="card-note">保存后立即生效，无需重启</div>
         </div>
-        <div id="st-info"></div>
+        <div class="list" id="st-info"></div>
+        <div id="st-fields"></div>
       </div>
       <div class="card">
         <div class="card-head">
-          <div class="row" style="gap:12px;flex-wrap:wrap">
-            <div class="card-title">提示词</div>
-            <div class="seg" id="st-tabs">
-              <button data-name="main" class="on">main</button>
-              <button data-name="post">post</button>
-              <button data-name="edit">edit</button>
-            </div>
-          </div>
-          <div class="card-note" id="st-prompt-note"></div>
+          <div class="card-title">提示词</div>
+          <div class="card-note">主对话决定人格，后处理决定发布</div>
         </div>
-        <textarea class="textarea mono" id="st-prompt" style="min-height:340px;font-size:12.5px"></textarea>
-        <div class="composer-foot" style="margin-top:12px">
-          <span class="hint">保存后下一次生成立即生效，不需要重启</span>
-          <div class="row" style="gap:8px">
-            <button class="btn" id="st-reset">恢复默认</button>
-            <button class="btn primary" id="st-save">保存</button>
-          </div>
+        <div class="row" style="gap:10px;margin-bottom:12px">
+          <select class="select" id="st-prompt" style="max-width:220px"></select>
+          <span class="hint grow" id="st-prompt-note"></span>
+        </div>
+        <textarea class="textarea mono" id="st-prompt" rows="16"></textarea>
+        <div class="row" style="justify-content:flex-end;gap:8px;margin-top:12px">
+          <button class="btn ghost" id="st-reset">恢复默认</button>
+          <button class="btn primary" id="st-save-prompt">保存提示词</button>
         </div>
       </div>
     </section>`,
 };
 
 const EXPLAIN: Record<View, { title: string; body: string }> = {
+  docs: {
+    title: "说明",
+    body: "架构、术语和配置清单。第一次用建议先看这里。",
+  },
   overview: {
     title: "概览",
     body: "运行状态和累计消耗。下面那张清单会告诉你还差什么才能让机器人正常工作。",
@@ -241,6 +308,14 @@ const EXPLAIN: Record<View, { title: string; body: string }> = {
     title: "机器人",
     body: "登记多个 QQ 机器人。主动消息开关决定长回复能否分段发送，需要平台单独授权。",
   },
+  stats: {
+    title: "统计",
+    body: "通过率、拒绝率、延迟分布和时段分布。用来判断人格和后处理是否稳定。",
+  },
+  logs: {
+    title: "日志",
+    body: "系统日志和进程指标。出问题时先看这里，也可以在这里探测模型连通性。",
+  },
   settings: {
     title: "设置",
     body: "模型、提示词和运行参数。提示词可以直接改，改完下一次生成立即生效。",
@@ -248,22 +323,28 @@ const EXPLAIN: Record<View, { title: string; body: string }> = {
 };
 
 const META: Record<View, () => Meta> = {
+  docs: () => ({ title: "说明", subtitle: "架构、术语、配置清单" }),
   overview: overviewMeta,
   groups: groupsMeta,
   edit: editMeta,
   memos: memosMeta,
   security: securityMeta,
   bots: botsMeta,
+  stats: statsMeta,
+  logs: logsMeta,
   settings: settingsMeta,
 };
 
 const ACTIONS: Record<View, () => string> = {
+  docs: () => "",
   overview: () => overviewActions(),
   groups: () => groupsActions(),
   edit: () => editActions(),
   memos: () => memosActions(),
   security: () => securityActions(),
   bots: () => botsActions(),
+  stats: () => statsActions(),
+  logs: () => logsActions(),
   settings: () => settingsActions(),
 };
 
@@ -312,6 +393,7 @@ async function render(view: View, force = false): Promise<void> {
         state.bot = id;
       },
     );
+    bindLogs();
     bindSettings(state);
     // Header actions live outside #views, so delegate on the whole main column.
     delegate(document.querySelector<HTMLElement>(".main")!, "[data-act]", (target) =>
@@ -319,6 +401,15 @@ async function render(view: View, force = false): Promise<void> {
     );
     $("views").addEventListener("click", (ev) => {
       if ((ev.target as HTMLElement).closest("#explain-doc")) openDocs();
+    });
+    $("views").addEventListener("change", (ev) => {
+      const el = ev.target as HTMLElement;
+      if (el.id !== "scope") return;
+      const [bot, group] = (el as HTMLSelectElement).value.split("|");
+      if (!group) return;
+      state.bot = bot || "default";
+      state.group = group;
+      void loadView(state.view, true);
     });
     delegate($("views"), "[data-gid]", (target) => {
       if (view !== "overview") return;
@@ -336,12 +427,21 @@ async function render(view: View, force = false): Promise<void> {
  * tab switch costs no network; `force` refetches after a local write.
  */
 async function loadView(view: View, force = false): Promise<void> {
+  if (view === "stats" || view === "security" || view === "groups" || view === "edit") {
+    fillScope();
+  }
+  if (view === "docs") {
+    renderDocsPage();
+    if (state.setupCtx) renderSetup(state.setupCtx, (v) => go(v as View));
+  }
   if (view === "overview") await renderOverview(state, force);
   if (view === "groups") await renderGroups(state, force);
   if (view === "edit") await renderEdit(state, force);
   if (view === "memos") await renderMemos(state, force);
   if (view === "security") await renderSecurity(state, force);
   if (view === "bots") await renderBots(force);
+  if (view === "stats") await renderStats(state, force);
+  if (view === "logs") await renderLogs();
   if (view === "settings") await renderSettings(state, force);
 }
 
@@ -409,7 +509,6 @@ function setLive(ok: boolean, note = ""): void {
 async function boot(): Promise<void> {
   installErrorBoundary();
   buildNav();
-  setNavigator((view) => go(view as View));
 
   const foot = $("sidefoot");
   foot.innerHTML = `<span class="live off" id="liveState">连接中</span>
@@ -435,6 +534,60 @@ async function boot(): Promise<void> {
   if (!docsSeen()) {
     window.setTimeout(() => openDocs({ firstRun: true }), 350);
   }
+}
+
+/** Populate the shared bot/group selector on whichever view shows it. */
+function fillScope(): void {
+  const el = document.getElementById("scope") as HTMLSelectElement | null;
+  if (!el) return;
+  const options = state.groups.map(
+    (g) =>
+      `<option value="${esc(`${g.bot_id ?? "default"}|${g.group_id}`)}">${esc(
+        (g.note || g.group_id) + (state.groups.length > 1 && g.bot_id ? `  ·  ${g.bot_id}` : ""),
+      )}</option>`,
+  );
+  const current = `${state.bot}|${state.group}`;
+  el.innerHTML = options.join("") || `<option value="">（还没有群）</option>`;
+  if (options.some((_, i) => `${state.groups[i]?.bot_id ?? "default"}|${state.groups[i]?.group_id}` === current)) {
+    el.value = current;
+  } else if (state.groups[0]) {
+    state.bot = state.groups[0].bot_id ?? "default";
+    state.group = state.groups[0].group_id;
+    el.value = `${state.bot}|${state.group}`;
+  }
+}
+
+/** Fill the docs page. Static content, rendered once. */
+function renderDocsPage(): void {
+  const arch = $("doc-arch");
+  const terms = $("doc-terms");
+  const nav = $("doc-nav");
+  if (!arch || arch.dataset.filled === "1") return;
+
+  arch.innerHTML = DOC_SECTIONS.map(
+    (s) => `<section class="doc-sec">
+      <h3>${esc(s.title)}</h3>
+      ${s.body.map((p) => `<p>${esc(p)}</p>`).join("")}
+      ${s.code ? `<pre>${esc(s.code)}</pre>` : ""}
+    </section>`,
+  ).join("");
+
+  terms.innerHTML = GLOSSARY.map(
+    (g) => `<div class="term">
+      <div class="term-name">${esc(g.term)}</div>
+      <div class="term-body">${esc(g.body)}</div>
+      ${g.detail ? `<div class="term-detail">${esc(g.detail)}</div>` : ""}
+    </div>`,
+  ).join("");
+
+  nav.innerHTML = NAV_HELP.map(
+    (n) => `<div class="term">
+      <div class="term-name">${esc(n.term)}</div>
+      <div class="term-body">${esc(n.body)}</div>
+    </div>`,
+  ).join("");
+
+  arch.dataset.filled = "1";
 }
 
 /** WebSocket: the server pushes a notice when a group changes. */

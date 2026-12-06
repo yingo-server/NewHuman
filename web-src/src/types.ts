@@ -19,6 +19,7 @@ export interface Stats {
 
 export interface Group {
   group_id: string;
+  bot_id?: string;
   note: string;
   protocol: string;
   connected_at: number;
@@ -196,4 +197,16 @@ export interface RuntimeInfo {
   starts: number;
   uptime_seconds: number;
   age_seconds: number;
+}
+
+
+export interface Analytics {
+  turns: number;
+  outcome: { pass: number; replace: number; refuse: number };
+  pass_rate: number;
+  refuse_rate: number;
+  latency_ms: { avg: number; p50: number; p95: number };
+  hourly: number[];
+  by_model: Record<string, number>;
+  by_category: Record<string, number>;
 }

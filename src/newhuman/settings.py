@@ -3,9 +3,23 @@
 # Dual-licensed: see LICENSE and LICENSE-COMMERCIAL.md
 from __future__ import annotations
 
+import json
 import os
+from pathlib import Path
 
 from pydantic import BaseModel
+
+
+OVERRIDES_FILE = "overrides.json"
+
+# Fields the console may change at runtime. Env still provides the defaults.
+WRITABLE = {
+    "openai_base_url", "main_model", "post_model", "edit_model",
+    "model_fallbacks", "thinking_main", "thinking_post", "thinking_edit",
+    "max_tokens_main", "max_tokens_post", "max_tokens_edit",
+    "debounce_seconds", "rate_user_window", "rate_user_limit",
+    "rate_user_minute", "rate_group_minute",
+}
 
 
 class Settings(BaseModel):
@@ -36,12 +50,54 @@ class Settings(BaseModel):
     web_host: str = "0.0.0.0"
     web_port: int = 3005
 
+    def overrides_path(self) -> Path:
+        return Path(self.data_root) / OVERRIDES_FILE
+
+    def apply_overrides(self) -> None:
+        """Load console-written overrides on top of env values."""
+        path = self.overrides_path()
+        if not path.exists():
+            return
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+        except Exception:
+            return
+        for key, value in data.items():
+            if key in WRITABLE and hasattr(self, key):
+                try:
+                    setattr(self, key, value)
+                except Exception:
+                    continue
+
+    def write_overrides(self, values: dict) -> dict:
+        """Persist only whitelisted keys; return what was written."""
+        path = self.overrides_path()
+        path.parent.mkdir(parents=True, exist_ok=True)
+        current = {}
+        if path.exists():
+            try:
+                current = json.loads(path.read_text(encoding="utf-8"))
+            except Exception:
+                current = {}
+        written = {}
+        for key, value in values.items():
+            if key not in WRITABLE:
+                continue
+            current[key] = value
+            setattr(self, key, value)
+            written[key] = value
+        path.write_text(
+            json.dumps(current, ensure_ascii=False, indent=2) + "\n",
+            encoding="utf-8",
+        )
+        return written
+
     @classmethod
     def from_env(cls) -> "Settings":
         def envc(key: str, default: str) -> str:
             return os.getenv(key, default)
 
-        return cls(
+        instance = cls(
             openai_base_url=envc("OPENAI_BASE_URL", "https://api.openai.com/v1"),
             openai_api_key=envc("OPENAI_API_KEY", ""),
             main_model=envc("NEWHUMAN_MAIN_MODEL", "gpt-4o-mini"),
@@ -60,3 +116,5 @@ class Settings(BaseModel):
             debounce_seconds=float(envc("NEWHUMAN_DEBOUNCE", "3")),
             web_port=int(envc("NEWHUMAN_WEB_PORT", "3005")),
         )
+        instance.apply_overrides()
+        return instance
