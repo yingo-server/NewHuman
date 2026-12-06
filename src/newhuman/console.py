@@ -41,7 +41,11 @@ MENU = [
 
 def _ask(label: str, default: str = "") -> str:
     suffix = f" [{default}]" if default else ""
-    value = input(f"  {label}{suffix}: ").strip()
+    try:
+        value = input(f"  {label}{suffix}: ").strip()
+    except (EOFError, KeyboardInterrupt):
+        print()
+        return default
     return value or default
 
 
@@ -242,7 +246,10 @@ def cmd_prompt(app: App) -> None:
         print("  paste new text, end with a single line containing .")
         lines = []
         while True:
-            line = input()
+            try:
+                line = input()
+            except (EOFError, KeyboardInterrupt):
+                break
             if line.strip() == ".":
                 break
             lines.append(line)
@@ -336,7 +343,11 @@ def main() -> None:
     while True:
         for key, name, note in MENU:
             print(f"  [{key:>2}] {name:<8} {note}")
-        choice = input("\n  > ").strip().lower()
+        try:
+            choice = input("\n  > ").strip().lower()
+        except (EOFError, KeyboardInterrupt):
+            print("\n  bye")
+            return
         print()
         if choice in {"q", "quit", "exit", "0"}:
             print("  bye")
