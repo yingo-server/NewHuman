@@ -4,6 +4,7 @@ from newhuman.context.assembler import ContextAssembler
 from newhuman.context.state import StateDerivator
 from newhuman.domain.events import EventKind
 from newhuman.llm.openai_client import OpenAIClient
+from newhuman.logbus import LogBus
 from newhuman.main.simulator import Extractor, Simulator
 from newhuman.memory.retriever import Retriever
 from newhuman.memory.store import CorrectionMemory, OwnFinalMemory, ShortTermMemory
@@ -27,6 +28,7 @@ class App:
         self.client = OpenAIClient(settings)
         self.sender = sender
         self.short = ShortTermMemory()
+        self.logs = LogBus(settings.log_dir)
         self.registry = RuntimeRegistry(self.build_runtime)
         self.router = Router()
         self.security = SecurityManager(
@@ -60,7 +62,14 @@ class App:
             state_derivator=StateDerivator(),
             short_memory=self.short,
             security=self.security,
+            logs=self.logs,
         )
+
+    def log(self, group_id: str, channel: str, message: str, level: str = "INFO", **extra) -> None:
+        try:
+            self.logs.emit(group_id, channel, message, level=level, **extra)
+        except Exception:
+            pass
 
     def handle_text(self, text: str, group_id: str = "default", sender_id: str = "operator", metadata=None):
         event = self.router.parse(text, group_id, sender_id, metadata)
@@ -70,6 +79,7 @@ class App:
         if event.kind == EventKind.EDIT_COMMAND:
             provided = event.metadata.get("provided_password", "")
             if not self.settings.edit_password or provided != self.settings.edit_password:
+                self.log(event.group_id, "security", "edit refused: bad password", level="WARN")
                 return "EDIT_REFUSED: bad password"
 
             body = event.text.strip()
@@ -77,9 +87,11 @@ class App:
                 parts = body.split()
                 if len(parts) >= 2:
                     self.security.unblock(event.group_id, parts[-1])
+                    self.log(event.group_id, "security", "account unblocked", user=parts[-1])
                     return "SECURITY_UNBLOCKED"
 
             history = self.repository.main_dialogue(event.group_id, limit=50)
+            self.log(event.group_id, "main", "edit turn", text=body[:120])
             reply = self.client.chat(
                 model=self.settings.edit_model,
                 system=EDIT_SYSTEM,
@@ -90,6 +102,7 @@ class App:
             )
             self.repository.append_main_dialogue(event.group_id, "operator", body)
             self.repository.append_main_dialogue(event.group_id, "assistant", reply)
+            self.log(event.group_id, "main", "edit reply stored", reply_len=len(reply))
             return reply
 
         if event.kind == EventKind.CHAT_MODE:

@@ -17,6 +17,7 @@ class Settings(BaseModel):
     embed_model: str = "text-embedding-3-small"
     edit_password: str = ""
     state_path: str = "data/state.json"
+    log_dir: str = "data/logs"
     chroma_path: str = "data/chroma"
 
     @classmethod
@@ -34,5 +35,6 @@ class Settings(BaseModel):
             embed_model=os.getenv("NEWHUMAN_EMBED_MODEL", "text-embedding-3-small"),
             edit_password=os.getenv("NEWHUMAN_EDIT_PASSWORD", ""),
             state_path=os.getenv("NEWHUMAN_STATE_PATH", "data/state.json"),
+            log_dir=os.getenv("NEWHUMAN_LOG_DIR", "data/logs"),
             chroma_path=os.getenv("NEWHUMAN_CHROMA_PATH", "data/chroma"),
         )
