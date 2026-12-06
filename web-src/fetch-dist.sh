@@ -16,7 +16,8 @@ die() { printf '\033[1;31mxx\033[0m %s\n' "$*" >&2; exit 1; }
 say() { printf '\033[1;36m==>\033[0m %s\n' "$*"; }
 
 command -v curl >/dev/null 2>&1 || die "curl is required"
-command -v unzip >/dev/null 2>&1 || die "unzip is required"
+PY_BIN="$(command -v python3 || true)"
+[ -n "$PY_BIN" ] || die "python3 is required to unpack the bundle"
 
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
@@ -30,7 +31,16 @@ curl -fsSL --retry 3 \
 say "extracting to $OUT"
 rm -rf "$OUT"
 mkdir -p "$OUT"
-unzip -q "$WORK/web.zip" -d "$WORK/x"
+"$PY_BIN" - "$WORK/web.zip" "$WORK/x" <<'PYEOF'
+import sys, zipfile, pathlib
+src, dst = sys.argv[1], sys.argv[2]
+pathlib.Path(dst).mkdir(parents=True, exist_ok=True)
+with zipfile.ZipFile(src) as z:
+    for name in z.namelist():
+        if name.endswith("/") or ".." in name or name.startswith("/"):
+            continue
+        z.extract(name, dst)
+PYEOF
 if [ -d "$WORK/x/dist" ]; then
   cp -a "$WORK/x/dist/." "$OUT/"
 else

@@ -21,6 +21,10 @@ die()  { printf '\033[1;31mxx\033[0m %s\n' "$*" >&2; exit 1; }
 
 [ "$(id -u)" -eq 0 ] || die "run as root"
 command -v git >/dev/null 2>&1 || die "git is required"
+if [ "$WITH_WEB" = "1" ] && [ "${NEWHUMAN_BUILD_WEB:-0}" != "1" ]; then
+  command -v curl  >/dev/null 2>&1 || die "curl is required to fetch the web bundle"
+  command -v unzip >/dev/null 2>&1 || die "unzip is required to fetch the web bundle"
+fi
 
 say "NewHuman installer"
 say "dir=$INSTALL_DIR  port=$PORT  branch=$BRANCH"
@@ -58,8 +62,7 @@ rm -rf .venv
 uv venv --python "$PY_BIN" .venv
 
 EXTRAS=""
-[ "$WITH_WEB" = "1" ] && EXTRAS="${EXTRAS}web,"
-[ "$WITH_QQ" = "1" ]  && EXTRAS="${EXTRAS}official,"
+[ "$WITH_QQ" = "1" ] && EXTRAS="${EXTRAS}qq,"
 EXTRAS="${EXTRAS%,}"
 
 if [ -n "$EXTRAS" ]; then
@@ -89,10 +92,8 @@ if [ "$WITH_WEB" = "1" ]; then
     (cd web-src && npm ci && npm run check)
   else
     say "fetching prebuilt web bundle"
-    if ! bash web-src/fetch-dist.sh "$BRANCH"; then
-      warn "prebuilt bundle unavailable; the WebUI will not load"
-      warn "run with NEWHUMAN_BUILD_WEB=1 on a machine that has Node 22+"
-    fi
+    bash web-src/fetch-dist.sh "$BRANCH" \
+      || die "could not fetch the prebuilt bundle; retry, or set NEWHUMAN_BUILD_WEB=1 with Node 22+"
   fi
 fi
 
