@@ -24,14 +24,17 @@ class OpenAIClient:
         last_error: Exception | None = None
         for name in chain:
             try:
-                resp = self.client.chat.completions.create(
-                    model=name,
-                    temperature=temperature,
-                    messages=[
+                kwargs: dict = {
+                    "model": name,
+                    "temperature": temperature,
+                    "messages": [
                         {"role": "system", "content": system},
                         {"role": "user", "content": user},
                     ],
-                )
+                }
+                if self.settings.disable_thinking:
+                    kwargs["extra_body"] = {"thinking": {"type": "disabled"}}
+                resp = self.client.chat.completions.create(**kwargs)
                 return (resp.choices[0].message.content or "").strip()
             except Exception as e:  # noqa: BLE001 - fallback is the whole point
                 last_error = e

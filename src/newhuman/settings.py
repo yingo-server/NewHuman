@@ -11,6 +11,7 @@ class Settings(BaseModel):
     post_model: str = "gpt-4o-mini"
     edit_model: str = "gpt-4o-mini"
     model_fallbacks: str = ""
+    disable_thinking: bool = False
     embed_model: str = "text-embedding-3-small"
     edit_password: str = ""
     state_path: str = "data/state.json"
@@ -25,6 +26,7 @@ class Settings(BaseModel):
             post_model=os.getenv("NEWHUMAN_POST_MODEL", "gpt-4o-mini"),
             edit_model=os.getenv("NEWHUMAN_EDIT_MODEL", "gpt-4o-mini"),
             model_fallbacks=os.getenv("NEWHUMAN_MODEL_FALLBACKS", ""),
+            disable_thinking=os.getenv("NEWHUMAN_DISABLE_THINKING", "0") in {"1", "true", "yes"},
             embed_model=os.getenv("NEWHUMAN_EMBED_MODEL", "text-embedding-3-small"),
             edit_password=os.getenv("NEWHUMAN_EDIT_PASSWORD", ""),
             state_path=os.getenv("NEWHUMAN_STATE_PATH", "data/state.json"),
