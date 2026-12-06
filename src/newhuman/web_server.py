@@ -203,9 +203,8 @@ def crashes():
     import re
     import subprocess
 
-    out = {}
-    for unit in ("newhuman-web", "nehuman-qq"):
-        unit = unit.replace("nehuman", "newhuman")
+    out: dict[str, dict] = {}
+    for unit in ("newhuman-web", "newhuman-qq"):
         try:
             raw = subprocess.run(
                 ["journalctl", "-u", unit, "--no-pager", "-o", "short-iso"],
@@ -215,7 +214,7 @@ def crashes():
             out[unit] = {"crashes": 0, "starts": 0}
             continue
         starts = len(re.findall(r"Started NewHuman", raw))
-        failed = len(re.findall(r"(Failed with result|status=\d+/", raw))
+        failed = len(re.findall(r"Failed with result|status=[0-9]+/", raw))
         out[unit] = {"crashes": failed, "starts": starts}
     return out
 
