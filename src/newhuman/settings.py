@@ -11,6 +11,9 @@ class Settings(BaseModel):
     post_model: str = "gpt-4o-mini"
     edit_model: str = "gpt-4o-mini"
     model_fallbacks: str = ""
+    max_tokens_main: int = 900
+    max_tokens_post: int = 400
+    max_tokens_edit: int = 600
     thinking_main: str = "off"
     thinking_post: str = "off"
     thinking_edit: str = "off"
@@ -30,6 +33,9 @@ class Settings(BaseModel):
             post_model=os.getenv("NEWHUMAN_POST_MODEL", "gpt-4o-mini"),
             edit_model=os.getenv("NEWHUMAN_EDIT_MODEL", "gpt-4o-mini"),
             model_fallbacks=os.getenv("NEWHUMAN_MODEL_FALLBACKS", ""),
+            max_tokens_main=int(os.getenv("NEWHUMAN_MAX_TOKENS_MAIN", "900")),
+            max_tokens_post=int(os.getenv("NEWHUMAN_MAX_TOKENS_POST", "400")),
+            max_tokens_edit=int(os.getenv("NEWHUMAN_MAX_TOKENS_EDIT", "600")),
             thinking_main=os.getenv("NEWHUMAN_THINKING_MAIN", "off"),
             thinking_post=os.getenv("NEWHUMAN_THINKING_POST", "off"),
             thinking_edit=os.getenv("NEWHUMAN_THINKING_EDIT", "off"),

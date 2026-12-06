@@ -127,7 +127,7 @@ class WebAdmin:
         }
 
     def get_post_prompt(self) -> dict[str, Any]:
-        from newhuman.prompts.templates import POST_SYSTEM
+        from newhuman.prompts.post_system import POST_SYSTEM
         from newhuman.store.prompt_store import PromptStore
 
         store = PromptStore(self.settings.prompt_dir)

@@ -135,6 +135,7 @@ class App:
                 + f"\noperator: {body}",
                 temperature=0.7,
                 thinking=self.settings.thinking_edit,
+                max_tokens=self.settings.max_tokens_edit,
             )
             self.repository.append_main_dialogue(event.group_id, "operator", body)
             self.repository.append_main_dialogue(event.group_id, "assistant", reply)

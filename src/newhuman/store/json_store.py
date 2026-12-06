@@ -111,7 +111,13 @@ class JsonStore:
         with self._lock:
             data = self._read()
             g = data.setdefault("groups", {}).setdefault(event.group_id, {})
-            g.setdefault("chat_memory", []).append(
+            buf = g.setdefault("chat_memory", [])
+            # skip verbatim duplicates from the same sender (replay / retest noise)
+            if any(x.get("sender_id") == event.sender_id and x.get("text") == event.text
+                   for x in buf[-20:]):
+                self._write(data)
+                return
+            buf.append(
                 {
                     "id": uuid4().hex,
                     "group_id": event.group_id,

@@ -22,8 +22,9 @@ class OpenAIClient:
             api_key=settings.openai_api_key or "EMPTY",
         )
 
-    def chat(self, model: str, system: str, user: str, temperature: float = 0.8, thinking: str = "off") -> str:
-        return self.chat_ex(model, system, user, temperature, thinking)["content"]
+    def chat(self, model: str, system: str, user: str, temperature: float = 0.8,
+             thinking: str = "off", max_tokens: int = 600) -> str:
+        return self.chat_ex(model, system, user, temperature, thinking, max_tokens)["content"]
 
     def chat_ex(
         self,
@@ -32,6 +33,7 @@ class OpenAIClient:
         user: str,
         temperature: float = 0.8,
         thinking: str = "off",
+        max_tokens: int = 900,
     ) -> dict:
         """Return content plus the raw reasoning trace (for debugging only)."""
         chain = self._chain(model)
@@ -41,6 +43,7 @@ class OpenAIClient:
                 resp = self.client.chat.completions.create(
                     model=name,
                     temperature=temperature,
+                    max_tokens=max_tokens,
                     messages=[
                         {"role": "system", "content": system},
                         {"role": "user", "content": user},

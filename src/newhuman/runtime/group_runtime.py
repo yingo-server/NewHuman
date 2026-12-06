@@ -121,7 +121,9 @@ class GroupRuntime:
 
         self.log("main", "candidate extracted", candidate=candidate.text[:120])
 
-        post_context = self.context_assembler.build_post(candidate.text, recalled, brief)
+        post_context = self.context_assembler.build_post(
+            candidate.text, recalled, brief, main_history
+        )
         try:
             result = self.post_gate.audit(candidate, post_context)
         except Exception as e:  # noqa: BLE001

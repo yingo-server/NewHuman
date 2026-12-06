@@ -19,6 +19,7 @@ class Simulator:
             user=context,
             temperature=0.9,
             thinking=self.settings.thinking_main,
+            max_tokens=self.settings.max_tokens_main,
         )
 
 
