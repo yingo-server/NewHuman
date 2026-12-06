@@ -1,150 +1,144 @@
 from __future__ import annotations
 
-from newhuman.context.assembler import ContextAssembler
-from newhuman.context.state import StateDerivator
-from newhuman.domain.events import EventKind, now_ts
-from newhuman.llm.openai_client import OpenAIClient
-from newhuman.logbus import LogBus
-from newhuman.prompts.templates import EDIT_SYSTEM
-from newhuman.main.simulator import Extractor, Simulator
-from newhuman.memory.retriever import Retriever
-from newhuman.memory.store import CorrectionMemory, OwnFinalMemory, ShortTermMemory
+import asyncio
+import time
+
+from newhuman.context import ContextBuilder
+from newhuman.llm.client import LLMClient
 from newhuman.post.gate import PostGate
-from newhuman.publish.publisher import Publisher
-from newhuman.runtime.group_runtime import GroupRuntime
-from newhuman.runtime.registry import RuntimeRegistry
-from newhuman.runtime.router import TRUSTED_SOURCES, Router
-from newhuman.security.manager import SecurityManager, SecurityPolicy
+from newhuman.runtime.command import LOCKED_REPLY, help_text, is_help
+from newhuman.runtime.debounce import Debouncer
+from newhuman.runtime.pipeline import Pipeline
+from newhuman.runtime.ratelimit import RateLimiter
 from newhuman.settings import Settings
-from newhuman.store.prompt_store import PromptStore
-from newhuman.store.repositories.repository import Repository
+from newhuman.store.repo import Repo, now_ts
 
 
 class App:
-    def __init__(self, settings: Settings, sender=None):
+    """Composition root: ingress, debounce, pipeline, stats."""
+
+    def __init__(self, settings: Settings, send=None):
         self.settings = settings
-        self.repository = Repository(settings.state_path)
-        self.client = OpenAIClient(settings)
-        self.sender = sender
-        self.short = ShortTermMemory()
-        self.logs = LogBus(settings.log_dir)
-        self.registry = RuntimeRegistry(self.build_runtime)
-        self.router = Router()
-        self.security = SecurityManager(
-            self.repository,
-            SecurityPolicy(
-                enabled=True,
-                public_warning=True,
-                window_seconds=1800,
-            ),
+        self.repo = Repo(settings.data_root)
+        self.client = LLMClient(settings)
+        self.post = PostGate(self.client, settings)
+        self.sender = send
+        self.pipeline = Pipeline(self.repo, self.client, self.post, settings, self._send)
+        self.limiter = RateLimiter(
+            user_window=settings.rate_user_window,
+            user_limit=settings.rate_user_limit,
+            user_minute_limit=settings.rate_user_minute,
+            group_minute_limit=settings.rate_group_minute,
         )
 
-    def build_runtime(self, group_id: str) -> GroupRuntime:
-        repo = self.repository
-        own = OwnFinalMemory(repo)
-        corrections = CorrectionMemory(repo)
-        retriever = Retriever(own, corrections, repo)
-        sender = self.sender
-        if sender is None:
-            from newhuman.protocols.print_sender import PrintSender
+        async def flush(gid: str, records: list[dict]):
+            await self.pipeline.run_chat(gid, records, publish=True)
 
-            sender = PrintSender()
-        return GroupRuntime(
-            group_id=group_id,
-            repository=repo,
-            simulator=Simulator(self.client, self.settings),
-            extractor=Extractor(),
-            post_gate=PostGate(self.client, self.settings, PromptStore(self.settings.prompt_dir)),
-            publisher=Publisher(sender, repo, own),
-            retriever=retriever,
-            context_assembler=ContextAssembler(),
-            state_derivator=StateDerivator(),
-            security=self.security,
-            logs=self.logs,
-        )
+        self.debouncer = Debouncer(flush, window=settings.debounce_seconds)
+        self._stats_task: asyncio.Task | None = None
 
-    def log(self, group_id: str, channel: str, message: str, level: str = "INFO", **extra) -> None:
-        try:
-            self.logs.emit(group_id, channel, message, level=level, **extra)
-        except Exception:
-            pass
+    # ---------------- outbound ----------------
+    async def _send(self, group_id: str, text: str) -> None:
+        if self.sender is None:
+            return
+        result = self.sender(group_id, text)
+        if asyncio.iscoroutine(result):
+            await result
 
-    def publisher_send_system(self, group_id: str, text: str) -> None:
-        try:
-            runtime = self.registry.get(group_id)
-            runtime.publisher.send_system(group_id, text)
-        except Exception:
-            pass
-
-    def handle_text(
+    # ---------------- ingress ----------------
+    async def incoming(
         self,
+        group_id: str,
+        sender_id: str,
+        sender_name: str,
         text: str,
-        group_id: str = "default",
-        sender_id: str = "operator",
-        metadata=None,
-        source: str = "cli",
-    ):
-        event = self.router.parse(text, group_id, sender_id, metadata, source=source)
-        return self.handle_event(event)
-
-    def handle_event(self, event):
-        # Untrusted source attempted a control command: treat as injection.
-        if event.metadata.get("control_prefix_attempt"):
-            self.log(
-                event.group_id,
-                "security",
-                "control prefix from untrusted source ignored",
-                level="WARN",
-                user=event.sender_id,
-                prefix=event.metadata.get("control_prefix_attempt"),
-                password_present=event.metadata.get("attempted_password_present", False),
-            )
-            state, should_warn = self.security.register_injection(
-                event.group_id, event.sender_id, now_ts()
-            )
-            if should_warn:
-                self.publisher_send_system(
-                    event.group_id,
-                    self.security.warning_text(f"@{event.sender_id}"),
-                )
+        mentioned: bool = False,
+        protocol: str = "qq",
+    ) -> dict | None:
+        self.repo.ensure_group(group_id, protocol)
+        text = (text or "").strip()
+        if not text:
             return None
 
-        if event.kind == EventKind.EDIT_COMMAND:
-            if event.metadata.get("source") not in TRUSTED_SOURCES:
-                self.log(event.group_id, "security", "edit refused: untrusted source", level="WARN")
-                return "EDIT_REFUSED: untrusted source"
-            provided = event.metadata.get("provided_password", "")
-            if not self.settings.edit_password or provided != self.settings.edit_password:
-                self.log(event.group_id, "security", "edit refused: bad password", level="WARN")
-                return "EDIT_REFUSED: bad password"
+        # command layer: before debounce, never enters any context
+        if is_help(text):
+            body = help_text(group_id, sender_id)
+            self.repo.add_in(group_id, None, sender_id, sender_name, text)
+            self.repo.add_out(group_id, None, "sent", "command", [], body, None)
+            self.repo.add_stats(group_id, 1, 1, None)
+            await self._send(group_id, body)
+            return {"command": "help"}
 
-            body = event.text.strip()
-            if body.startswith("unblock") or body.startswith("解除"):
-                parts = body.split()
-                if len(parts) >= 2:
-                    self.security.unblock(event.group_id, parts[-1])
-                    self.log(event.group_id, "security", "account unblocked", user=parts[-1])
-                    return "SECURITY_UNBLOCKED"
+        if self.pipeline.locked_reply_needed(group_id, sender_id):
+            self.repo.add_in(group_id, None, sender_id, sender_name, text, rate_limited=True)
+            self.repo.add_stats(group_id, 1, 0, None)
+            if mentioned:
+                self.repo.add_out(group_id, None, "sent", "command", [], LOCKED_REPLY, None)
+                await self._send(group_id, LOCKED_REPLY)
+            return {"locked": True}
 
-            history = self.repository.main_dialogue(event.group_id, limit=50)
-            self.log(event.group_id, "main", "edit turn", text=body[:120])
-            reply = self.client.chat(
-                model=self.settings.edit_model,
-                system=EDIT_SYSTEM,
-                user="\n".join(f"{h['role']}: {h['text']}" for h in history)
-                + f"\noperator: {body}",
-                temperature=0.7,
-                thinking=self.settings.thinking_edit,
-                max_tokens=self.settings.max_tokens_edit,
-            )
-            self.repository.append_main_dialogue(event.group_id, "operator", body)
-            self.repository.append_main_dialogue(event.group_id, "assistant", reply)
-            self.log(event.group_id, "main", "edit reply stored", reply_len=len(reply))
-            return reply
+        allowed = self.limiter.allow(group_id, sender_id)
+        record = self.repo.add_in(group_id, None, sender_id, sender_name, text,
+                                  rate_limited=not allowed)
+        self.repo.add_stats(group_id, 1, 0, None)
 
-        if event.kind == EventKind.CHAT_MODE:
-            return self.registry.get(event.group_id).handle_group_message(
-                event, simulate_text=event.text
-            )
+        if not allowed:
+            self.repo.add_security_event(group_id, {
+                "sender_id": sender_id, "kind": "rate_limited",
+                "action": "suppress", "turn_id": None,
+                "note": "trigger suppressed, kept in context",
+            })
+            return {"suppressed": True, "message_id": record["id"]}
 
-        return self.registry.get(event.group_id).handle_group_message(event)
+        self.debouncer.push(group_id, record)
+        return {"queued": True, "message_id": record["id"]}
+
+    # ---------------- web ----------------
+    async def web_turn(self, group_id: str, text: str, mode: str = "chat", emit=None) -> dict:
+        self.repo.ensure_group(group_id, "web")
+        if mode == "edit":
+            return await self.pipeline.run_edit(group_id, text, emit=emit)
+
+        record = {
+            "id": f"web_{int(time.time()*1000)}",
+            "sender_id": "web",
+            "sender_name": "测试",
+            "raw_text": text,
+            "ts": now_ts(),
+        }
+        result = await self.pipeline.run_chat(group_id, [record], emit=emit,
+                                             publish=False, record=False)
+        return result
+
+    # ---------------- memos ----------------
+    def approve_memo(self, group_id: str, memo_id: str, suggested: str) -> dict | None:
+        memo = self.repo.resolve_memo(group_id, memo_id, "approved", suggested)
+        if not memo:
+            return None
+        self.repo.append_dialogue(group_id, "system", suggested, memo_id=memo_id)
+        return memo
+
+    def reject_memo(self, group_id: str, memo_id: str) -> dict | None:
+        return self.repo.resolve_memo(group_id, memo_id, "rejected")
+
+    # ---------------- background ----------------
+    def start_background(self) -> None:
+        if self._stats_task and not self._stats_task.done():
+            return
+        self._stats_task = asyncio.create_task(self._stats_loop())
+
+    async def _stats_loop(self) -> None:
+        while True:
+            try:
+                await asyncio.sleep(300)
+                self.repo.flush_global_stats()
+            except asyncio.CancelledError:
+                return
+            except Exception:
+                continue
+
+    async def shutdown(self) -> None:
+        if self._stats_task:
+            self._stats_task.cancel()
+        await self.debouncer.flush_all()
+        self.repo.flush_global_stats()

@@ -1,68 +1,213 @@
 from __future__ import annotations
 
-from fastapi import FastAPI
-from fastapi.responses import FileResponse
+import asyncio
+import json
+from contextlib import asynccontextmanager
+from pathlib import Path
+
+from fastapi import FastAPI, HTTPException, Request
+from fastapi.responses import FileResponse, StreamingResponse
 
 from newhuman.app import App
 from newhuman.settings import Settings
-from newhuman.web_admin import WebAdmin
 
-app = FastAPI(title="NewHuman Admin")
 settings = Settings.from_env()
-application = App(settings)
-admin = WebAdmin(application.repository, application.security, settings, application)
+app_state = App(settings)
 
 
-@app.get("/api/overview")
-def overview():
-    return admin.overview()
+@asynccontextmanager
+async def lifespan(_: FastAPI):
+    app_state.start_background()
+    app_state.repo.flush_global_stats()
+    yield
+    await app_state.shutdown()
 
 
-@app.get("/api/group/{group_id}")
-def group(group_id: str):
-    return admin.group(group_id)
+app = FastAPI(title="NewHuman", lifespan=lifespan)
 
-
-@app.post("/api/unblock")
-def unblock(group_id: str, user_id: str):
-    return {"ok": admin.unblock(group_id, user_id)}
-
-
-@app.post("/api/simulate")
-def simulate(group_id: str, text: str, sender_id: str = "web-admin"):
-    return admin.simulate(text, group_id, sender_id)
-
-
-@app.post("/api/turn")
-def turn(group_id: str, text: str, mode: str = "chat"):
-    return admin.turn(text, group_id, mode=mode)
-
-
-@app.post("/api/group/create")
-def create_group(group_id: str):
-    return admin.create_group(group_id)
-
-
-@app.get("/api/prompt/post")
-def get_post_prompt():
-    return admin.get_post_prompt()
-
-
-@app.post("/api/prompt/post")
-def set_post_prompt(text: str = ""):
-    return admin.set_post_prompt(text)
-
-
-@app.post("/api/prompt/post/reset")
-def reset_post_prompt():
-    return admin.reset_post_prompt()
-
-
-@app.get("/api/logs")
-def logs(group: str = "", channel: str = "", level: str = "", q: str = "", limit: int = 200):
-    return admin.logs(group=group, channel=channel, level=level, q=q, limit=limit)
+WEB_DIR = Path(__file__).resolve().parents[2] / "web"
 
 
 @app.get("/")
 def index():
-    return FileResponse("web/index.html")
+    return FileResponse(WEB_DIR / "index.html")
+
+
+@app.get("/api/overview")
+def overview():
+    repo = app_state.repo
+    return {
+        "stats": repo.flush_global_stats(),
+        "groups": repo.groups(),
+        "memos": len(repo.all_pending_memos()),
+    }
+
+
+@app.get("/api/groups")
+def groups():
+    return {"groups": app_state.repo.groups()}
+
+
+@app.post("/api/groups/{group_id}/note")
+def set_note(group_id: str, note: str = ""):
+    app_state.repo.ensure_group(group_id)
+    app_state.repo.set_note(group_id, note)
+    return {"ok": True}
+
+
+@app.get("/api/groups/{group_id}/messages")
+def messages(group_id: str, limit: int = 200):
+    repo = app_state.repo
+    return {
+        "group": repo.group_meta(group_id),
+        "records": repo.messages(group_id, limit),
+    }
+
+
+@app.get("/api/groups/{group_id}/turn/{turn_id}")
+def turn_detail(group_id: str, turn_id: str):
+    import glob
+
+    pattern = str(app_state.repo.gdir(group_id) / "debug-*.json")
+    for path in sorted(glob.glob(pattern), reverse=True):
+        data = json.loads(Path(path).read_text(encoding="utf-8"))
+        for turn in data.get("turns", []):
+            if turn.get("id") == turn_id:
+                return turn
+    raise HTTPException(404, "turn not found")
+
+
+@app.post("/api/groups/{group_id}/chat")
+async def chat(group_id: str, request: Request):
+    body = await request.json()
+    text = (body.get("text") or "").strip()
+    mode = (body.get("mode") or "chat").lower()
+    if not text:
+        raise HTTPException(400, "empty text")
+    if mode == "edit" and not settings.edit_password:
+        raise HTTPException(400, "edit password not configured")
+
+    queue: asyncio.Queue = asyncio.Queue()
+
+    async def emit(ev: dict):
+        await queue.put(ev)
+
+    async def run():
+        try:
+            await app_state.web_turn(group_id, text, mode, emit=emit)
+        except Exception as e:  # noqa: BLE001
+            await queue.put({"type": "error", "message": str(e)[:200]})
+        finally:
+            await queue.put({"type": "done"})
+
+    task = asyncio.create_task(run())
+
+    async def gen():
+        yield "event: open\ndata: {}\n\n"
+        while True:
+            ev = await queue.get()
+            yield "data: " + json.dumps(ev, ensure_ascii=False) + "\n\n"
+            if ev.get("type") in ("done", "error"):
+                break
+        await task
+
+    return StreamingResponse(gen(), media_type="text/event-stream",
+                             headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
+
+
+@app.get("/api/memos")
+def memos(group_id: str = ""):
+    repo = app_state.repo
+    items = repo.memos(group_id, "pending") if group_id else repo.all_pending_memos()
+    return {
+        "memos": items,
+        "unread": sum(1 for m in items if not m.get("read")),
+    }
+
+
+@app.post("/api/memos/{group_id}/{memo_id}/read")
+def memo_read(group_id: str, memo_id: str):
+    app_state.repo.mark_memo_read(group_id)
+    return {"ok": True}
+
+
+@app.post("/api/memos/{group_id}/{memo_id}/approve")
+async def memo_approve(group_id: str, memo_id: str, request: Request):
+    body = await request.json()
+    suggested = (body.get("suggested") or "").strip()
+    if not suggested:
+        raise HTTPException(400, "empty suggested text")
+    memo = app_state.approve_memo(group_id, memo_id, suggested)
+    if not memo:
+        raise HTTPException(404, "memo not found")
+    return {"ok": True, "memo": memo}
+
+
+@app.post("/api/memos/{group_id}/{memo_id}/reject")
+def memo_reject(group_id: str, memo_id: str):
+    memo = app_state.reject_memo(group_id, memo_id)
+    if not memo:
+        raise HTTPException(404, "memo not found")
+    return {"ok": True}
+
+
+@app.get("/api/dialogue/{group_id}")
+def dialogue(group_id: str, limit: int = 30):
+    return {"entries": app_state.repo.dialogue(group_id, limit)}
+
+
+@app.get("/api/prompts/{name}")
+def get_prompt(name: str):
+    from newhuman.context import MAIN_SYSTEM, POST_SYSTEM, EDIT_SYSTEM
+    from newhuman.store.prompt_store import PromptStore
+
+    defaults = {"main": MAIN_SYSTEM, "post": POST_SYSTEM, "edit": EDIT_SYSTEM}
+    if name not in defaults:
+        raise HTTPException(404, "unknown prompt")
+    store = PromptStore(settings.prompt_dir)
+    path = store.path(f"{name}.txt")
+    return {"name": name, "text": store.get(f"{name}.txt", defaults[name]),
+            "custom": path.exists()}
+
+
+@app.post("/api/prompts/{name}")
+async def set_prompt(name: str, request: Request):
+    from newhuman.store.prompt_store import PromptStore
+
+    if name not in ("main", "post", "edit"):
+        raise HTTPException(404, "unknown prompt")
+    body = await request.json()
+    text = (body.get("text") or "").strip()
+    if not text:
+        raise HTTPException(400, "empty prompt")
+    PromptStore(settings.prompt_dir).set(f"{name}.txt", text)
+    return {"ok": True}
+
+
+@app.post("/api/prompts/{name}/reset")
+def reset_prompt(name: str):
+    from newhuman.store.prompt_store import PromptStore
+
+    if name not in ("main", "post", "edit"):
+        raise HTTPException(404, "unknown prompt")
+    PromptStore(settings.prompt_dir).reset(f"{name}.txt")
+    return {"ok": True}
+
+
+@app.get("/api/settings")
+def get_settings():
+    return {
+        "base_url": settings.openai_base_url,
+        "main_model": settings.main_model,
+        "post_model": settings.post_model,
+        "edit_model": settings.edit_model,
+        "thinking": {"main": settings.thinking_main, "post": settings.thinking_post,
+                     "edit": settings.thinking_edit},
+        "max_tokens": {"main": settings.max_tokens_main, "post": settings.max_tokens_post,
+                       "edit": settings.max_tokens_edit},
+        "debounce": settings.debounce_seconds,
+        "rate": {"user_window": settings.rate_user_window,
+                 "user_limit": settings.rate_user_limit,
+                 "user_minute": settings.rate_user_minute,
+                 "group_minute": settings.rate_group_minute},
+    }

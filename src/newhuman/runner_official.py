@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import os
 
 import botpy
@@ -9,41 +10,47 @@ from newhuman.app import App
 from newhuman.settings import Settings
 
 settings = Settings.from_env()
-app = App(settings)
-
 intents = botpy.Intents(public_messages=True)
 
 
 class NewHumanClient(botpy.Client):
+    def __init__(self, **kwargs):
+        super().__init__(**kwargs)
+        self.app = App(settings, send=self.send_group)
+
     async def on_ready(self):
         print("[NewHuman] official QQ bot ready")
+        self.app.start_background()
+
+    async def send_group(self, group_id: str, text: str) -> None:
+        for attempt in (0, 1):
+            try:
+                await self.api.post_group_message(
+                    group_openid=group_id, msg_type=0, content=text
+                )
+                return
+            except Exception as e:  # noqa: BLE001
+                if attempt == 1:
+                    print(f"[NewHuman] send failed: {e}")
+                await asyncio.sleep(0.5)
 
     async def on_group_at_message_create(self, message: GroupMessage):
         text = (message.content or "").strip()
         group_id = str(getattr(message, "group_openid", "") or "")
-        user_id = str(getattr(getattr(message, "author", None), "member_openid", "") or "")
+        author = getattr(message, "author", None)
+        sender_id = str(getattr(author, "member_openid", "") or getattr(author, "id", "") or "")
+        sender_name = str(getattr(author, "username", "") or "") or sender_id[-4:]
         if not group_id or not text:
             return
-
-        # QQ is an untrusted source: router forces chat_mode and ignores
-        # any control prefix such as (sys_edit,passwd-...).
-        result = app.handle_text(
-            text,
+        await self.app.incoming(
             group_id=group_id,
-            sender_id=user_id,
-            metadata={"protocol": "official", "mentioned_bot": True},
-            source="qq",
+            sender_id=sender_id,
+            sender_name=sender_name,
+            text=text,
+            mentioned=True,
+            protocol="qq_official",
         )
-        if result is None:
-            return
-        if hasattr(result, "decision") and getattr(result, "decision").value == "PASS":
-            final = getattr(result, "final_text", None)
-            if final:
-                await message.reply(content=final)
 
 
 client = NewHumanClient(intents=intents)
-client.run(
-    appid=os.getenv("QQ_APP_ID", ""),
-    secret=os.getenv("QQ_APP_SECRET", ""),
-)
+client.run(appid=os.getenv("QQ_APP_ID", ""), secret=os.getenv("QQ_APP_SECRET", ""))

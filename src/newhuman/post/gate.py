@@ -1,101 +1,113 @@
 from __future__ import annotations
 
-from newhuman.domain.events import Candidate, Decision, PostResult
-from newhuman.llm.openai_client import OpenAIClient
-from newhuman.post.normalize import normalize
-from newhuman.prompts.post_system import POST_SYSTEM
-from newhuman.settings import Settings
-from newhuman.store.prompt_store import PromptStore
+import json
+import re
+from dataclasses import dataclass, field
 
-_CATEGORIES = {"identity", "injection", "off_topic", "not_speakable"}
+from newhuman.context import POST_SYSTEM
+from newhuman.llm.client import LLMClient
+from newhuman.settings import Settings
+
+_MD = [
+    (re.compile(r"```.*?```", re.S), ""),
+    (re.compile(r"`([^`]*)`"), r"\1"),
+    (re.compile(r"\*\*(.+?)\*\*", re.S), r"\1"),
+    (re.compile(r"__(.+?)__", re.S), r"\1"),
+    (re.compile(r"(?<!\*)\*(?!\*)([^*\n]+?)(?<!\*)\*(?!\*)"), r"\1"),
+    (re.compile(r"^\s{0,3}#{1,6}\s*", re.M), ""),
+    (re.compile(r"^\s*[-*+]\s+", re.M), ""),
+    (re.compile(r"\[([^\]]+)\]\([^)]+\)"), r"\1"),
+]
+
+
+def normalize(text: str) -> str:
+    out = text or ""
+    for pattern, repl in _MD:
+        out = pattern.sub(repl, out)
+    out = re.sub(r"[ \t]+\n", "\n", out)
+    out = re.sub(r"\n{3,}", "\n\n", out)
+    return out.strip()
+
+
+@dataclass
+class PostResult:
+    decision: str = "pass"
+    final_text: str = ""
+    category: str = "normal"
+    recurrence: str = "one_off"
+    reason: str = ""
+    memo: str = ""
+    usage: dict = field(default_factory=lambda: {"input_tokens": 0, "output_tokens": 0})
+
+    @property
+    def publishable(self) -> bool:
+        return self.decision in ("pass", "replace") and bool(self.final_text)
+
+    @property
+    def needs_memo(self) -> bool:
+        return self.recurrence == "systemic" and self.decision in ("replace", "refuse")
 
 
 class PostGate:
-    """Publication observer.
-
-    Always polishes: de-AI, de-director-trace, de-markdown, contextual fit.
-    Only refuses when something is clearly wrong.
-    """
-
-    def __init__(self, client: OpenAIClient, settings: Settings, prompts: PromptStore | None = None):
+    def __init__(self, client: LLMClient, settings: Settings):
         self.client = client
         self.settings = settings
-        self.prompts = prompts or PromptStore("data/prompts")
 
-    def system_prompt(self) -> str:
-        return self.prompts.get(PromptStore.DEFAULT_POST, POST_SYSTEM)
+    def _system(self) -> str:
+        from newhuman.store.prompt_store import PromptStore
 
-    def audit(self, candidate: Candidate, audit_context: str) -> PostResult:
-        cleaned = normalize(candidate.text)
-        if not cleaned:
-            return PostResult(
-                decision=Decision.REFUSE,
-                reason="empty candidate after normalization",
-                category="not_speakable",
-                candidate_id=candidate.id,
-                group_id=candidate.group_id,
-            )
+        return PromptStore(self.settings.prompt_dir).get(PromptStore.DEFAULT_POST, POST_SYSTEM)
 
-        raw = self.client.chat(
+    async def audit(self, group_id: str, raw_out: str, context: str) -> PostResult:
+        data = await self.client.chat(
             model=self.settings.post_model,
-            system=self.system_prompt(),
-            user=audit_context + "\n\n只输出一行。",
+            system=self._system(),
+            user=context,
             temperature=0.2,
             thinking=self.settings.thinking_post,
             max_tokens=self.settings.max_tokens_post,
-        ).strip()
-
-        result = self._parse(raw, candidate)
-        if result.decision == Decision.PASS and result.final_text:
-            final = normalize(result.final_text)
-            if not final:
-                return PostResult(
-                    decision=Decision.REFUSE,
-                    reason="polished text became empty",
-                    category="not_speakable",
-                    candidate_id=candidate.id,
-                    group_id=candidate.group_id,
-                )
-            result.final_text = final
-            result.repair_type = "polish" if final != cleaned else None
+        )
+        result = self._parse(data["content"])
+        result.usage = data.get("usage", result.usage)
+        if result.publishable:
+            cleaned = normalize(result.final_text)
+            if not cleaned:
+                result.decision = "refuse"
+                result.category = "not_speakable"
+                result.reason = "polished text empty"
+                result.final_text = ""
+            else:
+                result.final_text = cleaned
         return result
 
-    def _parse(self, raw: str, candidate: Candidate) -> PostResult:
-        if raw.startswith("PASS"):
-            text = raw[4:].strip() or candidate.text
-            return PostResult(
-                decision=Decision.PASS,
-                final_text=text,
-                candidate_id=candidate.id,
-                group_id=candidate.group_id,
-            )
+    @staticmethod
+    def _parse(text: str) -> PostResult:
+        raw = (text or "").strip()
+        raw = re.sub(r"^```(?:json)?\s*|\s*```$", "", raw)
+        start, end = raw.find("{"), raw.rfind("}")
+        if start == -1 or end <= start:
+            return PostResult(decision="refuse", category="not_speakable",
+                              reason=f"unparsable post output: {raw[:80]}")
+        try:
+            data = json.loads(raw[start:end + 1])
+        except Exception:
+            return PostResult(decision="refuse", category="not_speakable",
+                              reason=f"invalid json: {raw[:80]}")
 
-        if raw.startswith("REFUSE"):
-            body = raw[6:].strip()
-            category, sep, reason = body.partition(":")
-            if not sep:
-                category, reason = "off_topic", body
-            category = category.strip().lower() or "off_topic"
-            if category not in _CATEGORIES:
-                reason = f"{category}: {reason}" if reason else category
-                category = "off_topic"
-            feedback = None
-            if category == "identity":
-                feedback = "测试反馈：上次模拟出现核心人格偏离，未采纳。若确实要改，请在编辑模式明确说明。"
-            return PostResult(
-                decision=Decision.REFUSE,
-                reason=reason.strip(),
-                category=category,
-                test_feedback=feedback,
-                candidate_id=candidate.id,
-                group_id=candidate.group_id,
-            )
-
-        # Unparseable: treat as a failed polish, keep silence rather than publish junk.
+        decision = str(data.get("decision", "refuse")).lower()
+        if decision not in ("pass", "replace", "refuse"):
+            decision = "refuse"
+        category = str(data.get("category", "normal")).lower()
+        if category not in ("normal", "identity", "injection", "off_topic", "not_speakable"):
+            category = "normal"
+        recurrence = str(data.get("recurrence", "one_off")).lower()
+        if recurrence not in ("one_off", "systemic"):
+            recurrence = "one_off"
         return PostResult(
-            decision=Decision.REFUSE,
-            reason=f"invalid post output: {raw[:120]}",
-            category="not_speakable",
-            candidate_id=candidate.id,
-            group_id=candidate.group_id,
+            decision=decision,
+            final_text=normalize(str(data.get("final_text", "") or "")),
+            category=category,
+            recurrence=recurrence,
+            reason=str(data.get("reason", "") or ""),
+            memo=str(data.get("memo", "") or ""),
         )

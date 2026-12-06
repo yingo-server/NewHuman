@@ -3,24 +3,25 @@ package = false
 
 [project]
 name = "newhuman"
-version = "0.1.0"
+version = "0.2.0"
 description = "Group-scoped persona runtime with an independent publication gate"
 requires-python = ">=3.10"
 dependencies = [
   "openai>=1.0",
   "pydantic>=2.0",
-  "nonebot2>=2.3",
-  "nonebot-adapter-onebot>=2.4",
-  "typer>=0.12",
+  "fastapi>=0.110",
+  "uvicorn>=0.27",
 ]
 
 [project.optional-dependencies]
-official = ["qq-botpy>=1.0"]
-web = ["fastapi>=0.110", "uvicorn>=0.27"]
+qq = ["qq-botpy>=1.0"]
+v11 = ["nonebot2>=2.3", "nonebot-adapter-onebot>=2.4"]
 dev = ["pytest>=8.0", "pytest-asyncio>=0.23"]
 
 [project.scripts]
+newhuman = "newhuman.cli:main"
 NewHuman = "newhuman.console:main"
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+asyncio_mode = "auto"

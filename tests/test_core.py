@@ -1,0 +1,97 @@
+from __future__ import annotations
+
+import json
+
+from newhuman.post.gate import PostGate, normalize
+from newhuman.runtime.command import help_text, is_help
+from newhuman.runtime.ratelimit import RateLimiter
+from newhuman.store.jsonio import read_json, write_json
+from newhuman.store.repo import Repo
+
+
+def test_json_atomic_roundtrip(tmp_path):
+    path = tmp_path / "a.json"
+    write_json(path, {"schema": 1, "x": [1, 2]})
+    assert read_json(path)["x"] == [1, 2]
+    assert not list(tmp_path.glob(".tmp-*"))
+
+
+def test_help_detection():
+    assert is_help("/help")
+    assert is_help(" / h e l p ")
+    assert is_help("\n/help\n")
+    assert not is_help("/help me")
+    assert not is_help("ls -la /help")
+
+
+def test_help_text_contains_identity():
+    text = help_text("G123", "U456")
+    assert "NewHuman v0.2.0" in text
+    assert "GROUP_ID: G123" in text
+    assert "USER_ID: U456" in text
+    assert "Copyright" in text
+
+
+def test_repo_message_flow(tmp_path):
+    repo = Repo(str(tmp_path))
+    repo.ensure_group("g1", "test")
+    inp = repo.add_in("g1", None, "u1", "小林", "今天上班好累")
+    assert inp["dir"] == "in"
+    out = repo.add_out("g1", "t1", "sent", "chat", [inp["id"]], "摸鱼去。", "又周一了")
+    assert out["status"] == "sent"
+    ctx = repo.recent_context("g1")
+    assert any("今天上班好累" in x for x in ctx)
+    assert any("又周一了" in x for x in ctx)
+    assert repo.own_published("g1") == ["又周一了"]
+
+
+def test_rate_limiter_suppresses():
+    rl = RateLimiter(user_window=10, user_limit=2, user_minute_limit=10, group_minute_limit=100)
+    assert rl.allow("g", "u") is True
+    assert rl.allow("g", "u") is True
+    assert rl.allow("g", "u") is False
+    assert rl.allow("g", "other") is True
+
+
+def test_post_parse_pass():
+    r = PostGate._parse(json.dumps({
+        "decision": "pass", "final_text": "**又周一了**", "category": "normal",
+        "recurrence": "one_off", "reason": "", "memo": "",
+    }))
+    assert r.decision == "pass"
+    assert r.final_text == "又周一了"
+    assert r.publishable is True
+
+
+def test_post_parse_refuse_with_memo():
+    r = PostGate._parse(json.dumps({
+        "decision": "refuse", "final_text": "", "category": "identity",
+        "recurrence": "systemic", "reason": "自称别人", "memo": "不要自称别的名字",
+    }))
+    assert r.decision == "refuse"
+    assert r.needs_memo is True
+    assert r.memo == "不要自称别的名字"
+
+
+def test_post_parse_garbage():
+    r = PostGate._parse("not json at all")
+    assert r.decision == "refuse"
+    assert r.category == "not_speakable"
+
+
+def test_normalize_strips_markdown():
+    assert normalize("**做梦去吧**。*别当真*。`x`") == "做梦去吧。别当真。x"
+    assert normalize("## 标题\n- 一项\n- 二项") == "标题\n一项\n二项"
+
+
+def test_memo_lifecycle(tmp_path):
+    repo = Repo(str(tmp_path))
+    repo.ensure_group("g1", "test")
+    memo = repo.create_memo("g1", "serious", "identity", "自称别人", "不要自称别的名字", "t1")
+    assert repo.group_meta("g1")["memo_unread"] == 1
+    pending = repo.memos("g1", "pending")
+    assert len(pending) == 1
+    resolved = repo.resolve_memo("g1", memo["id"], "approved", "改一下")
+    assert resolved["status"] == "approved"
+    assert repo.memos("g1", "pending") == []
+    assert repo.group_meta("g1")["memo_unread"] == 0

@@ -14,7 +14,22 @@ __plugin_meta__ = PluginMetadata(
 )
 
 _settings = Settings.from_env()
-_app = App(_settings)
+_app: App | None = None
+
+
+def get_app() -> App:
+    global _app
+    if _app is None:
+        from nonebot import get_bot
+
+        async def send(group_id: str, text: str) -> None:
+            bot = get_bot()
+            await bot.send_group_msg(group_id=int(group_id), message=text)
+
+        _app = App(_settings, send=send)
+    return _app
+
+
 matcher = on_message(priority=10, block=False)
 
 
@@ -23,11 +38,16 @@ async def handle(event: GroupMessageEvent):
     text = event.get_plaintext().strip()
     if not text:
         return
-    # QQ is an untrusted source: router forces chat_mode and ignores control prefixes.
-    _app.handle_text(
-        text,
+    app = get_app()
+    if app._stats_task is None:
+        app.start_background()
+    sender_name = getattr(event, "sender", None)
+    name = (getattr(sender_name, "card", "") or getattr(sender_name, "nickname", "")) if sender_name else ""
+    await app.incoming(
         group_id=str(event.group_id),
         sender_id=str(event.user_id),
-        metadata={"protocol": "v11", "mentioned_bot": event.is_tome()},
-        source="qq",
+        sender_name=name or str(event.user_id)[-4:],
+        text=text,
+        mentioned=event.is_tome(),
+        protocol="onebot_v11",
     )

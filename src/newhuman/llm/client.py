@@ -1,0 +1,139 @@
+from __future__ import annotations
+
+import json
+import logging
+import re
+
+from openai import AsyncOpenAI
+
+from newhuman.settings import Settings
+
+log = logging.getLogger(__name__)
+
+EFFORTS = {"off", "none", "minimal", "low", "medium", "high"}
+
+_THINK = re.compile(r"<think\b.*?</think>", re.S | re.I)
+_PREFIX = re.compile(r"^\s*(?:thinking\s*process|思考过程|reasoning)\s*[:：]?", re.I)
+
+
+def strip_reasoning(text: str) -> str:
+    if not text:
+        return ""
+    out = _THINK.sub("", text).strip()
+    if _PREFIX.match(out):
+        lines = [ln for ln in out.splitlines() if ln.strip()]
+        return "" if not lines else ""
+    return out
+
+
+def thinking_kwargs(effort: str) -> dict:
+    e = (effort or "off").lower()
+    if e not in EFFORTS:
+        e = "off"
+    body = {"thinking": {"type": "disabled" if e in ("off", "none") else "enabled"}}
+    if e not in ("off", "none"):
+        body["reasoning_effort"] = e
+    return {"extra_body": body}
+
+
+class LLMClient:
+    def __init__(self, settings: Settings):
+        self.settings = settings
+        self.client = AsyncOpenAI(base_url=settings.openai_base_url,
+                                  api_key=settings.openai_api_key or "EMPTY")
+
+    def _chain(self, model: str) -> list[str]:
+        chain = [model]
+        for item in (self.settings.model_fallbacks or "").split(","):
+            name = item.strip()
+            if name and name not in chain:
+                chain.append(name)
+        return chain
+
+    async def chat(self, model: str, system: str, user: str, temperature: float = 0.8,
+                   thinking: str = "off", max_tokens: int = 600) -> dict:
+        last: Exception | None = None
+        for name in self._chain(model):
+            try:
+                resp = await self.client.chat.completions.create(
+                    model=name,
+                    temperature=temperature,
+                    max_tokens=max_tokens,
+                    messages=[{"role": "system", "content": system},
+                              {"role": "user", "content": user}],
+                    **thinking_kwargs(thinking),
+                )
+                msg = resp.choices[0].message
+                content = strip_reasoning((getattr(msg, "content", None) or "").strip())
+                reasoning = (getattr(msg, "reasoning_content", None)
+                             or getattr(msg, "reasoning", None) or "")
+                if not content:
+                    last = RuntimeError(f"empty content from {name}")
+                    continue
+                usage = getattr(resp, "usage", None)
+                return {
+                    "content": content,
+                    "reasoning": reasoning,
+                    "model": name,
+                    "usage": {
+                        "input_tokens": getattr(usage, "prompt_tokens", 0) if usage else 0,
+                        "output_tokens": getattr(usage, "completion_tokens", 0) if usage else 0,
+                    },
+                }
+            except Exception as e:  # noqa: BLE001
+                last = e
+                log.warning("model %s failed: %s", name, e)
+        raise RuntimeError(f"all models failed: {self._chain(model)}") from last
+
+    async def stream(self, model: str, system: str, user: str, temperature: float = 0.8,
+                     thinking: str = "off", max_tokens: int = 900, on_delta=None) -> dict:
+        """Stream deltas through on_delta, return the same shape as chat()."""
+        last: Exception | None = None
+        for name in self._chain(model):
+            try:
+                stream = await self.client.chat.completions.create(
+                    model=name,
+                    temperature=temperature,
+                    max_tokens=max_tokens,
+                    stream=True,
+                    stream_options={"include_usage": True},
+                    messages=[{"role": "system", "content": system},
+                              {"role": "user", "content": user}],
+                    **thinking_kwargs(thinking),
+                )
+                parts: list[str] = []
+                reasoning_parts: list[str] = []
+                usage = {"input_tokens": 0, "output_tokens": 0}
+                async for chunk in stream:
+                    if getattr(chunk, "usage", None):
+                        usage = {
+                            "input_tokens": getattr(chunk.usage, "prompt_tokens", 0) or 0,
+                            "output_tokens": getattr(chunk.usage, "completion_tokens", 0) or 0,
+                        }
+                    choices = getattr(chunk, "choices", None) or []
+                    if not choices:
+                        continue
+                    delta = choices[0].delta
+                    text = getattr(delta, "content", None)
+                    think = (getattr(delta, "reasoning_content", None)
+                             or getattr(delta, "reasoning", None))
+                    if think:
+                        reasoning_parts.append(think)
+                    if text:
+                        parts.append(text)
+                        if on_delta:
+                            await on_delta(text)
+                content = strip_reasoning("".join(parts))
+                if not content:
+                    last = RuntimeError(f"empty content from {name}")
+                    continue
+                return {
+                    "content": content,
+                    "reasoning": "".join(reasoning_parts),
+                    "model": name,
+                    "usage": usage,
+                }
+            except Exception as e:  # noqa: BLE001
+                last = e
+                log.warning("stream %s failed: %s", name, e)
+        raise RuntimeError(f"all models failed: {self._chain(model)}") from last

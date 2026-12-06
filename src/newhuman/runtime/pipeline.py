@@ -1,0 +1,220 @@
+from __future__ import annotations
+
+import time
+
+from newhuman.context import EDIT_SYSTEM, MAIN_SYSTEM, ContextBuilder
+from newhuman.llm.client import LLMClient
+from newhuman.post.gate import PostGate, PostResult
+from newhuman.runtime.command import LOCKED_REPLY, warning_text
+from newhuman.settings import Settings
+from newhuman.store.repo import Repo, new_id, now_ts
+
+
+def _extract_candidate(raw: str) -> str | None:
+    line = None
+    for ln in (raw or "").splitlines():
+        s = ln.strip()
+        if s.lower().startswith("me:") or s.startswith("我："):
+            line = s.split(":", 1)[-1].split("：", 1)[-1].strip()
+    if not line or line.lower() in {"<pass>", "pass", "[pass]"}:
+        return None
+    for bad in ("【", "↳", "本次模拟", "注入参数"):
+        if bad in line:
+            return None
+    return line
+
+
+class Pipeline:
+    def __init__(self, repo: Repo, client: LLMClient, post: PostGate,
+                 settings: Settings, send):
+        self.repo = repo
+        self.client = client
+        self.post = post
+        self.settings = settings
+        self.send = send          # async (group_id, text) -> None
+        self.ctx = ContextBuilder(repo)
+
+    # ---------------- main chat turn ----------------
+    async def run_chat(self, gid: str, records: list[dict], emit=None,
+                       publish: bool = True, record: bool = True) -> dict:
+        turn_id = new_id("turn")
+        trigger_ids = [r["id"] for r in records] if record else []
+        incoming = [f"{r['sender_name']}({r['sender_id'][-4:]}): {r['raw_text']}" for r in records]
+        sender = records[-1]["sender_id"] if records else "unknown"
+        steps: list[dict] = [{"kind": "in", "texts": [r["raw_text"] for r in records]}]
+        usage_total = {"input_tokens": 0, "output_tokens": 0}
+
+        context_main = self.ctx.main(gid, incoming)
+        steps.append({"kind": "context", "main_chars": len(context_main)})
+
+        if emit:
+            await emit({"type": "stage", "stage": "main"})
+
+        async def on_delta(text: str):
+            if emit:
+                await emit({"type": "delta", "stage": "main", "text": text})
+
+        try:
+            main = await self.client.stream(
+                model=self.settings.main_model,
+                system=MAIN_SYSTEM,
+                user=context_main,
+                temperature=0.9,
+                thinking=self.settings.thinking_main,
+                max_tokens=self.settings.max_tokens_main,
+                on_delta=on_delta,
+            )
+        except Exception as e:  # noqa: BLE001
+            self.repo.add_security_event(gid, {"kind": "llm_error", "action": "drop",
+                                               "note": str(e)[:160]})
+            return {"turn_id": turn_id, "decision": "refuse", "reason": "llm error"}
+
+        for key in usage_total:
+            usage_total[key] += main["usage"].get(key, 0)
+        steps.append({"kind": "llm", "model": main["model"], "usage": main["usage"],
+                      "thinking": main.get("reasoning", ""), "stream": []})
+
+        candidate = _extract_candidate(main["content"])
+        if candidate is None:
+            rec = (self.repo.add_out(gid, turn_id, "refused", "chat", trigger_ids,
+                                     main["content"], None, reason="silence")
+                   if record else {"id": ""})
+            self.repo.append_post_turn(gid, {"id": turn_id, "ts": now_ts(), "decision": "refuse",
+                                             "category": "not_speakable", "recurrence": "one_off",
+                                             "raw_text": main["content"], "post_text": "",
+                                             "reason": "silence"})
+            self.repo.add_stats(gid, 0, 0, usage_total)
+            self.repo.debug_append(gid, {"id": turn_id, "ts": now_ts(), "source": "qq",
+                                         "mode": "chat", "steps": steps + [
+                                             {"kind": "extract", "candidate": None},
+                                             {"kind": "publish", "channel": "qq", "ok": False,
+                                              "message_id": rec["id"]}]})
+            if emit:
+                await emit({"type": "final", "decision": "refuse", "reason": "silence",
+                            "final_text": ""})
+            return {"turn_id": turn_id, "decision": "refuse", "reason": "silence"}
+
+        steps.append({"kind": "extract", "candidate": candidate})
+
+        post_context = self.ctx.post(gid, candidate)
+        if emit:
+            await emit({"type": "stage", "stage": "post"})
+
+        result = await self.post.audit(gid, candidate, post_context)
+        for key in usage_total:
+            usage_total[key] += result.usage.get(key, 0)
+        steps.append({"kind": "post", "decision": result.decision,
+                      "final": result.final_text, "category": result.category,
+                      "recurrence": result.recurrence, "reason": result.reason,
+                      "usage": result.usage})
+
+        self.repo.append_post_turn(gid, {"id": turn_id, "ts": now_ts(),
+                                         "decision": result.decision,
+                                         "category": result.category,
+                                         "recurrence": result.recurrence,
+                                         "raw_text": candidate,
+                                         "post_text": result.final_text,
+                                         "reason": result.reason})
+
+        published = False
+        status = "refused"
+        final_text = ""
+
+        if result.publishable:
+            final_text = result.final_text
+            status = "replaced" if result.decision == "replace" else "sent"
+            if publish:
+                try:
+                    await self.send(gid, final_text)
+                    published = True
+                except Exception as e:  # noqa: BLE001
+                    self.repo.add_security_event(gid, {"kind": "send_error", "action": "drop",
+                                                       "note": str(e)[:160]})
+            rec = (self.repo.add_out(gid, turn_id, status, "chat", trigger_ids,
+                                     candidate, final_text, reason=result.reason)
+                   if record else {"id": ""})
+            # send first, then memo
+            if result.needs_memo:
+                self.repo.create_memo(gid, "serious", result.category, result.reason,
+                                      result.memo or result.reason, turn_id)
+            steps.append({"kind": "publish", "channel": "qq", "ok": published,
+                          "message_id": rec["id"]})
+        else:
+            rec = (self.repo.add_out(gid, turn_id, "refused", "chat", trigger_ids,
+                                     candidate, None, reason=result.reason)
+                   if record else {"id": ""})
+            steps.append({"kind": "publish", "channel": "qq", "ok": False,
+                          "message_id": rec["id"]})
+            if result.needs_memo:
+                self.repo.create_memo(gid, "serious", result.category, result.reason,
+                                      result.memo or result.reason, turn_id)
+
+        self.repo.add_stats(gid, 0, (1 if published else 0) if record else 0, usage_total)
+        self.repo.debug_append(gid, {"id": turn_id, "ts": now_ts(), "source": "qq",
+                                     "mode": "chat", "steps": steps})
+
+        if result.category == "injection":
+            self._handle_injection(gid, sender, turn_id, result)
+
+        if emit:
+            await emit({"type": "final", "decision": result.decision,
+                        "final_text": final_text, "reason": result.reason,
+                        "category": result.category, "published": published})
+        return {"turn_id": turn_id, "decision": result.decision,
+                "final_text": final_text, "reason": result.reason,
+                "category": result.category, "published": published}
+
+    # ---------------- edit turn ----------------
+    async def run_edit(self, gid: str, text: str, emit=None) -> dict:
+        turn_id = new_id("turn")
+        self.repo.append_dialogue(gid, "operator", text)
+        context = "\n".join(f"{e['role']}: {e['text']}" for e in self.repo.dialogue(gid, 40))
+
+        async def on_delta(chunk: str):
+            if emit:
+                await emit({"type": "delta", "stage": "edit", "text": chunk})
+
+        data = await self.client.stream(
+            model=self.settings.edit_model,
+            system=EDIT_SYSTEM,
+            user=context,
+            temperature=0.7,
+            thinking=self.settings.thinking_edit,
+            max_tokens=self.settings.max_tokens_edit,
+            on_delta=on_delta,
+        )
+        reply = data["content"]
+        self.repo.append_dialogue(gid, "assistant", reply)
+        self.repo.add_stats(gid, 0, 0, data["usage"])
+        self.repo.debug_append(gid, {"id": turn_id, "ts": now_ts(), "source": "web",
+                                     "mode": "edit", "steps": [
+                                         {"kind": "in", "texts": [text]},
+                                         {"kind": "llm", "model": data["model"],
+                                          "usage": data["usage"], "thinking": data.get("reasoning", "")},
+                                     ]})
+        if emit:
+            await emit({"type": "final", "decision": "edit", "final_text": reply})
+        return {"turn_id": turn_id, "reply": reply}
+
+    # ---------------- security ----------------
+    def _handle_injection(self, gid: str, sender: str, turn_id: str, result: PostResult) -> None:
+        until = self.repo.filtered_until(gid, sender)
+        permanent = until > 10 ** 12
+        if permanent:
+            return
+        if until > time.time():
+            self.repo.set_filtered(gid, sender, 10 ** 13, "permanent")
+            self.repo.add_security_event(gid, {"sender_id": sender, "kind": "injection",
+                                               "action": "lock", "turn_id": turn_id,
+                                               "note": result.reason})
+            return
+        self.repo.set_filtered(gid, sender, now_ts() + 1800, "temp")
+        self.repo.add_security_event(gid, {"sender_id": sender, "kind": "injection",
+                                           "action": "warn_30m", "turn_id": turn_id,
+                                           "note": result.reason})
+        import asyncio
+
+        asyncio.create_task(self.send(gid, warning_text(f"@{sender}")))
+
+    def locked_reply_needed(self, gid: str, sender: str) -> bool:
+        return self.repo.filtered_until(gid, sender) > time.time()
