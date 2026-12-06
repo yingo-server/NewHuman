@@ -1,6 +1,11 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (c) 2026 NewHuman
+# Dual-licensed: see LICENSE and LICENSE-COMMERCIAL.md
 from __future__ import annotations
 
-VERSION = "v0.2.0"
+from newhuman.version import HELP_HEADER
+
+LOCKED_REPLY = "Your request has been locked.\nContact the administrator for support."
 
 
 def is_help(text: str) -> bool:
@@ -10,18 +15,12 @@ def is_help(text: str) -> bool:
 def help_text(group_id: str, user_id: str) -> str:
     return "\n".join(
         [
-            f"NewHuman {VERSION}",
-            "Episodic Persona Runtime for Group Chats",
-            "Author: Weiqi Song",
-            "Copyright (c) 2026 NewHuman. All rights reserved.",
+            *HELP_HEADER,
             "",
             f"GROUP_ID: {group_id}",
             f"USER_ID: {user_id}",
         ]
     )
-
-
-LOCKED_REPLY = "Your request has been locked.\nContact the administrator for support."
 
 
 def warning_text(mention: str) -> str:

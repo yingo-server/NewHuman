@@ -1,3 +1,6 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (c) 2026 NewHuman
+# Dual-licensed: see LICENSE and LICENSE-COMMERCIAL.md
 from __future__ import annotations
 
 import asyncio
@@ -10,6 +13,7 @@ from fastapi.responses import FileResponse, StreamingResponse
 
 from newhuman.app import App
 from newhuman.settings import Settings
+from newhuman.version import AUTHOR, COPYRIGHT, LICENSE_ID, VERSION_DISPLAY, __version__
 
 settings = Settings.from_env()
 app_state = App(settings)
@@ -197,6 +201,17 @@ def reset_prompt(name: str):
         raise HTTPException(404, "unknown prompt")
     PromptStore(settings.prompt_dir).reset(f"{name}.txt")
     return {"ok": True}
+
+
+@app.get("/api/version")
+def version():
+    return {
+        "version": __version__,
+        "display": VERSION_DISPLAY,
+        "author": AUTHOR,
+        "copyright": COPYRIGHT,
+        "license": LICENSE_ID,
+    }
 
 
 @app.get("/api/settings")

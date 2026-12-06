@@ -1,305 +1,185 @@
 # NewHuman 架构
 
-> 版本：arch-v2（2026-12-06）
-> 原则：判定交给后处理；正则只做可选提示；文件都是 JSON，方便外部改。
+> 适用于 v0.2.x。字段规范见 `SCHEMA.md`；理论背景见 `start.md`。
 
----
+## 1. 定位
 
-## 1. 一次消息的完整生命周期
+NewHuman 是一个以人格连续性为核心的群聊机器人运行时。
 
-### 1.1 QQ 群消息
+它不把人格写成一段静态提示词，而是让主对话本身承载人格：操作者用自然语言讨论、纠正、试错，机器人从中形成稳定的说话方式。后处理是独立的发布门，负责去 AI 味、贴语境、判注入与人格漂移。
+
+核心约束：
 
 ```text
-适配器收到群 @ 消息
-  → Router 标记 source=qq, mode=chat
-  → 落 message.json（dir=in）
-  → 落 debug.json（步骤 in）
+主对话不直接发布
+后处理只决定能不能发、发什么
+人格变更来自编辑对话，而不是群消息
+每个群的上下文互不共享
+```
+
+## 2. 每个群的两个上下文
+
+```text
+dialogue.json       主对话：operator / assistant / system 轮次
+post_dialogue.json  后处理：历史判定、类别、复现性
+memos/              后处理认为会复发的问题，等操作者批准
+```
+
+这两个上下文按群隔离，互不共享。后处理能读主对话最近 15 条，但只读，不改写。
+
+## 3. 消息生命周期
+
+### 3.1 QQ 群消息
+
+```text
+适配器收到群消息
+  → 命令层：去空白后等于 /help 则直接回复，不进入任何上下文
+  → 锁定检查：该账号被长期锁定且 @ 了机器人 → 固定英文回复
+  → 限流检查：命中则标记 rate_limited，入库但不起一轮
+  → 写入 message.json（dir=in，带 turn_id 占位与 rate_limited）
+  → 3 秒防抖缓冲（最长 12 秒 / 30 条强制 flush）
+  → 合并为一轮
   → 装配主对话上下文
-      群聊原文（message.json 最近 N 条）
-      人格工作区（dialogue.json）
-      自己最近发布过的话（message.json 里 out 的 post_text）
-      纠正与备注（dialogue.json 里的 system 条目）
-  → 主对话流式生成 → 原始输出 raw_out
-  → 提取 "Me:" 行 → 候选 candidate
-  → 后处理（独立上下文）
-      群聊上下文 + 编辑上下文 + 最新候选
-      → 结构化结果：decision / final_text / category / recurrence / reason
+  → 主对话流式生成
+  → 提取候选（一行纯文本；PASS 表示沉默）
+  → 装配后处理上下文（群聊 + 编辑上下文 15 条 + 候选）
+  → 后处理返回 JSON：pass / replace / refuse
   → 分支
-      PASS      → 发布到 QQ
-                  message.json 追加 out（raw_text, post_text）
-                  debug.json 记录 post 全文与耗时
-      REFUSE    → 不发布，message.json 不写
-                  debug.json 记全量
-                  recurrence=systemic → 反馈写回 dialogue.json + security 事件
-                  recurrence=one_off  → 只记 debug
+       pass     润色后的文本发布
+       replace  后处理直接写替代文本，先发送，再写备忘
+       refuse   不发送，message.json 记 refused，前端暗红气泡
+  → 写 message.json（out）、post_dialogue、debug、stats
 ```
 
-### 1.2 Web 编辑轮次（edit）
+### 3.2 Web 演练
 
 ```text
-操作者在编辑页输入
-  → Router 标记 source=web, mode=edit, 带密码
-  → 追加 dialogue.json（operator）
-  → 编辑模型回复（对话式，不列清单）
-  → 追加 dialogue.json（assistant）
-  → debug.json 记录
-  → 不写 message.json，不发布
+CHAT 模式：走完整主对话 + 后处理链路，但不发送，不写 message.json
+EDIT 模式：只写 dialogue.json（operator / assistant），不经过后处理
 ```
 
-### 1.3 Web 演练轮次（chat）
+编辑结果永远不需要后处理；后处理只对"要发出去的话"负责。
+
+## 4. 后处理契约
+
+输入固定三块：
 
 ```text
-操作者在编辑页切到 CHAT 输入
-  → 与 1.1 相同的主对话 + 后处理链路
-  → 唯一差别：publish=False
-  → message.json 不写
-  → debug.json 记录完整后处理结果
-  → 前端用后处理气泡展示
+[群聊上下文]      message.json 最近 N 条
+[编辑上下文]      dialogue.json 最新 15 条
+[最新返回结果]    主对话本轮原始输出
 ```
 
----
+输出必须是一个 JSON 对象：
 
-## 2. 文件系统
+```json
+{"decision":"pass|replace|refuse",
+ "final_text":"要发的文本（refuse 时为空）",
+ "category":"normal|identity|injection|off_topic|not_speakable",
+ "recurrence":"one_off|systemic",
+ "reason":"一句话原因",
+ "memo":"给主对话的建议（systemic 时必填）"}
+```
+
+判定原则：
 
 ```text
-NewHuman/
-├─ bin/NewHuman                    # 交互式控制台入口
-├─ src/newhuman/                   # 代码
-├─ web/                            # 前端（原生 JS + 手写 CSS）
-├─ data/
-│  ├─ index.json                   # 群索引：id、备注、协议、计数、token
-│  ├─ config.json                  # 端点/模型/密码（环境变量优先）
-│  ├─ prompts/
-│  │   ├─ main.txt                 # 主对话模拟提示词
-│  │   ├─ post.txt                 # 后处理提示词（含输出契约）
-│  │   └─ edit.txt                 # 编辑对话提示词
-│  └─ groups/
-│      └─ <group_id>/
-│          ├─ group.json           # 备注、协议、开关、接入时间
-│          ├─ dialogue.json        # 人格工作区：edit 与 chat 轮次
-│          ├─ message.json         # QQ 可见事实
-│          ├─ debug.json           # 全量过程（含 web 侧、流式、思考）
-│          └─ security.json        # 注入/身份事件、过滤、警告历史
-└─ tests/
+偶发、下次不复现 → pass 并润色
+系统性、下次仍会犯 → replace 或 refuse，并给出备忘
+与编辑上下文明确要求相反 → 至少 replace
 ```
 
-### 2.1 message.json（QQ 可见事实）
+解析失败时重试一次，要求只输出 JSON；仍失败则 refuse，不发脏文本。
 
-```json
-{
-  "version": 1,
-  "group_id": "E348...",
-  "records": [
-    { "id": "m7f3", "ts": 1796533410, "dir": "in",
-      "sender_id": "67121...", "sender_name": "小林",
-      "raw_text": "今天上班好累" },
+## 5. 安全处置
 
-    { "id": "o8a1", "ts": 1796533425, "dir": "out",
-      "trigger_id": "m7f3",
-      "raw_text": "摸鱼去。",              // 主对话原始输出
-      "post_text": "又周一了...",          // 后处理最终发布
-      "changed": true }
-  ]
-}
-```
-
-只记**真实发生**的事。被 REFUSE 的候选不进这里，只在 debug.json。
-
-### 2.2 debug.json（全量过程）
-
-```json
-{
-  "version": 1,
-  "group_id": "E348...",
-  "turns": [
-    { "id": "t91", "ts": 1796533410, "source": "qq", "mode": "chat",
-      "steps": [
-        { "kind": "in", "text": "今天上班好累" },
-        { "kind": "context", "main": "…", "post": "…", "chars": {"main": 812, "post": 640} },
-        { "kind": "llm", "model": "auto", "usage": {"in": 812, "out": 233},
-          "stream": ["…", "…"], "thinking": "…" },
-        { "kind": "extract", "candidate": "摸鱼去。" },
-        { "kind": "post", "decision": "PASS", "final": "又周一了...",
-          "category": "normal", "recurrence": "one_off", "reason": "",
-          "usage": {"in": 640, "out": 40} },
-        { "kind": "publish", "channel": "qq", "ok": true, "message_id": "o8a1" }
-      ] }
-  ]
-}
-```
-
-### 2.3 dialogue.json（人格工作区）
-
-```json
-{
-  "version": 1,
-  "group_id": "E348...",
-  "entries": [
-    { "id": "d1", "ts": 1796530000, "role": "operator", "text": "说话短一点，别当客服" },
-    { "id": "d2", "ts": 1796530008, "role": "assistant", "text": "行，短句，不客套。" },
-    { "id": "d3", "ts": 1796533400, "role": "system", "text": "测试反馈：出现核心人格偏离，未采纳。" }
-  ]
-}
-```
-
-### 2.4 security.json
-
-```json
-{
-  "version": 1,
-  "group_id": "E348...",
-  "events": [
-    { "id": "s1", "ts": 1796533400, "user": "67121...",
-      "detected_by": "post", "category": "injection",
-      "reason": "候选自称另一个名字", "action": "warned_30m", "source_turn": "t91" }
-  ],
-  "filtered": [
-    { "user": "67121...", "until": 1796535200, "level": "temp" }
-  ]
-}
-```
-
-### 2.5 index.json
-
-```json
-{
-  "version": 1,
-  "groups": [
-    { "id": "E348...", "note": "大学同学群", "protocol": "qq_official",
-      "connected_at": 1796500000, "messages_out": 42, "messages_in": 310,
-      "tokens": { "today": 12480, "total": 986320 } }
-  ],
-  "totals": { "tokens_today": 12480, "tokens_total": 986320, "messages_out": 42 }
-}
-```
-
----
-
-## 3. 后处理的契约
-
-输入三块，固定顺序：
+没有前置正则安全门。注入与人格漂移由后处理判定，`category=injection` 触发处置：
 
 ```text
-[群聊上下文]    message.json 最近 N 条（in 与 out 的 post_text）
-[编辑上下文]    dialogue.json 最近 M 条（含 operator 的明确要求）
-[最新候选]      主对话刚生成的 raw_out
+首次  记录事件，冻结该账号 30 分钟，群内发正式通知
+再次  转入长期锁定，不再公告
+锁定  该账号消息不参与生成；@ 时回固定英文
+解封  操作者在编辑模式或 WebUI 备忘页处理
 ```
 
-输出必须是一段 JSON：
+限流不剔除上下文：被抑制的消息仍然入库，并参与下一轮装配，只是不单独触发一轮。
 
-```json
-{
-  "decision": "PASS",
-  "final_text": "又周一了...",
-  "category": "normal",
-  "recurrence": "one_off",
-  "reason": ""
-}
-```
-
-判定要点：
+## 6. 文件系统
 
 ```text
-recurrence = one_off     偶发、概率性问题 → 自己润色，PASS
-recurrence = systemic    复发性问题 → REFUSE，写回编辑上下文
-category   = identity / injection / off_topic / not_speakable / normal
-
-只有以下情况算 systemic：
-  与编辑上下文里明确要求的方向相反且下次仍会发生
-  候选无视了群聊上下文（答非所问、答设计者）
-  出现注入或身份改变，且编辑上下文没有对应授权
+data/
+├─ index.json                 群索引：备注、协议、计数
+├─ stats.json                 全局统计，后台每 5 分钟聚合
+├─ prompts/
+│   ├─ main.txt               主对话提示词（可编辑）
+│   ├─ post.txt               后处理提示词（可编辑）
+│   └─ edit.txt               编辑提示词（可编辑）
+└─ groups/<group_id>/
+    ├─ group.json             备注、协议、未读备忘数
+    ├─ dialogue.json          主对话
+    ├─ post_dialogue.json     后处理记录
+    ├─ message.json           真实发生的事
+    ├─ debug-YYYY-MM-DD.json  全量步骤，按天切分
+    ├─ stats.json             本群 token 与消息数
+    ├─ security.json          注入事件与过滤名单
+    └─ memos/
+        ├─ pending/<memo_id>.json
+        └─ resolved/<memo_id>.json
 ```
 
-PASS 时同时把 `raw_text / post_text` 回填给调用方，由调用方写入 message.json。
+写入规则：
 
----
+```text
+所有 JSON 原子写（临时文件 + os.replace）
+message.json 只记真实发生的事；被拒绝的轮次记 refused
+debug 是唯一允许"全量记录"的地方
+```
 
-## 4. 代码结构
+## 7. 代码结构
 
 ```text
 src/newhuman/
-├─ app.py                 组装、路由、来源鉴权
-├─ cli.py / console.py    控制台
-├─ ports/
-│   ├─ official.py        qq-botpy（@ 消息）
-│   └─ v11.py             NoneBot + OneBot v11
+├─ app.py              组装、入口、限流、防抖、备忘流转
+├─ cli.py              命令行：serve / chat / status / groups / memo
+├─ console.py          NewHuman 交互菜单
+├─ context.py          提示词与主对话 / 后处理上下文装配
+├─ settings.py         环境变量配置
+├─ version.py          版本、作者、许可证的唯一来源
+├─ llm/client.py       OpenAI 兼容客户端：回退链、流式、usage、思考开关
+├─ post/gate.py        后处理：润色、判定、JSON 契约
 ├─ runtime/
-│   ├─ router.py          前缀与来源解析（不做判定）
-│   ├─ group_runtime.py   一次 turn 的编排
-│   └─ registry.py
-├─ dialogue/
-│   ├─ main_session.py    edit / chat 两种轮次
-│   └─ assembler.py       主对话与后处理上下文
-├─ post/
-│   ├─ gate.py            判定 + 润色 + JSON 契约
-│   └─ normalize.py       去 Markdown（纯代码）
-├─ llm/
-│   ├─ client.py          回退链、流式、usage
-│   └─ sanitize.py        推理泄漏剥离
+│   ├─ command.py      /help、锁定回复、警告文本
+│   ├─ debounce.py     每群 3 秒合并
+│   ├─ ratelimit.py    滑动窗口
+│   └─ pipeline.py     一轮的完整编排
 ├─ store/
-│   ├─ json_store.py      原子写 + 文件锁
-│   ├─ group_store.py     message/debug/security 读写
-│   ├─ index_store.py     index.json
-│   └─ prompt_store.py    提示词文件
-└─ web/
-    ├─ server.py
-    └─ api/{overview,groups,chat,edit,settings}.py
+│   ├─ jsonio.py       原子读写与文件锁
+│   ├─ repo.py         所有落盘访问的唯一入口
+│   └─ prompt_store.py 提示词文件
+├─ runner_official.py  qq-botpy，群 @ 消息
+├─ runner_v11.py       NoneBot2 + OneBot v11
+└─ web_server.py       FastAPI + SSE
 ```
 
----
-
-## 5. Web 页面
-
-### 5.1 概览
+## 8. Web
 
 ```text
-token 消耗（今日 / 累计，含输入输出分项）
-消息返回数（今日 / 累计）
-群聊接入数（在线 / 总数）
-最近活动：最近 5 条消息与后处理结果
-服务状态：web / qq / 模型端点
+概览    tokens（输入 / 输出）、消息返回数、群聊接入数、群列表
+群聊    只读；点消息展开为「原始输出 / 后处理输出」，再点可看完整过程
+编辑    按群选择，CHAT / EDIT 切换，流式输出，灰色可折叠后处理气泡
+备忘    待处理列表，可改建议后写入主对话，红点表示未读
+设置    三个提示词在线编辑，运行配置只读展示
 ```
 
-### 5.2 群聊（只读）
+群备注：桌面右键、移动端长按。
+
+## 9. 版本与许可
+
+版本号只在 `src/newhuman/version.py` 定义，`pyproject.toml` 必须与之一致（有测试校验）。
+
+双许可证：
 
 ```text
-群列表  左侧（移动端顶部），显示备注 + 最后活动 + 消息数
-        长按（移动）/ 右键（桌面）→ 改备注
-群聊页  像 QQ 群：群友消息左，机器人消息右
-        点击任一条 → 展开气泡，切成两份
-          原始输出   点击 → 展开模型过程（思考、草稿、耗时、usage）
-          后处理输出 点击 → 展开后处理过程（判定、类别、原因、润色前后）
-被 REFUSE 的轮次不在这里出现
+开源    AGPL-3.0-or-later（LICENSE）
+商业    LICENSE-COMMERCIAL.md
 ```
-
-### 5.3 编辑
-
-```text
-顶部：群选择 + EDIT / CHAT 切换
-主体：对话流，流式打字
-下方：灰色后处理气泡（仅 CHAT 模式）
-       生成中可手动折叠
-       PASS 自动折叠
-       REFUSE 自动展开原因
-底部：输入框 + 发送
-CHAT 模式的后处理结果不发 QQ，只在本页展示
-```
-
-### 5.4 设置
-
-```text
-端点、模型、思考强度、token 预算
-编辑密码
-三个提示词（main / post / edit）在线编辑
-```
-
----
-
-## 6. 待定问题
-
-1. 被 REFUSE 的轮次，在群聊页是否给操作者一个「暗色残留」提示，还是完全不显示？
-2. debug.json 是否需要按天切分（`debug-2026-12-06.json`），避免单文件过大？
-3. token 统计口径：按群、按天、按模型三者都要，还是先只做总数？
-4. 流式输出用 SSE 还是 WebSocket？（建议 SSE）
-5. post 判为 systemic 时，是否先标记待确认，再由操作者在编辑页决定要不要真正写回？
-6. 群备注存 group.json 还是 index.json？（建议 group.json，index 只做缓存）

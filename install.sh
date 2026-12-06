@@ -75,7 +75,7 @@ if [ ! -f .env ]; then
   say "creating .env"
   cp .env.example .env
   chmod 600 .env
-  warn "edit .env or run:  $INSTALL_DIR/.venv/bin/python -m newhuman.cli console"
+  warn "edit .env, or use the WebUI at http://127.0.0.1:$PORT"
 else
   say "keeping existing .env"
   chmod 600 .env || true

@@ -1,3 +1,6 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (c) 2026 NewHuman
+# Dual-licensed: see LICENSE and LICENSE-COMMERCIAL.md
 from __future__ import annotations
 
 import asyncio
@@ -5,6 +8,7 @@ import json
 
 from newhuman.app import App
 from newhuman.settings import Settings
+from newhuman.version import VERSION_DISPLAY
 
 BANNER = r"""
   _   _                _   _                       _
@@ -79,7 +83,7 @@ class Console:
 
     def run(self):
         print(BANNER)
-        print("  NewHuman console  ·  /help 见机器人命令")
+        print(f"  {VERSION_DISPLAY} console  ·  /help 见机器人命令")
         while True:
             print("\n  [1] 概览  [2] 群聊  [3] 演练  [4] 备忘  [5] 打开 WebUI  [0] 退出")
             choice = ask("  > ")

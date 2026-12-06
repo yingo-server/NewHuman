@@ -2,45 +2,74 @@
 
 以人格连续性为核心的群聊机器人运行时。
 
-- 理论：`start.md`（preprint，可下载 PDF）
-- 架构：`ARCHITECTURE.md`、`ARCHITECTURE_V21.md`、`ARCHITECTURE_V22.md`、`ARCHITECTURE_V23.md`
-- 字段规范：`SCHEMA.md`
+> **版本** v0.2.0 · **许可** 双许可：AGPL-3.0-or-later / 商业授权
 
-## 核心
+## 它解决什么
+
+传统机器人把人格写成一段静态提示词。结果是：越写越像在执行规格，输出越来越均匀，最后从一种 AI 变成另一种 AI。
+
+NewHuman 换了个结构：
 
 ```text
-每个群 = 两个上下文 + 一个发布门
-  主对话     人格由自然语言对话承载，不是配置文件
-  后处理     独立上下文，负责去 AI 味、贴语境、判注入与人格漂移
-  发布门     pass / replace / refuse；replace 先发后写备忘
+人格由主对话承载      操作者用自然语言讨论、纠正、试错，而不是填配置
+后处理是发布门        独立上下文，去 AI 味、贴语境、判注入与人格漂移
+发布有三种结果        pass / replace / refuse
+每个群完全隔离        上下文、记忆、安全状态互不共享
 ```
 
-QQ 消息走 3 秒防抖合并；`/help` 在进入任何上下文之前拦截。
-
-## 运行
+## 快速开始
 
 ```bash
 uv sync --extra qq
-uv run newhuman serve            # WebUI，默认 :3005
-uv run NewHuman                  # 交互菜单
-uv run newhuman chat --text "你好"  # 单轮演练，不发送
+cp .env.example .env          # 填端点、模型、QQ 凭据
+uv run newhuman serve         # WebUI：http://127.0.0.1:3005
+uv run NewHuman               # 交互菜单
+uv run newhuman chat --text "小林：今天上班好累"
 ```
 
-配置全部走环境变量（见 `.env.example`）。
+QQ 侧：
+
+```bash
+uv run python -m newhuman.runner_official   # QQ 官方协议，群 @ 消息
+# 或
+uv run python -m newhuman.runner_v11        # OneBot v11（NoneBot2）
+```
+
+## 使用方式
+
+```text
+WebUI 编辑页     CHAT 演练，不发送；EDIT 调人格，写回主对话
+QQ /help         英文权威信息 + 当前群 ID + 用户 ID，不进入任何上下文
+后处理 replace   先发送替代文本，再写备忘，等你在备忘页批准
+```
+
+## 文档
+
+```text
+ARCHITECTURE.md   架构、消息链、文件系统、代码结构
+SCHEMA.md         所有 JSON 字段规范
+CHANGELOG.md      版本记录
+start.md          理论 preprint（PDF 见 Release 或 start.pdf）
+```
 
 ## 数据
 
 ```text
-data/index.json                 群索引与备注
-data/stats.json                 全局统计，5 分钟聚合
+data/index.json                 群索引
+data/stats.json                 全局统计（5 分钟聚合）
 data/prompts/{main,post,edit}.txt
-data/groups/<group_id>/
-  group.json  dialogue.json  post_dialogue.json
-  message.json  debug-YYYY-MM-DD.json  stats.json  memos/
+data/groups/<group_id>/         message / dialogue / post_dialogue / debug / stats / memos
 ```
 
-## 测试
+## 许可
 
-```bash
-uv run pytest -q
-```
+本项目采用双许可证：
+
+1. **AGPL-3.0-or-later** — 见 [`LICENSE`](LICENSE)。修改后通过网络提供服务，需要按 AGPL 第 13 条提供源码。
+2. **商业 / 私有许可** — 见 [`LICENSE-COMMERCIAL.md`](LICENSE-COMMERCIAL.md)。闭源集成、SaaS、企业内部部署可申请。
+
+未取得商业授权、又不符合 AGPL 条款的使用，属于未授权使用。
+
+---
+
+Copyright (c) 2026 NewHuman. All rights reserved.

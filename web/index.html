@@ -319,6 +319,9 @@ async function loadOverview() {
   try {
     const d = await (await fetch("/api/overview", {cache:"no-store"})).json();
     state.overview = d;
+    if (!state.version) {
+      try { state.version = await (await fetch("/api/version", {cache:"no-store"})).json(); } catch (e) {}
+    }
     const s = d.stats || {};
     const u = s.usage || {};
     $("stats").innerHTML = [
@@ -339,7 +342,7 @@ async function loadOverview() {
     const dot = $("memoDot");
     dot.textContent = d.memos || 0;
     dot.classList.toggle("zero", !d.memos);
-    $("sidefoot").innerHTML = `NewHuman v0.2.0<br>${esc(location.host)}`;
+    $("sidefoot").innerHTML = `${esc(state.version?.display || "NewHuman")}<br>${esc(location.host)}`;
   } catch (e) { toast("读取失败：" + e.message, true); }
 }
 const fmt = n => (n || 0).toLocaleString("en-US");
