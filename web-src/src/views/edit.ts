@@ -57,12 +57,11 @@ export async function renderEdit(state: AppState, force = false): Promise<void> 
 async function loadHistory(state: AppState, force = false): Promise<void> {
   const thread = $("ed-thread");
   if (!state.group) return;
-  if (!thread.dataset.loaded) {
+  if (!thread.innerHTML.trim()) {
     thread.innerHTML = `<div class="skel" style="margin:8px 0;width:55%"></div>
                         <div class="skel" style="margin:8px 0;width:40%;align-self:flex-end"></div>`;
   }
   const data = await api.dialogue(state.bot, state.group, 30, force);
-  thread.dataset.loaded = "1";
   const entries: DialogueEntry[] = data.entries;
   thread.innerHTML = entries.length
     ? entries

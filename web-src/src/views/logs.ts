@@ -17,7 +17,7 @@ export function logsActions(): string {
 export async function renderLogs(): Promise<void> {
   const box = $("lg-box");
   const metrics = $("lg-metrics");
-  if (!box.dataset.loaded) box.textContent = "加载中…";
+  if (!(box.textContent ?? "").trim()) box.textContent = "加载中…";
   metrics.innerHTML = `<div class="skel" style="grid-column:1/-1"></div>`;
 
   try {
@@ -28,7 +28,6 @@ export async function renderLogs(): Promise<void> {
     ]);
     box.textContent = logs.lines.length ? logs.lines.join("\n") : "（没有匹配的日志）";
     box.scrollTop = box.scrollHeight;
-    box.dataset.loaded = "1";
 
     const p = health.process ?? ({} as NonNullable<typeof health.process>);
     const crashTotal = Object.values(crashes).reduce((a, b) => a + b.crashes, 0);

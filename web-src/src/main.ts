@@ -47,16 +47,16 @@ import {
 } from "./views/settings";
 
 const NAV: Array<{ view: View; label: string; badge?: boolean }> = [
-  { view: "docs", label: "说明" },
   { view: "overview", label: "概览" },
   { view: "groups", label: "群聊" },
   { view: "edit", label: "编辑" },
   { view: "memos", label: "备忘", badge: true },
+  { view: "stats", label: "统计" },
   { view: "security", label: "安全" },
   { view: "bots", label: "机器人" },
-  { view: "stats", label: "统计" },
   { view: "logs", label: "日志" },
   { view: "settings", label: "设置" },
+  { view: "docs", label: "说明" },
 ];
 
 const TEMPLATES: Record<View, string> = {
@@ -426,7 +426,24 @@ async function render(view: View, force = false): Promise<void> {
  * Render a view. The views themselves read through the API cache, so a plain
  * tab switch costs no network; `force` refetches after a local write.
  */
+/** Groups must be known before any view renders: several views show a picker. */
+async function ensureGroups(force = false): Promise<void> {
+  if (state.groups.length && !force) return;
+  try {
+    const data = await api.overview(force);
+    state.groups = data.groups;
+    state.setMemoCount(data.memos);
+    if (!state.group && data.groups[0]) {
+      state.bot = data.groups[0].bot_id ?? "default";
+      state.group = data.groups[0].group_id;
+    }
+  } catch {
+    /* the view itself will surface the error */
+  }
+}
+
 async function loadView(view: View, force = false): Promise<void> {
+  await ensureGroups(force);
   if (view === "stats" || view === "security" || view === "groups" || view === "edit") {
     fillScope();
   }

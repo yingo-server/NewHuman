@@ -67,7 +67,8 @@ export async function renderGroups(state: AppState, force = false): Promise<void
   const nameEl = $("gp-name");
   const subEl = $("gp-sub");
 
-  if (!thread.dataset.loaded) {
+  // show a placeholder only when there is nothing on screen yet
+  if (!thread.innerHTML.trim()) {
     list.innerHTML = `<div class="skel" style="margin:10px 12px"></div>`;
     thread.innerHTML = `<div class="skel" style="margin:8px 0;width:60%"></div>
                         <div class="skel" style="margin:8px 0;width:45%;align-self:flex-end"></div>
@@ -78,14 +79,19 @@ export async function renderGroups(state: AppState, force = false): Promise<void
     const data = await api.overview(force);
     state.groups = data.groups;
     if (!state.groups.length) {
-      list.innerHTML = `<div class="empty">暂未接入群</div>`;
+      list.innerHTML = `<div class="empty"><b>暂未接入群</b>把机器人拉进 QQ 群并 @ 它一次。</div>`;
       thread.innerHTML = "";
       nameEl.textContent = "—";
       subEl.textContent = "";
       return;
     }
-    if (!state.group || !state.groups.some((g) => g.group_id === state.group)) {
-      state.group = state.groups[0]!.group_id;
+    const current = state.groups.find((g) => g.group_id === state.group);
+    if (!current) {
+      const first = state.groups[0]!;
+      state.group = first.group_id;
+      state.bot = first.bot_id ?? "default";
+    } else {
+      state.bot = current.bot_id ?? "default";
     }
 
     list.innerHTML = state.groups
@@ -116,7 +122,6 @@ async function loadThread(state: AppState, force = false): Promise<void> {
   if (!state.group) return;
 
   const data = await api.messages(state.bot, state.group, 200, force);
-  thread.dataset.loaded = "1";
   nameEl.textContent = data.group.note || state.group;
   subEl.textContent = state.group;
 
