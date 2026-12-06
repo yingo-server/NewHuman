@@ -22,6 +22,32 @@ WRITABLE = {
 }
 
 
+def _load_dotenv() -> None:
+    """Populate os.environ from .env without overriding existing variables."""
+    from pathlib import Path
+
+    candidates = []
+    explicit = os.getenv("NEWHUMAN_ENV_FILE")
+    if explicit:
+        candidates.append(Path(explicit))
+    candidates.append(Path.cwd() / ".env")
+    candidates.append(Path(__file__).resolve().parents[2] / ".env")
+
+    for path in candidates:
+        if not path.is_file():
+            continue
+        for line in path.read_text(encoding="utf-8").splitlines():
+            line = line.strip()
+            if not line or line.startswith("#") or "=" not in line:
+                continue
+            key, _, value = line.partition("=")
+            key = key.strip()
+            value = value.strip().strip('"').strip("'")
+            if key and key not in os.environ:
+                os.environ[key] = value
+        return
+
+
 class Settings(BaseModel):
     openai_base_url: str = "https://api.openai.com/v1"
     openai_api_key: str = ""
@@ -94,6 +120,9 @@ class Settings(BaseModel):
 
     @classmethod
     def from_env(cls) -> "Settings":
+        """Load .env first, then real environment variables on top of it."""
+        _load_dotenv()
+
         def envc(key: str, default: str) -> str:
             return os.getenv(key, default)
 
