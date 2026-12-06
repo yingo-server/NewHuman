@@ -3,7 +3,7 @@
 // Dual-licensed: see LICENSE and LICENSE-COMMERCIAL.md
 
 import { api } from "../api";
-import { $, busy, esc, toast } from "../dom";
+import { $, busy, confirmDialog, esc, toast } from "../dom";
 import type { Meta } from "../state";
 import type { Bot } from "../types";
 
@@ -90,7 +90,13 @@ export function bindBots(bot: () => string, setBot: (id: string) => void): void 
       const row = del.closest<HTMLElement>("[data-bot]");
       if (!row) return;
       const botId = row.dataset.bot ?? "";
-      if (!confirm(`删除机器人 ${botId}？配置会移除，磁盘上的群数据保留。`)) return;
+      const ok = await confirmDialog({
+        title: `删除机器人 ${botId}`,
+        body: "登记信息会被移除，磁盘上的群数据保留。删除后需要重启 newhuman-qq 才完全生效。",
+        confirmLabel: "删除",
+        danger: true,
+      });
+      if (!ok) return;
       busy(del, true, "删除中");
       try {
         await api.deleteBot(botId);

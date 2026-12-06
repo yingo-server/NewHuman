@@ -131,7 +131,9 @@ def bots_from_env() -> list[dict]:
 def main() -> None:
     bots = bots_from_env()
     if not bots:
-        print("[NewHuman] no bot configured; set QQ_APP_ID and QQ_APP_SECRET")
+        print("[NewHuman] 未配置机器人。")
+        print("  设置 QQ_APP_ID 与 QQ_APP_SECRET 环境变量后重试。")
+        print("  或在 WebUI 的「机器人」页添加，然后重启本服务。")
         sys.exit(1)
     if len(bots) == 1:
         b = bots[0]

@@ -127,6 +127,19 @@ def overview():
     }
 
 
+@app.get("/api/health")
+def health():
+    """Liveness plus the checks that matter for a working bot."""
+    from newhuman.store.repo import load_bots
+
+    checks = {
+        "model_configured": bool(settings.openai_api_key),
+        "edit_password": bool(settings.edit_password),
+        "bots": len(load_bots(settings.data_root)),
+    }
+    return {"ok": checks["model_configured"] and checks["bots"] > 0, "checks": checks}
+
+
 @app.get("/api/version")
 def version():
     from newhuman.version import AUTHOR, COPYRIGHT, LICENSE_ID, VERSION_DISPLAY, __version__
@@ -424,6 +437,7 @@ def reset_prompt(name: str):
 def get_settings():
     return {
         "base_url": settings.openai_base_url,
+        "has_password": bool(settings.edit_password),
         "main_model": settings.main_model,
         "post_model": settings.post_model,
         "edit_model": settings.edit_model,

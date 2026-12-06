@@ -67,6 +67,13 @@ export async function renderGroups(state: AppState): Promise<void> {
   const nameEl = $("gp-name");
   const subEl = $("gp-sub");
 
+  if (!thread.dataset.loaded) {
+    list.innerHTML = `<div class="skel" style="margin:10px 12px"></div>`;
+    thread.innerHTML = `<div class="skel" style="margin:8px 0;width:60%"></div>
+                        <div class="skel" style="margin:8px 0;width:45%;align-self:flex-end"></div>
+                        <div class="skel" style="margin:8px 0;width:70%"></div>`;
+  }
+
   try {
     const data = await api.overview();
     state.groups = data.groups;
@@ -109,6 +116,7 @@ async function loadThread(state: AppState): Promise<void> {
   if (!state.group) return;
 
   const data = await api.messages(state.bot, state.group, 200);
+  thread.dataset.loaded = "1";
   nameEl.textContent = data.group.note || state.group;
   subEl.textContent = state.group;
 

@@ -8,12 +8,11 @@ import type {
   Group,
   GroupMeta,
   Memo,
+  OverviewResponse,
   MessageRecord,
   PromptInfo,
-  RuntimeInfo,
   SecurityResponse,
   SettingsInfo,
-  Stats,
   StreamEvent,
   TurnDetail,
   VersionInfo,
@@ -58,13 +57,7 @@ function qs(params: Record<string, string | number | boolean | undefined>): stri
 }
 
 export const api = {
-  overview: (): Promise<{
-    stats: Stats;
-    groups: Group[];
-    runtime: RuntimeInfo;
-    memos: number;
-    bots: number;
-  }> => request("/api/overview"),
+  overview: (): Promise<OverviewResponse> => request("/api/overview"),
 
   bots: (): Promise<{ bots: Bot[] }> => request("/api/bots"),
 

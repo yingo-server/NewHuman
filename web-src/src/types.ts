@@ -108,6 +108,7 @@ export interface VersionInfo {
 
 export interface SettingsInfo {
   base_url: string;
+  has_password: boolean;
   main_model: string;
   post_model: string;
   edit_model: string;
@@ -132,6 +133,9 @@ export interface OverviewResponse {
   stats: Stats;
   groups: Group[];
   memos: number;
+  bots: number;
+  runtime: RuntimeInfo;
+  settings?: SettingsInfo;
 }
 
 /** SSE event payloads emitted by POST /api/groups/{id}/chat. */

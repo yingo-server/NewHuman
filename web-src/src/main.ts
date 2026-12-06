@@ -32,6 +32,7 @@ import {
   overviewActions,
   overviewMeta,
   renderOverview,
+  setNavigator,
 } from "./views/overview";
 import {
   bindSettings,
@@ -53,6 +54,7 @@ const NAV: Array<{ view: View; label: string; badge?: boolean }> = [
 const TEMPLATES: Record<View, string> = {
   overview: `
     <section class="view" id="view-overview">
+      <div class="card" id="ov-setup" hidden style="margin-bottom:14px"></div>
       <div class="grid g4" id="ov-stats"></div>
       <div class="grid g2" style="margin-top:14px">
         <div class="card">
@@ -237,6 +239,10 @@ let bound = false;
 
 function buildNav(): void {
   const nav = $("nav");
+  const foot = $("sidefoot");
+  if (foot && !document.getElementById("liveState")) {
+    foot.insertAdjacentHTML("afterbegin", `<span class="live off" id="liveState">连接中</span>`);
+  }
   nav.innerHTML = NAV.map(
     (item) => `
     <button class="navbtn" data-view="${item.view}">
@@ -324,8 +330,45 @@ function go(view: View): void {
   void render(view);
 }
 
+/** Surface unexpected failures instead of leaving a dead panel. */
+function installErrorBoundary(): void {
+  const show = (what: string, detail: string) => {
+    const host = $("views");
+    if (host.querySelector(".fatal")) return;
+    host.insertAdjacentHTML(
+      "afterbegin",
+      `<div class="card fatal" style="margin-bottom:14px;border-color:var(--danger-line);background:var(--danger-bg)">
+         <div class="card-head">
+           <div class="card-title" style="color:var(--danger)">${esc(what)}</div>
+           <button class="btn sm" id="fatal-reload">重新加载</button>
+         </div>
+         <div class="card-note">${esc(detail.slice(0, 300))}</div>
+       </div>`,
+    );
+    host.querySelector("#fatal-reload")?.addEventListener("click", () => location.reload());
+  };
+
+  window.addEventListener("error", (ev) => {
+    show("界面出错", `${ev.message} @ ${ev.filename}:${ev.lineno}`);
+  });
+  window.addEventListener("unhandledrejection", (ev) => {
+    const reason = ev.reason as Error | undefined;
+    show("操作失败", reason?.stack ?? String(reason));
+  });
+}
+
+/** Small status pill: shows whether the live stream is connected. */
+function setLive(ok: boolean, note = ""): void {
+  const el = document.getElementById("liveState");
+  if (!el) return;
+  el.className = `live ${ok ? "on" : "off"}`;
+  el.textContent = ok ? "实时" : note || "重连中";
+}
+
 async function boot(): Promise<void> {
+  installErrorBoundary();
   buildNav();
+  setNavigator((view) => go(view as View));
 
   try {
     state.version = await api.version();
@@ -349,6 +392,7 @@ async function connectLive(): Promise<void> {
   if (state.live) return;
   try {
     const src = new EventSource("/api/events");
+    setLive(true);
     src.addEventListener("change", (ev) => {
       const data = (ev as MessageEvent).data as string;
       try {
@@ -365,6 +409,7 @@ async function connectLive(): Promise<void> {
     src.onerror = () => {
       src.close();
       state.live = null;
+      setLive(false);
       window.setTimeout(() => void connectLive(), 4000);
     };
     state.live = src;

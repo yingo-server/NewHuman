@@ -110,7 +110,10 @@ class LLMClient:
             except Exception as e:  # noqa: BLE001
                 last = e
                 log.warning("model %s failed: %s", name, e)
-        raise RuntimeError(f"all models failed: {self._chain(model)}") from last
+        raise RuntimeError(
+            f"模型不可用：{model} 及其回退链均失败。"
+            f"检查 OPENAI_BASE_URL / OPENAI_API_KEY，或在设置页更换模型名。"
+        ) from last
 
     async def stream(self, model: str, system: str, user: str, temperature: float = 0.8,
                      thinking: str = "off", max_tokens: int = 900, on_delta=None) -> dict:
@@ -167,4 +170,7 @@ class LLMClient:
             except Exception as e:  # noqa: BLE001
                 last = e
                 log.warning("stream %s failed: %s", name, e)
-        raise RuntimeError(f"all models failed: {self._chain(model)}") from last
+        raise RuntimeError(
+            f"模型不可用：{model} 及其回退链均失败。"
+            f"检查 OPENAI_BASE_URL / OPENAI_API_KEY，或在设置页更换模型名。"
+        ) from last

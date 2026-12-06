@@ -4,6 +4,7 @@
 
 import { api } from "../api";
 import { $, esc, fmt, skeleton, timeAgo } from "../dom";
+import { renderSetup } from "../setup";
 import type { AppState, View } from "../state";
 import type { Group } from "../types";
 
@@ -103,6 +104,18 @@ export async function renderOverview(state: AppState): Promise<void> {
       : `<div class="empty"><b>还没有接入任何群</b>在 QQ 里把机器人拉进群并 @ 它，或用编辑页演练。</div>`;
 
     state.setMemoCount(data.memos);
+
+    const persona = await hasPersona(data.groups);
+    renderSetup(
+      {
+        bots: data.bots,
+        groups: data.groups.length,
+        hasModel: Boolean(data.settings?.main_model),
+        hasPassword: Boolean(data.settings?.has_password),
+        persona,
+      },
+      (view) => onNavigate(view),
+    );
   } catch (err) {
     stats.innerHTML = "";
     list.innerHTML = `<div class="empty"><b>读取失败</b>${esc((err as Error).message)}</div>`;
@@ -121,6 +134,25 @@ export async function onOverviewAction(
 ): Promise<void> {
   if (act === "refresh") await renderOverview(state);
   if (act === "go-groups") go("groups");
+}
+
+/** True when any group already has persona dialogue entries. */
+async function hasPersona(groups: Array<{ group_id: string; bot_id?: string }>): Promise<boolean> {
+  for (const g of groups.slice(0, 3)) {
+    try {
+      const data = await api.dialogue(g.bot_id ?? "default", g.group_id, 1);
+      if (data.entries.length) return true;
+    } catch {
+      /* ignore */
+    }
+  }
+  return false;
+}
+
+let onNavigate: (view: string) => void = () => {};
+
+export function setNavigator(fn: (view: string) => void): void {
+  onNavigate = fn;
 }
 
 export function overviewMeta(): { title: string; subtitle: string } {

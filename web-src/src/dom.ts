@@ -153,6 +153,53 @@ export function dialog(options: {
   window.setTimeout(() => input.focus(), 40);
 }
 
+/** Yes/no confirmation. Resolves true only when the operator confirms. */
+export function confirmDialog(options: {
+  title: string;
+  body: string;
+  confirmLabel?: string;
+  danger?: boolean;
+}): Promise<boolean> {
+  return new Promise((resolve) => {
+    const host = $("dialogs");
+    const scrim = document.createElement("div");
+    scrim.className = "scrim";
+    scrim.innerHTML = `
+      <div class="dialog" role="alertdialog" aria-modal="true" aria-label="${esc(options.title)}">
+        <h3>${esc(options.title)}</h3>
+        <p>${esc(options.body)}</p>
+        <div class="dialog-foot">
+          <button class="btn ghost" data-act="cancel">取消</button>
+          <button class="btn ${options.danger ? "danger" : "primary"}" data-act="ok">
+            ${esc(options.confirmLabel ?? "确认")}
+          </button>
+        </div>
+      </div>`;
+    host.appendChild(scrim);
+
+    const close = (result: boolean) => {
+      scrim.remove();
+      resolve(result);
+    };
+    scrim.querySelector('[data-act="cancel"]')!.addEventListener("click", () => close(false));
+    scrim.querySelector('[data-act="ok"]')!.addEventListener("click", () => close(true));
+    scrim.addEventListener("click", (ev) => {
+      if (ev.target === scrim) close(false);
+    });
+    document.addEventListener(
+      "keydown",
+      (ev) => {
+        if (ev.key === "Escape") close(false);
+      },
+      { once: true },
+    );
+    window.setTimeout(
+      () => scrim.querySelector<HTMLElement>('[data-act="ok"]')?.focus(),
+      40,
+    );
+  });
+}
+
 export function skeleton(rows = 3): string {
   return Array.from({ length: rows })
     .map(() => `<div class="skel" style="margin-bottom:10px"></div>`)
