@@ -9,6 +9,10 @@ PREFIX_RE = re.compile(
     re.S,
 )
 
+# Sources allowed to issue control commands such as sys_edit.
+# Anything else (QQ group messages) is untrusted data only.
+TRUSTED_SOURCES = {"cli", "web", "console", "admin"}
+
 
 class Router:
     def parse(
@@ -17,15 +21,42 @@ class Router:
         group_id: str,
         sender_id: str,
         metadata: dict | None = None,
+        source: str = "qq",
     ) -> GroupEvent:
         meta = dict(metadata or {})
-        match = PREFIX_RE.match(text or "")
+        meta["source"] = source
+        raw = text or ""
+        match = PREFIX_RE.match(raw)
+
+        # Untrusted source: never honour control prefixes.
+        if source not in TRUSTED_SOURCES:
+            if match:
+                # Someone tried to smuggle a control command through chat.
+                meta["control_prefix_attempt"] = match.group("name") or ""
+                meta["attempted_password_present"] = bool(match.group("password"))
+                body = match.group("body") or ""
+                return GroupEvent(
+                    kind=EventKind.CHAT_MODE,
+                    group_id=group_id,
+                    sender_id=sender_id,
+                    text=body,
+                    metadata=meta,
+                )
+            return GroupEvent(
+                kind=EventKind.CHAT_MODE,
+                group_id=group_id,
+                sender_id=sender_id,
+                text=raw,
+                metadata=meta,
+            )
+
+        # Trusted source: prefixes are honoured.
         if not match:
             return GroupEvent(
                 kind=EventKind.GROUP_MESSAGE,
                 group_id=group_id,
                 sender_id=sender_id,
-                text=text,
+                text=raw,
                 metadata=meta,
             )
 
@@ -63,6 +94,6 @@ class Router:
             kind=EventKind.GROUP_MESSAGE,
             group_id=group_id,
             sender_id=sender_id,
-            text=text,
+            text=raw,
             metadata=meta,
         )

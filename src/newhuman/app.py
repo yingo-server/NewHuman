@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from newhuman.context.assembler import ContextAssembler
 from newhuman.context.state import StateDerivator
-from newhuman.domain.events import EventKind
+from newhuman.domain.events import EventKind, now_ts
 from newhuman.llm.openai_client import OpenAIClient
 from newhuman.logbus import LogBus
 from newhuman.main.simulator import Extractor, Simulator
@@ -14,7 +14,7 @@ from newhuman.prompts.templates import EDIT_SYSTEM, render_persona
 from newhuman.publish.publisher import Publisher
 from newhuman.runtime.group_runtime import GroupRuntime
 from newhuman.runtime.registry import RuntimeRegistry
-from newhuman.runtime.router import Router
+from newhuman.runtime.router import TRUSTED_SOURCES, Router
 from newhuman.security.injection import injection_score
 from newhuman.security.manager import SecurityManager, SecurityPolicy
 from newhuman.settings import Settings
@@ -71,12 +71,50 @@ class App:
         except Exception:
             pass
 
-    def handle_text(self, text: str, group_id: str = "default", sender_id: str = "operator", metadata=None):
-        event = self.router.parse(text, group_id, sender_id, metadata)
+    def publisher_send_system(self, group_id: str, text: str) -> None:
+        try:
+            runtime = self.registry.get(group_id)
+            runtime.publisher.send_system(group_id, text)
+        except Exception:
+            pass
+
+    def handle_text(
+        self,
+        text: str,
+        group_id: str = "default",
+        sender_id: str = "operator",
+        metadata=None,
+        source: str = "cli",
+    ):
+        event = self.router.parse(text, group_id, sender_id, metadata, source=source)
         return self.handle_event(event)
 
     def handle_event(self, event):
+        # Untrusted source attempted a control command: treat as injection.
+        if event.metadata.get("control_prefix_attempt"):
+            self.log(
+                event.group_id,
+                "security",
+                "control prefix from untrusted source ignored",
+                level="WARN",
+                user=event.sender_id,
+                prefix=event.metadata.get("control_prefix_attempt"),
+                password_present=event.metadata.get("attempted_password_present", False),
+            )
+            state, should_warn = self.security.register_injection(
+                event.group_id, event.sender_id, now_ts()
+            )
+            if should_warn:
+                self.publisher_send_system(
+                    event.group_id,
+                    self.security.warning_text(f"@{event.sender_id}"),
+                )
+            return None
+
         if event.kind == EventKind.EDIT_COMMAND:
+            if event.metadata.get("source") not in TRUSTED_SOURCES:
+                self.log(event.group_id, "security", "edit refused: untrusted source", level="WARN")
+                return "EDIT_REFUSED: untrusted source"
             provided = event.metadata.get("provided_password", "")
             if not self.settings.edit_password or provided != self.settings.edit_password:
                 self.log(event.group_id, "security", "edit refused: bad password", level="WARN")

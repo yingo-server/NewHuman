@@ -154,6 +154,7 @@ class Console:
                     ("7", "模拟测试"),
                     ("8", "安全与解封"),
                     ("9", "服务控制"),
+                    ("10", "人格编辑"),
                     ("0", "退出"),
                 ],
                 footer="直接输入 status / show / log / logg <群> / logc <频道> / test <文本> 也能用",
@@ -184,6 +185,7 @@ class Console:
                 "7": self.page_test,
                 "8": self.page_security,
                 "9": self.menu_service,
+                "10": self.menu_persona,
             }.get(raw, self.page_help)()
             return
         # 直接命令
@@ -540,6 +542,66 @@ class Console:
         except Exception as e:  # noqa: BLE001
             self.say(f"  出错: {e}")
         self.pause()
+
+    def menu_persona(self) -> None:
+        """Persona editing. Uses the trusted CLI source; password never displayed."""
+        while True:
+            c = self.menu(
+                f"人格编辑  群={self.current}",
+                [
+                    ("1", "查看主对话（人格工作区）"),
+                    ("2", "输入编辑要求"),
+                    ("0", "返回"),
+                ],
+                footer="人格不是文件，是主对话本身。QQ 群里不能编辑，只能在这里或 WebUI。",
+            )
+            if c in {None, "0", "q"}:
+                return
+            if c == "1":
+                self.head(f"主对话 群={self.current}")
+                try:
+                    from newhuman.app import App
+
+                    app = App(self.settings())
+                    hist = app.repository.main_dialogue(self.current, limit=40)
+                except Exception as e:  # noqa: BLE001
+                    self.say(f"  读取失败: {e}")
+                    self.pause()
+                    continue
+                if not hist:
+                    self.say("  (空——还没开始对话)")
+                for h in hist:
+                    print(f"  [{h.get('role','')}] {h.get('text','')[:300]}")
+                self.pause()
+            elif c == "2":
+                pwd = self.env.get("NEWHUMAN_EDIT_PASSWORD", "")
+                if not pwd:
+                    self.say("  还没设置 sys_edit 密码，先去 [4] API 与密码 设置")
+                    self.pause()
+                    continue
+                body = self.prompt("编辑要求（例：让它更毒舌，但别骂群主）")
+                if not body:
+                    continue
+                from newhuman.app import App
+
+                self.say("  正在编辑…")
+                try:
+                    app = App(self.settings())
+                    reply = app.handle_text(
+                        f"(sys_edit,passwd-{pwd}) {body}",
+                        group_id=self.current,
+                        sender_id="console",
+                        source="cli",
+                    )
+                except Exception as e:  # noqa: BLE001
+                    self.say(f"  出错: {e}")
+                    self.pause()
+                    continue
+                self.head("编辑回复")
+                self.say(f"  {reply}")
+                self.pause()
+            else:
+                return
 
     def restart_services(self) -> None:
         if not Path("/etc/systemd/system/newhuman-web.service").exists():

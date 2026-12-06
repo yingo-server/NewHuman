@@ -1,11 +1,10 @@
 from __future__ import annotations
 
 from nonebot import on_message
-from nonebot.adapters.onebot.v11 import GroupMessageEvent, Message
+from nonebot.adapters.onebot.v11 import GroupMessageEvent
 from nonebot.plugin import PluginMetadata
 
 from newhuman.app import App
-from newhuman.protocols.v11 import V11Adapter
 from newhuman.settings import Settings
 
 __plugin_meta__ = PluginMetadata(
@@ -16,22 +15,19 @@ __plugin_meta__ = PluginMetadata(
 
 _settings = Settings.from_env()
 _app = App(_settings)
-_adapter = V11Adapter()
 matcher = on_message(priority=10, block=False)
 
 
 @matcher.handle()
 async def handle(event: GroupMessageEvent):
-    raw = {
-        "params": {
-            "group_id": event.group_id,
-            "user_id": event.user_id,
-            "message": event.get_plaintext(),
-        }
-    }
-    ge = _adapter.normalize(raw)
-    ge.mentioned_bot = "at" in event.get_message().extract_plain_text() or "at" in str(event.get_message())
-    result = _app.handle_event(ge)
-    if result and hasattr(result, "decision"):
-        reason = getattr(result, "reason", "")
-        print(f"[NewHuman] {result.decision.value} {reason or ''}")
+    text = event.get_plaintext().strip()
+    if not text:
+        return
+    # QQ is an untrusted source: router forces chat_mode and ignores control prefixes.
+    _app.handle_text(
+        text,
+        group_id=str(event.group_id),
+        sender_id=str(event.user_id),
+        metadata={"protocol": "v11", "mentioned_bot": event.is_tome()},
+        source="qq",
+    )

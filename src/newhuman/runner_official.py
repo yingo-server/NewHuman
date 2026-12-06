@@ -1,19 +1,15 @@
 from __future__ import annotations
 
-import asyncio
 import os
 
 import botpy
 from botpy.message import GroupMessage
 
 from newhuman.app import App
-from newhuman.protocols.official import OfficialAdapter
 from newhuman.settings import Settings
-from newhuman.domain.events import EventKind
 
 settings = Settings.from_env()
 app = App(settings)
-adapter = OfficialAdapter()
 
 intents = botpy.Intents(public_messages=True)
 
@@ -23,19 +19,27 @@ class NewHumanClient(botpy.Client):
         print("[NewHuman] official QQ bot ready")
 
     async def on_group_at_message_create(self, message: GroupMessage):
-        event = adapter.normalize(message)
-        if not event.group_id or not event.text:
+        text = (message.content or "").strip()
+        group_id = str(getattr(message, "group_openid", "") or "")
+        user_id = str(getattr(getattr(message, "author", None), "member_openid", "") or "")
+        if not group_id or not text:
             return
-        event.mentioned_bot = True
-        event.metadata["protocol"] = "official"
-        event.kind = EventKind.CHAT_MODE
-        result = app.handle_event(event)
-        final = None
-        if result is not None and hasattr(result, "decision"):
-            if getattr(result, "decision").value == "PASS":
-                final = getattr(result, "final_text", None)
-        if final:
-            await message.reply(content=final)
+
+        # QQ is an untrusted source: router forces chat_mode and ignores
+        # any control prefix such as (sys_edit,passwd-...).
+        result = app.handle_text(
+            text,
+            group_id=group_id,
+            sender_id=user_id,
+            metadata={"protocol": "official", "mentioned_bot": True},
+            source="qq",
+        )
+        if result is None:
+            return
+        if hasattr(result, "decision") and getattr(result, "decision").value == "PASS":
+            final = getattr(result, "final_text", None)
+            if final:
+                await message.reply(content=final)
 
 
 client = NewHumanClient(intents=intents)

@@ -9,6 +9,7 @@ dist/
 build/
 *.egg-info/
 *.pdf
+!start.pdf
 data/
 *.db
 *.sqlite
