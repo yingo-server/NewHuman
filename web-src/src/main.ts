@@ -4,6 +4,7 @@
 
 import { api } from "./api";
 import { LiveSocket } from "./cache";
+import { docsSeen, openDocs } from "./docmodal";
 import { $, delegate, esc, on } from "./dom";
 import { AppState, type Meta, type View } from "./state";
 import {
@@ -215,6 +216,37 @@ const TEMPLATES: Record<View, string> = {
     </section>`,
 };
 
+const EXPLAIN: Record<View, { title: string; body: string }> = {
+  overview: {
+    title: "概览",
+    body: "运行状态和累计消耗。下面那张清单会告诉你还差什么才能让机器人正常工作。",
+  },
+  groups: {
+    title: "群聊",
+    body: "只读。这里是群里真实发生过的对话。点开一条机器人消息，可以看到它原本想说什么、后处理改成了什么。",
+  },
+  edit: {
+    title: "编辑",
+    body: "EDIT 改人格：你说的话会写入这个群的人格设定。CHAT 演练：用当前人格模拟群聊看效果，不会发到 QQ。",
+  },
+  memos: {
+    title: "备忘",
+    body: "后处理发现某个问题下次还会犯时写在这里。你批准后它才进入人格，驳回则丢弃。",
+  },
+  security: {
+    title: "安全",
+    body: "被判定为注入的账号会进入黑名单。首次冻结 30 分钟并警告，再次触发长期锁定。",
+  },
+  bots: {
+    title: "机器人",
+    body: "登记多个 QQ 机器人。主动消息开关决定长回复能否分段发送，需要平台单独授权。",
+  },
+  settings: {
+    title: "设置",
+    body: "模型、提示词和运行参数。提示词可以直接改，改完下一次生成立即生效。",
+  },
+};
+
 const META: Record<View, () => Meta> = {
   overview: overviewMeta,
   groups: groupsMeta,
@@ -261,7 +293,13 @@ async function render(view: View, force = false): Promise<void> {
   });
 
   const host = $("views");
-  host.innerHTML = TEMPLATES[view];
+  const ex = EXPLAIN[view];
+  host.innerHTML = `
+    <div class="explain">
+      <div><b>${esc(ex.title)}</b>　${esc(ex.body)}</div>
+      <button class="btn ghost sm" id="explain-doc">说明</button>
+    </div>
+    ${TEMPLATES[view]}`;
 
   if (!bound) {
     bindGroups(state);
@@ -276,6 +314,9 @@ async function render(view: View, force = false): Promise<void> {
     );
     bindSettings(state);
     delegate($("views"), "[data-act]", (target) => void onAction(target.dataset.act ?? "", view));
+    $("views").addEventListener("click", (ev) => {
+      if ((ev.target as HTMLElement).closest("#explain-doc")) openDocs();
+    });
     delegate($("views"), "[data-gid]", (target) => {
       if (view !== "overview") return;
       state.group = target.dataset.gid ?? "";
@@ -308,6 +349,10 @@ export async function invalidate(prefix = ""): Promise<void> {
 }
 
 async function onAction(act: string, view: View): Promise<void> {
+  if (act === "docs") {
+    openDocs();
+    return;
+  }
   if (act === "refresh") {
     await invalidate();
     return;
@@ -383,6 +428,10 @@ async function boot(): Promise<void> {
 
   go(state.restore());
   connectLive();
+
+  if (!docsSeen()) {
+    window.setTimeout(() => openDocs({ firstRun: true }), 350);
+  }
 }
 
 /** WebSocket: the server pushes a notice when a group changes. */

@@ -857,6 +857,101 @@ p { margin: 0; }
 }
 .live.on { color: var(--ok); border-color: var(--ok-line); background: var(--ok-bg); }
 
+/* ---------- documentation modal ---------- */
+
+.doc {
+  width: min(94vw, 720px);
+  max-height: min(88vh, 760px);
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--line);
+  border-radius: var(--r-lg);
+  background: var(--surface);
+  box-shadow: var(--sh-3);
+  animation: dialog-in var(--dur-3) var(--ease-out) both;
+}
+.doc-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 20px 22px 12px;
+}
+.doc-head h2 { margin: 0; font-size: 17px; font-weight: 650; letter-spacing: -0.2px; }
+.doc-head p { margin: 4px 0 0; font-size: 12.5px; color: var(--text-3); }
+.doc-tabs { margin: 0 22px; align-self: flex-start; }
+.doc-body {
+  flex: 1;
+  overflow-y: auto;
+  padding: 6px 22px 4px;
+}
+.doc-sec { padding: 14px 0; border-top: 1px solid var(--line); }
+.doc-sec:first-child { border-top: 0; }
+.doc-sec h3 { margin: 0 0 8px; font-size: 13.5px; font-weight: 650; }
+.doc-sec p { margin: 0 0 8px; font-size: 13px; line-height: 1.75; color: var(--text-2); }
+.doc-sec pre {
+  margin: 6px 0 0;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-sm);
+  background: var(--surface-2);
+  font-family: var(--mono);
+  font-size: 12px;
+  line-height: 1.8;
+  white-space: pre-wrap;
+  overflow-x: auto;
+}
+.term { padding: 13px 0; border-top: 1px solid var(--line); }
+.term:first-child { border-top: 0; }
+.term-name { font-size: 13.5px; font-weight: 650; margin-bottom: 4px; }
+.term-body { font-size: 13px; line-height: 1.75; color: var(--text-2); }
+.term-detail {
+  margin-top: 6px;
+  padding-left: 11px;
+  border-left: 2px solid var(--line-2);
+  font-size: 12.5px;
+  line-height: 1.75;
+  color: var(--text-3);
+  white-space: pre-wrap;
+}
+.doc-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 14px 22px 18px;
+  border-top: 1px solid var(--line);
+}
+.check {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12.5px;
+  color: var(--text-3);
+  cursor: pointer;
+  user-select: none;
+}
+.check input { width: 15px; height: 15px; accent-color: var(--text); cursor: pointer; }
+
+/* ---------- per-view explainer ---------- */
+
+.explain {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 11px 14px;
+  margin-bottom: 14px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-md);
+  background: var(--surface-2);
+  font-size: 12.5px;
+  line-height: 1.7;
+  color: var(--text-2);
+}
+.explain b { color: var(--text); font-weight: 600; }
+.explain > div { flex: 1; min-width: 0; }
+.explain .btn { flex: none; }
+
 .kv { font-size: 12.5px; line-height: 2; color: var(--text-2); }
 .kv b { color: var(--text); font-weight: 600; }
 .mono { font-family: var(--mono); }

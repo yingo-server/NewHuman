@@ -42,7 +42,7 @@ async function loadPrompt(state: AppState, force = false): Promise<void> {
 }
 
 export function settingsActions(): string {
-  return "";
+  return `<button class="btn" data-act="docs">说明文档</button>`;
 }
 
 export function settingsMeta(): Meta {
