@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import datetime
 from typing import Any
 
 from newhuman.runtime.router import Router
@@ -10,7 +10,7 @@ def _fmt_ts(ts: int) -> str:
     if not ts:
         return "-"
     try:
-        return datetime.fromtimestamp(ts, tz=timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
+        return datetime.fromtimestamp(ts).strftime("%m-%d %H:%M")
     except Exception:
         return str(ts)
 
@@ -62,7 +62,7 @@ class WebAdmin:
         g = self.repository.group(group_id)
         decisions = list(reversed(g.get("post_decisions", [])))
         published = list(reversed(g.get("published", [])))
-        dialogue = list(reversed(g.get("main_dialogue", [])))
+        dialogue = list(g.get("main_dialogue", []))
         return {
             "group_id": group_id,
             "counts": {
@@ -70,6 +70,7 @@ class WebAdmin:
                 "chat_memory": len(g.get("chat_memory", [])),
                 "published": len(published),
                 "post_decisions": len(decisions),
+                "test_history": len(g.get("test_history", [])),
             },
             "main_dialogue": [
                 {
@@ -99,6 +100,23 @@ class WebAdmin:
                 }
                 for x in decisions[:200]
             ],
+            "test_history": [
+                {
+                    "ts": x.get("ts", 0),
+                    "time": _fmt_ts(x.get("ts", 0)),
+                    "user": x.get("user", ""),
+                    "input": x.get("input", ""),
+                    "draft": x.get("draft", ""),
+                    "thinking": x.get("thinking", ""),
+                    "model": x.get("model", ""),
+                    "candidate": x.get("candidate"),
+                    "decision": x.get("decision", ""),
+                    "category": x.get("category", ""),
+                    "final": x.get("final", ""),
+                    "reason": x.get("reason", ""),
+                }
+                for x in list(reversed(g.get("test_history", [])))[:120]
+            ],
             "security_states": [
                 {
                     "user_id": uid,
@@ -107,6 +125,48 @@ class WebAdmin:
                 for uid, state in g.get("security_states", {}).items()
             ],
         }
+
+    def get_post_prompt(self) -> dict[str, Any]:
+        from newhuman.prompts.templates import POST_SYSTEM
+        from newhuman.store.prompt_store import PromptStore
+
+        store = PromptStore(self.settings.prompt_dir)
+        current = store.get(PromptStore.DEFAULT_POST, POST_SYSTEM)
+        return {"text": current, "custom": store.path(PromptStore.DEFAULT_POST).exists()}
+
+    def set_post_prompt(self, text: str) -> dict[str, Any]:
+        from newhuman.store.prompt_store import PromptStore
+
+        if not text or not text.strip():
+            return {"ok": False, "error": "提示词不能为空"}
+        PromptStore(self.settings.prompt_dir).set(PromptStore.DEFAULT_POST, text)
+        return {"ok": True}
+
+    def reset_post_prompt(self) -> dict[str, Any]:
+        from newhuman.store.prompt_store import PromptStore
+
+        PromptStore(self.settings.prompt_dir).reset(PromptStore.DEFAULT_POST)
+        return {"ok": True}
+
+    def logs(
+        self,
+        group: str = "",
+        channel: str = "",
+        level: str = "",
+        q: str = "",
+        limit: int = 200,
+    ) -> dict[str, Any]:
+        from newhuman.logbus import LogBus, format_line
+
+        bus = LogBus(self.settings.log_dir)
+        recs = bus.read(group_id=group or None, channel=channel or None, limit=5000)
+        if level:
+            recs = [r for r in recs if str(r.get("level", "")).upper() == level.upper()]
+        if q:
+            needle = q.lower()
+            recs = [r for r in recs if needle in str(r.get("msg", "")).lower()]
+        recs = recs[-max(1, min(limit, 1000)):]
+        return {"lines": [format_line(r) for r in recs], "count": len(recs)}
 
     def unblock(self, group_id: str, user_id: str) -> bool:
         self.security.unblock(group_id, user_id)

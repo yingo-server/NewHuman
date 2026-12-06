@@ -13,7 +13,7 @@ _EFFORTS = {"off", "none", "minimal", "low", "medium", "high"}
 
 
 class OpenAIClient:
-    """OpenAI-compatible chat client with model fallback and reasoning control."""
+    """OpenAI-compatible client with model fallback, reasoning control and capture."""
 
     def __init__(self, settings: Settings):
         self.settings = settings
@@ -22,14 +22,18 @@ class OpenAIClient:
             api_key=settings.openai_api_key or "EMPTY",
         )
 
-    def chat(
+    def chat(self, model: str, system: str, user: str, temperature: float = 0.8, thinking: str = "off") -> str:
+        return self.chat_ex(model, system, user, temperature, thinking)["content"]
+
+    def chat_ex(
         self,
         model: str,
         system: str,
         user: str,
         temperature: float = 0.8,
         thinking: str = "off",
-    ) -> str:
+    ) -> dict:
+        """Return content plus the raw reasoning trace (for debugging only)."""
         chain = self._chain(model)
         last_error: Exception | None = None
         for name in chain:
@@ -45,23 +49,28 @@ class OpenAIClient:
                 )
                 msg = resp.choices[0].message
                 raw = (getattr(msg, "content", None) or "").strip()
+                reasoning = (
+                    getattr(msg, "reasoning_content", None)
+                    or getattr(msg, "reasoning", None)
+                    or ""
+                )
                 cleaned = strip_reasoning(raw)
                 if not cleaned:
-                    # Only reasoning came back; unusable, try the next model.
                     last_error = RuntimeError(f"empty content from {name}")
                     log.warning("model %s returned reasoning only", name)
                     continue
-                return cleaned
+                return {
+                    "content": cleaned,
+                    "reasoning": reasoning.strip(),
+                    "model": name,
+                }
             except Exception as e:  # noqa: BLE001 - fallback is the whole point
                 last_error = e
                 log.warning("model %s failed: %s", name, e)
         raise RuntimeError(f"all models failed: {chain}") from last_error
 
     def embed(self, text: str) -> list[float]:
-        resp = self.client.embeddings.create(
-            model=self.settings.embed_model,
-            input=text,
-        )
+        resp = self.client.embeddings.create(model=self.settings.embed_model, input=text)
         return list(resp.data[0].embedding)
 
     @staticmethod
@@ -70,18 +79,8 @@ class OpenAIClient:
         if effort not in _EFFORTS:
             effort = "off"
         if effort in {"off", "none"}:
-            return {
-                "extra_body": {
-                    "thinking": {"type": "disabled"},
-                    "reasoning_effort": "none",
-                }
-            }
-        return {
-            "extra_body": {
-                "thinking": {"type": "enabled"},
-                "reasoning_effort": effort,
-            }
-        }
+            return {"extra_body": {"thinking": {"type": "disabled"}, "reasoning_effort": "none"}}
+        return {"extra_body": {"thinking": {"type": "enabled"}, "reasoning_effort": effort}}
 
     def _chain(self, model: str) -> list[str]:
         ordered: list[str] = [model]

@@ -124,7 +124,8 @@ class LogBus:
 
 def format_line(rec: dict) -> str:
     chan = CHANNEL_LABEL.get(rec.get("channel", "system"), "SYS ")
-    grp = rec.get("group", "-")
+    grp_raw = str(rec.get("group", "-"))
+    grp = grp_raw if len(grp_raw) <= 14 else grp_raw[:8] + "…"
     lvl = rec.get("level", "INFO")
     msg = rec.get("msg", "")
     extras = {
@@ -134,5 +135,11 @@ def format_line(rec: dict) -> str:
     }
     tail = ""
     if extras:
-        tail = "  " + " ".join(f"{k}={v}" for k, v in extras.items())
+        parts = []
+        for k, v in extras.items():
+            sv = str(v)
+            if len(sv) > 42:
+                sv = sv[:39] + "…"
+            parts.append(f"{k}={sv}")
+        tail = "  " + " ".join(parts)
     return f"{rec.get('ts', '--:--:--')} [{chan}] {grp:<14} {lvl:<5} {msg}{tail}"

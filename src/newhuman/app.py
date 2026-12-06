@@ -16,6 +16,7 @@ from newhuman.runtime.registry import RuntimeRegistry
 from newhuman.runtime.router import TRUSTED_SOURCES, Router
 from newhuman.security.manager import SecurityManager, SecurityPolicy
 from newhuman.settings import Settings
+from newhuman.store.prompt_store import PromptStore
 from newhuman.store.repositories.repository import Repository
 
 
@@ -42,7 +43,7 @@ class App:
         repo = self.repository
         own = OwnFinalMemory(repo)
         corrections = CorrectionMemory(repo)
-        retriever = Retriever(own, corrections, self.short)
+        retriever = Retriever(own, corrections, repo)
         sender = self.sender
         if sender is None:
             from newhuman.protocols.print_sender import PrintSender
@@ -53,12 +54,11 @@ class App:
             repository=repo,
             simulator=Simulator(self.client, self.settings),
             extractor=Extractor(),
-            post_gate=PostGate(self.client, self.settings),
+            post_gate=PostGate(self.client, self.settings, PromptStore(self.settings.prompt_dir)),
             publisher=Publisher(sender, repo, own),
             retriever=retriever,
             context_assembler=ContextAssembler(),
             state_derivator=StateDerivator(),
-            short_memory=self.short,
             security=self.security,
             logs=self.logs,
         )

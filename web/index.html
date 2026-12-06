@@ -129,6 +129,43 @@
   .sendrow{display:flex;gap:8px;margin-top:12px;align-items:center}
   .sendrow input{flex:1;min-width:0}
 
+  /* ---------------- dialogue bubbles ---------------- */
+  .bubble{max-width:86%;border:1px solid var(--line-soft);border-radius:14px;padding:10px 13px;margin-bottom:8px;
+    background:#fff;transition:border-color .15s var(--ease)}
+  .bubble .meta{font-size:11px;color:#9aa0a8;margin-bottom:5px}
+  .bubble .text{font-size:13.5px;line-height:1.75;white-space:pre-wrap;word-break:break-word}
+  .bubble.op{background:#f7f8fa;border-color:#eceef1;margin-left:auto}
+  .bubble.op .meta{text-align:right}
+  .bubble.sys{border-style:dashed;background:#fffdf7;border-color:#efe5cd}
+  .bubble.sys .text{color:#7a6534}
+  .thread{display:flex;flex-direction:column}
+  .thread .bubble:last-child{margin-bottom:0}
+
+  details.think{margin-top:9px;border-top:1px dashed var(--line);padding-top:8px}
+  details.think summary{cursor:pointer;font-size:11.5px;color:#9aa0a8;list-style:none;
+    display:flex;align-items:center;gap:6px;user-select:none}
+  details.think summary::-webkit-details-marker{display:none}
+  details.think summary::before{content:"▸";transition:transform .15s var(--ease);display:inline-block}
+  details.think[open] summary::before{transform:rotate(90deg)}
+  details.think summary:hover{color:var(--muted)}
+  details.think pre{margin:8px 0 0;font-family:var(--mono);font-size:11.5px;line-height:1.7;
+    color:#5b6068;background:#fafafa;border-radius:8px;padding:10px;max-height:260px;overflow:auto;
+    white-space:pre-wrap;word-break:break-word}
+
+  /* ---------------- logs ---------------- */
+  .logtools{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:14px}
+  .logtools select,.logtools input{height:36px;font-size:13px}
+  .logtools .grow{flex:1;min-width:160px}
+  .switch{display:inline-flex;align-items:center;gap:6px;font-size:12.5px;color:var(--muted);cursor:pointer;user-select:none}
+  .switch input{width:15px;height:15px;accent-color:#0f1115;cursor:pointer}
+  .logbox{font-family:var(--mono);font-size:12px;line-height:1.8;background:#fafafa;
+    border:1px solid var(--line-soft);border-radius:10px;padding:10px 12px;
+    max-height:62vh;overflow:auto}
+  .logline{padding:1px 4px;border-radius:4px;white-space:pre-wrap;word-break:break-word;color:#3c4043}
+  .logline.warn{color:#8a5a1f;background:#fdf8ee}
+  .logline.error{color:#8f3232;background:#fbf1f1}
+  .logline .ch{color:#9aa0a8}
+
   /* ---------------- modal ---------------- */
   .overlay{position:fixed;inset:0;background:rgba(15,17,21,.36);z-index:50;
     display:flex;align-items:center;justify-content:center;padding:20px;
@@ -190,6 +227,16 @@
     #toasts{left:16px;right:16px;bottom:16px}
     .toast{max-width:none}
   }
+  @media (max-width:900px){
+    .sidebar{position:sticky;top:0;z-index:30;background:rgba(250,250,250,.96);backdrop-filter:saturate(180%) blur(8px)}
+    .bubble{max-width:100%}
+    .logtools select,.logtools input{flex:1 1 100%;height:40px;width:100%}
+    .logtools .btn{width:100%}
+    .logbox{font-size:11px;line-height:1.75;max-height:58vh}
+    .navbtn{padding:9px 13px}
+    .actions .btn{height:38px}
+    .bubble .text{font-size:13px}
+  }
   @media (max-width:520px){
     .grid4{grid-template-columns:1fr}
     .btn{padding:0 14px;font-size:13.5px}
@@ -214,10 +261,12 @@
       <button class="navbtn" data-view="published">已发布</button>
       <button class="navbtn" data-view="audit">后处理审计</button>
       <button class="navbtn" data-view="security">安全</button>
+      <button class="navbtn" data-view="logs">日志</button>
     </nav>
     <div class="navlabel">操作</div>
     <nav>
       <button class="navbtn" data-view="simulate">测试 / 编辑</button>
+      <button class="navbtn" data-view="settings">设置</button>
     </nav>
     <div class="sidefoot">
       本地优先<br>
@@ -261,9 +310,13 @@
     </section>
 
     <section id="view-dialogue" class="view">
+      <div class="card" style="margin-bottom:14px">
+        <h2>人格工作区</h2>
+        <div id="dialogueList"></div>
+      </div>
       <div class="card">
-        <h2>主对话</h2>
-        <div id="dialogueList" class="list"></div>
+        <h2>测试记录</h2>
+        <div id="testList" class="list"></div>
       </div>
     </section>
 
@@ -293,6 +346,53 @@
       <div class="card">
         <h2>账号状态</h2>
         <div id="securityList" class="list"></div>
+      </div>
+    </section>
+
+    <section id="view-logs" class="view">
+      <div class="card">
+        <h2>日志</h2>
+        <div class="logtools">
+          <select id="logGroup">
+            <option value="">全部群</option>
+          </select>
+          <select id="logChannel">
+            <option value="">全部频道</option>
+            <option value="chat">chat</option>
+            <option value="main">main</option>
+            <option value="post">post</option>
+            <option value="publish">publish</option>
+            <option value="security">security</option>
+            <option value="llm">llm</option>
+            <option value="system">system</option>
+          </select>
+          <select id="logLevel">
+            <option value="">全部级别</option>
+            <option value="INFO">INFO</option>
+            <option value="WARN">WARN</option>
+            <option value="ERROR">ERROR</option>
+          </select>
+          <input id="logSearch" class="grow" placeholder="搜索关键字">
+          <label class="switch"><input type="checkbox" id="logAuto"> 自动刷新</label>
+          <button class="btn" id="logRefresh" onclick="loadLogs(true)">刷新</button>
+        </div>
+        <div class="logbox" id="logOut"><div class="empty">加载中…</div></div>
+      </div>
+    </section>
+
+    <section id="view-settings" class="view">
+      <div class="card">
+        <h2>后处理提示词</h2>
+        <p class="hint" style="margin-top:0;margin-bottom:12px">
+          这是后处理审查用的静态系统提示词。保存后下一次发布立即生效，不需要重启。
+          留空或点「恢复默认」回到内置版本。
+        </p>
+        <textarea id="postPrompt" style="min-height:340px;font-family:var(--mono);font-size:12.5px;line-height:1.7"></textarea>
+        <div class="sendrow" style="justify-content:flex-end">
+          <button class="btn" id="promptReset" onclick="resetPrompt()">恢复默认</button>
+          <button class="btn primary" id="promptSave" onclick="savePrompt()">保存</button>
+        </div>
+        <p class="hint" id="promptState"></p>
       </div>
     </section>
 
@@ -352,6 +452,8 @@ const TITLES = {
   published:["已发布","只有这里出现的文本才会进入长期记忆"],
   audit:["后处理审计","每条候选的 PASS / REFUSE 与原因"],
   security:["安全","注入处置与账号过滤状态"],
+  logs:["日志","按群 / 频道 / 级别筛选，可自动刷新"],
+  settings:["设置","后处理提示词：静态文本，保存后立即生效"],
   simulate:["测试 / 编辑","CHAT 测试人格，EDIT 修改人格"],
 };
 let state = {overview:null, group:null, current:"", mode:"chat", view:"overview", busy:false};
@@ -385,6 +487,8 @@ function navigate(view, remember){
   document.getElementById("subline").textContent = s;
   if(remember !== false) sessionStorage.setItem("nh.view", view);
   updateCrumb();
+  if(view === "logs") loadLogs();
+  if(view === "settings") loadPrompt();
 }
 document.querySelectorAll(".navbtn").forEach(b=>b.onclick=()=>navigate(b.dataset.view));
 
@@ -453,6 +557,13 @@ async function loadAll(retry){
     : '<option value="">（暂无群）</option>';
   state.current = groups.includes(old) ? old : (groups[0] || "");
   sel.value = state.current;
+  const lg = document.getElementById("logGroup");
+  if(lg){
+    const keep = lg.value;
+    lg.innerHTML = '<option value="">全部群</option>' +
+      groups.map(g=>`<option value="${g}">${g}</option>`).join("");
+    lg.value = groups.includes(keep) ? keep : "";
+  }
   renderOverview();
   if(state.current) await loadGroup(state.current, true);
   else { state.group = null; renderGroup(); }
@@ -519,16 +630,35 @@ function renderGroup(){
     return;
   }
   const hist = g.main_dialogue||[];
-  set("dialogueList", hist.length ? hist.map(x=>`
-    <div class="row">
-      <div class="meta">${x.role} · ${x.time}</div>
-      <pre>${escapeHtml(x.text)}</pre>
-    </div>`).join("") : `
+  set("dialogueList", hist.length ? `<div class="thread">` + hist.map(x=>{
+    const role = x.role === "operator" ? "你" : (x.role === "assistant" ? "AI" : "系统");
+    const cls = x.role === "operator" ? "op" : (x.role === "system" ? "sys" : "");
+    return `<div class="bubble ${cls}"><div class="meta">${role} · ${x.time}</div><div class="text">${escapeHtml(x.text)}</div></div>`;
+  }).join("") + `</div>` : `
     <div class="onboard">
       <b>这个群还没有人格</b>
       <span>人格就是主对话本身。用 EDIT 说第一句话，比如「这个群的人爱抬杠，说话短一点、别当客服」。</span>
       <button class="btn primary" onclick="startPersona()">开始建立人格</button>
     </div>`);
+
+  const tests = g.test_history||[];
+  set("testList", tests.length ? tests.map(t=>{
+    const tag = t.decision === "PASS" ? "pass" : (t.decision === "SILENT" ? "" : "refuse");
+    const label = t.decision === "SILENT" ? "沉默" : t.decision;
+    const think = t.thinking ? `<details class="think"><summary>思考过程</summary><pre>${escapeHtml(t.thinking)}</pre></details>` : "";
+    return `<div class="row">
+      <div class="meta">
+        <span class="tag ${tag}">${escapeHtml(label)}</span>
+        ${t.category?`<span>${escapeHtml(t.category)}</span>`:""}
+        <span>${t.time}</span>
+        ${t.model?`<span style="color:#9aa0a8">${escapeHtml(t.model)}</span>`:""}
+      </div>
+      <pre>${escapeHtml(t.input||"")}</pre>
+      <pre style="margin-top:6px;color:#0f1115">${escapeHtml(t.final||t.candidate||t.draft||"")}</pre>
+      ${t.reason?`<div class="hint" style="margin-top:6px">${escapeHtml(t.reason)}</div>`:""}
+      ${think}
+    </div>`;
+  }).join("") : '<div class="empty">还没有测试记录。去「测试 / 编辑」用 CHAT 发一条。</div>');
 
   set("publishedList", (g.published||[]).map(x=>`
     <div class="row"><div class="meta">${x.time}</div><pre>${escapeHtml(x.text)}</pre></div>`
@@ -641,13 +771,14 @@ async function sendTurn(){
     const res = d.result || {};
     const decisionEl = document.getElementById("decision");
     const logEl = document.getElementById("postLog");
+    let dec = "";
     if(state.mode === "edit"){
       decisionEl.innerHTML =
         `<span class="tag">人格已更新</span>
          <div style="margin-top:10px;color:var(--text);white-space:pre-wrap">${escapeHtml(typeof res === "string" ? res : JSON.stringify(res))}</div>`;
       logEl.textContent = "（编辑模式不经过后处理发布）";
     } else {
-      const dec = res.decision || "";
+      dec = res.decision || "";
       const kind = res.category ? `　${res.category}` : "";
       decisionEl.innerHTML =
         `<span class="tag ${dec==="PASS"?"pass":"refuse"}">${escapeHtml(dec)}</span>${escapeHtml(kind)}
@@ -667,8 +798,87 @@ async function sendTurn(){
   }
 }
 
+/* ---------------- logs ---------------- */
+let logTimer = null;
+async function loadLogs(force){
+  const g = document.getElementById("logGroup")?.value || "";
+  const ch = document.getElementById("logChannel")?.value || "";
+  const lv = document.getElementById("logLevel")?.value || "";
+  const q = document.getElementById("logSearch")?.value.trim() || "";
+  const out = document.getElementById("logOut");
+  if(!out) return;
+  const qs = new URLSearchParams({group:g, channel:ch, level:lv, q, limit:"300"});
+  try{
+    const r = await fetch("/api/logs?" + qs.toString(), {cache:"no-store"});
+    const d = await r.json();
+    if(!d.lines || !d.lines.length){ out.innerHTML = '<div class="empty">没有匹配的日志。</div>'; return; }
+    out.innerHTML = d.lines.map(line=>{
+      const cls = /\bERROR\b/.test(line) ? "error" : (/\bWARN\b/.test(line) ? "warn" : "");
+      return `<div class="logline ${cls}">${escapeHtml(line)}</div>`;
+    }).join("");
+    if(force) out.scrollTop = out.scrollHeight;
+  }catch(e){
+    out.innerHTML = `<div class="empty">读取失败：${escapeHtml(e.message)}</div>`;
+  }
+}
+function setupLogAuto(){
+  const cb = document.getElementById("logAuto");
+  if(!cb) return;
+  cb.onchange = ()=>{
+    if(logTimer){ clearInterval(logTimer); logTimer = null; }
+    if(cb.checked) logTimer = setInterval(()=>loadLogs(false), 3000);
+  };
+}
+["logGroup","logChannel","logLevel"].forEach(id=>{
+  const el = document.getElementById(id);
+  if(el) el.onchange = ()=>loadLogs(true);
+});
+const ls = document.getElementById("logSearch");
+if(ls) ls.addEventListener("keydown", e=>{ if(e.key === "Enter") loadLogs(true); });
+
+/* ---------------- settings ---------------- */
+async function loadPrompt(){
+  const ta = document.getElementById("postPrompt");
+  if(!ta) return;
+  try{
+    const d = await (await fetch("/api/prompt/post", {cache:"no-store"})).json();
+    ta.value = d.text || "";
+    document.getElementById("promptState").textContent = d.custom ? "当前：自定义版本" : "当前：内置默认版本";
+  }catch(e){
+    document.getElementById("promptState").textContent = "读取失败：" + e.message;
+  }
+}
+async function savePrompt(){
+  const btn = document.getElementById("promptSave");
+  const text = document.getElementById("postPrompt").value;
+  busy(btn, true, "保存");
+  try{
+    const r = await fetch("/api/prompt/post?text=" + encodeURIComponent(text), {method:"POST"});
+    const d = await r.json();
+    if(!d.ok){ toast(d.error || "保存失败", true); return; }
+    toast("提示词已保存");
+    document.getElementById("promptState").textContent = "当前：自定义版本";
+  }catch(e){
+    toast("保存失败：" + e.message, true);
+  }finally{
+    busy(btn, false, "保存");
+  }
+}
+async function resetPrompt(){
+  const btn = document.getElementById("promptReset");
+  busy(btn, true, "恢复");
+  try{
+    await fetch("/api/prompt/post/reset", {method:"POST"});
+    await loadPrompt();
+    toast("已恢复默认提示词");
+  }finally{
+    busy(btn, false, "恢复");
+  }
+}
+
 /* ---------------- boot ---------------- */
 setMode("chat");
+setupLogAuto();
 navigate(sessionStorage.getItem("nh.view") || "overview", false);
 loadAll().catch(()=>{});
 </script>

@@ -12,8 +12,8 @@ class Simulator:
         self.client = client
         self.settings = settings
 
-    def generate(self, context: str) -> str:
-        return self.client.chat(
+    def generate(self, context: str) -> dict:
+        return self.client.chat_ex(
             model=self.settings.main_model,
             system=MAIN_SYSTEM,
             user=context,

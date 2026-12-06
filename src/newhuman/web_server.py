@@ -43,6 +43,26 @@ def create_group(group_id: str):
     return admin.create_group(group_id)
 
 
+@app.get("/api/prompt/post")
+def get_post_prompt():
+    return admin.get_post_prompt()
+
+
+@app.post("/api/prompt/post")
+def set_post_prompt(text: str = ""):
+    return admin.set_post_prompt(text)
+
+
+@app.post("/api/prompt/post/reset")
+def reset_post_prompt():
+    return admin.reset_post_prompt()
+
+
+@app.get("/api/logs")
+def logs(group: str = "", channel: str = "", level: str = "", q: str = "", limit: int = 200):
+    return admin.logs(group=group, channel=channel, level=level, q=q, limit=limit)
+
+
 @app.get("/")
 def index():
     return FileResponse("web/index.html")

@@ -158,6 +158,22 @@ class JsonStore:
     def active_corrections(self, group_id: str) -> list[str]:
         return [c["text"] for c in self.group(group_id).get("corrections", []) if c.get("active")]
 
+    def recent_chat(self, group_id: str, limit: int = 12) -> list[str]:
+        """Persisted group chat context, survives restarts."""
+        items = self.group(group_id).get("chat_memory", [])
+        return [f"{x.get('sender_id','')}: {x.get('text','')}" for x in items[-limit:]]
+
+    def append_test_turn(self, group_id: str, payload: dict) -> None:
+        with self._lock:
+            data = self._read()
+            g = data.setdefault("groups", {}).setdefault(group_id, {})
+            g.setdefault("test_history", []).append(payload)
+            self._trim(g, "test_history", 200)
+            self._write(data)
+
+    def test_history(self, group_id: str, limit: int = 50) -> list[dict]:
+        return self.group(group_id).get("test_history", [])[-limit:]
+
     def recent_published(self, group_id: str, limit: int = 10) -> list[str]:
         items = self.group(group_id).get("published", [])
         return [x["text"] for x in reversed(items[-limit:])]
