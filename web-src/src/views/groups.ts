@@ -19,11 +19,14 @@ function renderRecord(rec: MessageRecord, index: number, prev: MessageRecord | n
     : "";
 
   if (rec.dir === "in") {
-    const id = (rec.sender_id ?? "").slice(-4);
+    const tail = (rec.sender_id ?? "").slice(-4);
+    const name = rec.sender_name || rec.sender_id || "unknown";
+    // the name often *is* the id tail when QQ gives no nickname; do not repeat it
+    const showTail = tail && !name.includes(tail);
     return `${day}<div class="msg" data-idx="${index}">
       <div class="msg-who">
-        <b>${esc(rec.sender_name || rec.sender_id)}</b>
-        <span class="msg-id">${esc(id)}</span>
+        <b>${esc(name)}</b>
+        ${showTail ? `<span class="msg-id">${esc(tail)}</span>` : ""}
         ${rec.rate_limited ? `<span class="tag">限流</span>` : ""}
       </div>
       <div class="msg-text">${esc(plain(rec.raw_text))}</div>

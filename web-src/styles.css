@@ -521,7 +521,8 @@ p { margin: 0; }
 .msg-who { display: flex; align-items: baseline; gap: 6px; margin-bottom: 3px; font-size: 11px; color: var(--text-3); }
 .msg-who b { color: var(--text-2); font-weight: 600; }
 .msg-id { font-family: var(--mono); font-size: 10px; color: var(--text-3); opacity: 0.8; }
-.msg-text { font-size: 13.5px; line-height: 1.65; white-space: pre-wrap; word-break: break-word; }
+.msg-text {
+  overflow-wrap: anywhere; font-size: 13.5px; line-height: 1.65; white-space: pre-wrap; word-break: break-word; }
 
 .msg.out {
   align-self: flex-end;
@@ -535,7 +536,8 @@ p { margin: 0; }
   background: var(--danger-bg);
   border-color: var(--danger-line);
 }
-.msg.refused .msg-text { color: var(--danger); }
+.msg.refused .msg-text {
+  overflow-wrap: anywhere; color: var(--danger); }
 
 .tag {
   display: inline-flex;
@@ -1040,11 +1042,18 @@ p { margin: 0; }
   .stat-v { font-size: 21px; }
   .row { padding: 10px 0; }
   .chat { grid-template-columns: 1fr; }
-  .glist { display: flex; overflow-x: auto; scrollbar-width: none; }
-  .glist::-webkit-scrollbar { display: none; }
-  .glist .row { flex: none; white-space: nowrap; border-top: 0; border-right: 1px solid var(--line); }
+  /* group list: one full-width row, long IDs must not widen the page */
+  .glist { display: block; overflow-x: hidden; }
+  .glist .row { border-top: 1px solid var(--line); }
+  .glist .row:first-child { border-top: 0; }
   .glist .row-side { display: none; }
+  .glist .row-name {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
   .msg { max-width: 92%; }
+  .msg-name { word-break: break-all; }
   .split { grid-template-columns: 1fr; }
 }
 
