@@ -26,7 +26,7 @@ from botpy.message import GroupMessage
 
 from newhuman.app import App
 from newhuman.settings import Settings
-from newhuman.store.repo import load_bots, safe, upsert_bot
+from newhuman.store.repo import load_bots, read_bot_secret, safe, upsert_bot
 
 # A msg_id is valid for a short window and allows a limited number of replies.
 PASSIVE_TTL_SECONDS = 300
@@ -138,7 +138,7 @@ def main() -> None:
     if len(bots) == 1:
         b = bots[0]
         BotRunner(b, intents=intents).run(
-            appid=b["app_id"], secret=os.getenv(b.get("secret_env", "QQ_APP_SECRET"), "")
+            appid=b["app_id"], secret=read_bot_secret(settings.data_root, b)
         )
         return
     # Several bots in one process: run each client on its own task.
@@ -151,7 +151,7 @@ def main() -> None:
             tasks.append(
                 client.start(
                     appid=b["app_id"],
-                    secret=os.getenv(b.get("secret_env", "QQ_APP_SECRET"), ""),
+                    secret=read_bot_secret(settings.data_root, b),
                 )
             )
         await asyncio.gather(*tasks)

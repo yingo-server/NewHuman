@@ -214,7 +214,9 @@ def crashes():
             out[unit] = {"crashes": 0, "starts": 0}
             continue
         starts = len(re.findall(r"Started NewHuman", raw))
-        failed = len(re.findall(r"Failed with result|status=[0-9]+/", raw))
+        # one line per crash: "Failed with result 'exit-code'." — counting
+        # status= as well would double every event.
+        failed = len(re.findall(r"Failed with result", raw))
         out[unit] = {"crashes": failed, "starts": starts}
     return out
 
@@ -232,7 +234,13 @@ async def bot_test(bot_id: str, request: Request):
 
     app_id = (body.get("app_id") or bot.get("app_id") or "").strip()
     secret_env = (body.get("secret_env") or bot.get("secret_env") or "QQ_APP_SECRET").strip()
-    secret = body.get("app_secret") or os.environ.get(secret_env, "")
+    from newhuman.store.repo import read_bot_secret
+
+    secret = (
+        (body.get("app_secret") or "").strip()
+        or read_bot_secret(settings.data_root, bot)
+        or os.environ.get(secret_env, "")
+    )
     if not app_id or not secret:
         return {"ok": False, "error": f"缺少 app_id 或环境变量 {secret_env}"}
 
@@ -336,6 +344,12 @@ async def bot_upsert(request: Request):
         "active_message": bool(body.get("active_message")),
         "enabled": bool(body.get("enabled", True)),
     }
+    from newhuman.store.repo import write_bot_secret
+
+    secret = (body.get("app_secret") or "").strip()
+    if secret:
+        write_bot_secret(settings.data_root, bot_id, secret)
+        bot["has_secret"] = True
     upsert_bot(settings.data_root, bot)
     return {"ok": True, "bot": bot}
 

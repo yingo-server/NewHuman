@@ -493,6 +493,40 @@ def save_bots(root: str, bots: list[dict]) -> None:
     write_json(bots_path(root), {"schema": 1, "bots": bots, "updated_at": now_ts()})
 
 
+def bot_env_path(root: str, bot_id: str) -> Path:
+    return Path(root) / "bots" / f"{safe(bot_id)}.env"
+
+
+def write_bot_secret(root: str, bot_id: str, app_secret: str) -> None:
+    """Store one bot's secret in its own 0600 file, never in bots.json."""
+    path = bot_env_path(root, bot_id)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(f"QQ_APP_SECRET={app_secret.strip()}\n", encoding="utf-8")
+    try:
+        path.chmod(0o600)
+    except OSError:
+        pass
+
+
+def read_bot_secret(root: str, bot: dict) -> str:
+    """Secret resolution order: bot file, then its env var, then the shared one."""
+    import os
+
+    path = bot_env_path(root, bot["id"])
+    if path.is_file():
+        for line in path.read_text(encoding="utf-8").splitlines():
+            if line.startswith("QQ_APP_SECRET="):
+                value = line.split("=", 1)[1].strip()
+                if value:
+                    return value
+    for key in (bot.get("secret_env"), "QQ_APP_SECRET"):
+        if key:
+            value = os.getenv(key, "")
+            if value:
+                return value
+    return ""
+
+
 def upsert_bot(root: str, bot: dict) -> list[dict]:
     bots = load_bots(root)
     for i, existing in enumerate(bots):
