@@ -15,11 +15,11 @@ COPYRIGHT = "Copyright (c) 2026 NewHuman. All rights reserved."
 LICENSE_ID = "AGPL-3.0-or-later"
 LICENSE_NAME = "GNU Affero General Public License v3.0 or later"
 
-# Short lines used by /help and the UI footer.
+# Lines returned by /help and shown in the UI footer.
 HELP_HEADER = [
     VERSION_DISPLAY,
-    "Episodic Persona Runtime for Group Chats",
-    f"Author: {AUTHOR}",
-    COPYRIGHT,
-    f"License: {LICENSE_ID} (dual-licensed; see LICENSE-COMMERCIAL.md)",
+    "episodic persona runtime for group chat",
+    f"author    {AUTHOR}",
+    f"license   {LICENSE_ID}",
+    f"          dual-licensed; see LICENSE and LICENSE-COMMERCIAL.md",
 ]

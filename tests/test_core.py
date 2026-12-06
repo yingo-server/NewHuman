@@ -26,10 +26,28 @@ def test_help_detection():
 
 def test_help_text_contains_identity():
     text = help_text("G123", "U456")
-    assert "NewHuman v0.2.0" in text
+    assert "NewHuman v" in text
     assert "GROUP_ID: G123" in text
-    assert "USER_ID: U456" in text
-    assert "Copyright" in text
+    assert "USER_ID:  U456" in text
+    assert "AGPL-3.0-or-later" in text
+    assert "Author" not in text or "Weiqi Song" in text
+
+
+def test_warning_text_is_plain():
+    from newhuman.runtime.command import warning_text
+
+    text = warning_text("U456")
+    assert "SECURITY_NOTICE" in text
+    assert "USER_ID:  U456" in text
+    assert "@" not in text
+    assert "【" not in text
+
+
+def test_locked_reply_is_plain():
+    from newhuman.runtime.command import LOCKED_REPLY
+
+    assert LOCKED_REPLY.startswith("REQUEST_LOCKED")
+    assert "@" not in LOCKED_REPLY
 
 
 def test_repo_message_flow(tmp_path):

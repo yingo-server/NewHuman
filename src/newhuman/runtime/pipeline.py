@@ -222,7 +222,7 @@ class Pipeline:
                                            "note": result.reason})
         import asyncio
 
-        asyncio.create_task(self.send(gid, warning_text(f"@{sender}")))
+        asyncio.create_task(self.send(gid, warning_text(sender)))
 
     def locked_reply_needed(self, gid: str, sender: str) -> bool:
         return self.repo.filtered_until(gid, sender) > time.time()

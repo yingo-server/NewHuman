@@ -14,7 +14,6 @@ class Settings(BaseModel):
     main_model: str = "gpt-4o-mini"
     post_model: str = "gpt-4o-mini"
     edit_model: str = "gpt-4o-mini"
-    embed_model: str = "text-embedding-3-small"
 
     model_fallbacks: str = ""
     thinking_main: str = "off"

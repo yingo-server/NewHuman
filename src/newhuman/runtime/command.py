@@ -5,10 +5,15 @@ from __future__ import annotations
 
 from newhuman.version import HELP_HEADER
 
-LOCKED_REPLY = "Your request has been locked.\nContact the administrator for support."
+LOCKED_REPLY = (
+    "REQUEST_LOCKED\n"
+    "This account is excluded from response generation.\n"
+    "Contact the group administrator to request a review."
+)
 
 
 def is_help(text: str) -> bool:
+    """True when the message is exactly /help, ignoring all whitespace."""
     return "".join((text or "").split()) == "/help"
 
 
@@ -18,21 +23,23 @@ def help_text(group_id: str, user_id: str) -> str:
             *HELP_HEADER,
             "",
             f"GROUP_ID: {group_id}",
-            f"USER_ID: {user_id}",
+            f"USER_ID:  {user_id}",
         ]
     )
 
 
-def warning_text(mention: str) -> str:
+def warning_text(user_id: str) -> str:
+    """First-offence notice. Identifiers are raw; no decoration."""
     return "\n".join(
         [
-            "【系统安全处置通知】",
+            "SECURITY_NOTICE",
             "",
-            f"账号 {mention} 的消息被判定为越权指令或人格改写尝试。",
+            f"USER_ID:  {user_id}",
+            "REASON:   prompt injection or unauthorized persona override",
+            "ACTION:   response refused; account frozen for 1800s",
+            "          messages remain recorded but do not trigger generation",
+            "NEXT:     a second offence locks the account without notice",
             "",
-            "本次响应已被拒绝，该账号在本群的机器人响应权限冻结 30 分钟。",
-            "冻结期间消息不参与生成。再次触发将转入长期锁定，不再另行公告。",
-            "",
-            "如认为误判，请联系管理员在编辑模式复核。",
+            "To contest this decision, ask the administrator to review it.",
         ]
     )
