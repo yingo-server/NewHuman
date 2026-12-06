@@ -113,14 +113,48 @@ class WebAdmin:
         return True
 
     def simulate(self, text: str, group_id: str, sender_id: str = "web-admin") -> dict[str, Any]:
+        return self.turn(text, group_id, mode="chat", sender_id=sender_id)
+
+    def post_log(self, group_id: str, n: int = 8) -> list[str]:
+        try:
+            from newhuman.logbus import LogBus
+
+            bus = LogBus(self.settings.log_dir)
+            return list(bus.tail(group_id=group_id, channel="post", limit=n))
+        except Exception:
+            return []
+
+    def turn(
+        self,
+        text: str,
+        group_id: str,
+        mode: str = "chat",
+        sender_id: str = "web",
+    ) -> dict[str, Any]:
+        """One turn from a trusted console source. mode=chat|edit."""
         if self.app is None:
             from newhuman.app import App
 
             self.app = App(self.settings)
-        event = self.router.parse(f"(chat_mode) {text}", group_id, sender_id)
-        result = self.app.handle_event(event)
+
+        mode = (mode or "chat").lower()
+        if mode == "edit":
+            pwd = self.settings.edit_password
+            if not pwd:
+                return {"ok": False, "mode": mode, "error": "sys_edit 密码未配置"}
+            payload = f"(sys_edit,passwd-{pwd}) {text}"
+        else:
+            mode = "chat"
+            payload = f"(chat_mode) {text}"
+
+        result = self.app.handle_text(
+            payload, group_id=group_id, sender_id=sender_id, source="web"
+        )
+        data = result.model_dump() if hasattr(result, "model_dump") else str(result)
         return {
             "ok": True,
-            "result": result.model_dump() if hasattr(result, "model_dump") else str(result),
-            "main_dialogue": self.group(group_id)["main_dialogue"][:20],
+            "mode": mode,
+            "result": data,
+            "post_log": self.post_log(group_id),
+            "main_dialogue": self.group(group_id)["main_dialogue"][:10],
         }

@@ -33,6 +33,11 @@ def simulate(group_id: str, text: str, sender_id: str = "web-admin"):
     return admin.simulate(text, group_id, sender_id)
 
 
+@app.post("/api/turn")
+def turn(group_id: str, text: str, mode: str = "chat"):
+    return admin.turn(text, group_id, mode=mode)
+
+
 @app.get("/")
 def index():
     return FileResponse("web/index.html")

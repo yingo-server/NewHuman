@@ -29,7 +29,7 @@
       <button data-view="published" class="navbtn w-full text-left px-3 py-2 rounded-lg hover:bg-slate-900">Published</button>
       <button data-view="audit" class="navbtn w-full text-left px-3 py-2 rounded-lg hover:bg-slate-900">Post Audit</button>
       <button data-view="security" class="navbtn w-full text-left px-3 py-2 rounded-lg hover:bg-slate-900">Security</button>
-      <button data-view="simulate" class="navbtn w-full text-left px-3 py-2 rounded-lg hover:bg-slate-900">Simulate</button>
+      <button data-view="simulate" class="navbtn w-full text-left px-3 py-2 rounded-lg hover:bg-slate-900">Test / Edit</button>
     </nav>
     <div class="mt-8 text-[11px] muted leading-5">
       Local-first runtime<br>Published text only enters memory<br>Security state is post-only
@@ -93,24 +93,29 @@
 
     <div id="view-simulate" class="view hidden grid md:grid-cols-2 gap-4">
       <div class="card p-5">
-        <div class="font-semibold mb-4">Chat Mode Test</div>
-        <textarea id="simText" rows="5" placeholder="小林：今天上班好累" class="w-full bg-slate-900 border border-slate-800 rounded-lg p-3 text-sm"></textarea>
+        <div class="font-semibold mb-4">Test / Edit</div>
+        <button id="modeBtn" onclick="toggleMode()" class="w-full mb-3 rounded-lg px-4 py-3 text-sm font-semibold bg-slate-800 hover:bg-slate-700 text-left">
+          <span id="modeLabel">CHAT</span>　<span class="muted text-xs font-normal">点击切换 CHAT / EDIT</span>
+        </button>
+        <textarea id="simText" rows="5" placeholder="CHAT：小林：今天上班好累　　EDIT：让它更毒舌，但别骂群主" class="w-full bg-slate-900 border border-slate-800 rounded-lg p-3 text-sm"></textarea>
         <div class="flex gap-2 mt-3">
-          <input id="simSender" value="web-admin" class="bg-slate-900 border border-slate-800 rounded-lg px-3 py-2 text-sm flex-1">
-          <button onclick="simulate()" class="rounded-lg bg-indigo-600 hover:bg-indigo-500 px-4 py-2 text-sm">Run</button>
+          <input id="simSender" value="web" class="bg-slate-900 border border-slate-800 rounded-lg px-3 py-2 text-sm flex-1">
+          <button onclick="sendTurn()" class="rounded-lg bg-indigo-600 hover:bg-indigo-500 px-4 py-2 text-sm">发送</button>
         </div>
-        <p class="muted text-xs mt-3">This runs as chat_mode test. The main dialogue still only knows it is simulating.</p>
+        <p class="muted text-xs mt-3">CHAT = 人格测试，主对话不知道会发布。EDIT = 改人格，只允许可信来源。QQ 消息永远只能是 CHAT。</p>
       </div>
       <div class="card p-5">
-        <div class="font-semibold mb-4">Result</div>
-        <pre id="simResult" class="text-xs muted">{}</pre>
+        <div class="font-semibold mb-3">后处理结果</div>
+        <div id="decision" class="text-sm mb-3"></div>
+        <div class="text-xs muted mb-1">post log</div>
+        <pre id="postLog" class="text-xs muted leading-5 max-h-[40vh] overflow-y-auto">(empty)</pre>
       </div>
     </div>
   </main>
 </div>
 
 <script>
-let state = {overview:null, group:null, current:""};
+let state = {overview:null, group:null, current:"", mode:"chat"};
 const views = ["overview","dialogue","published","audit","security","simulate"];
 
 function switchView(v){
@@ -195,13 +200,46 @@ async function unblock(){
 async function unblockUser(u){
   await fetch(`/api/unblock?group_id=${encodeURIComponent(state.current)}&user_id=${encodeURIComponent(u)}`,{method:'POST'}); loadAll();
 }
-async function simulate(){
-  const text=document.getElementById("simText").value;
-  const sender=document.getElementById("simSender").value||"web-admin";
-  const r=await fetch(`/api/simulate?group_id=${encodeURIComponent(state.current)}&sender_id=${encodeURIComponent(sender)}&text=${encodeURIComponent(text)}`,{method:'POST'});
+async function toggleMode(){
+  state.mode = (state.mode === "edit") ? "chat" : "edit";
+  const btn = document.getElementById("modeBtn");
+  const label = document.getElementById("modeLabel");
+  label.textContent = state.mode.toUpperCase();
+  btn.className = "w-full mb-3 rounded-lg px-4 py-3 text-sm font-semibold text-left " +
+    (state.mode === "edit"
+      ? "bg-amber-600 hover:bg-amber-500 text-black"
+      : "bg-slate-800 hover:bg-slate-700");
+  const ta = document.getElementById("simText");
+  ta.placeholder = state.mode === "edit"
+    ? "EDIT：让它更毒舌，但别骂群主"
+    : "CHAT：小林：今天上班好累";
+}
+async function sendTurn(){
+  const text=document.getElementById("simText").value.trim();
+  if(!text||!state.current) return;
+  const sender=document.getElementById("simSender").value||"web";
+  const mode=state.mode||"chat";
+  const r=await fetch(`/api/turn?group_id=${encodeURIComponent(state.current)}&mode=${encodeURIComponent(mode)}&text=${encodeURIComponent(text)}`,{method:'POST'});
   const d=await r.json();
-  document.getElementById("simResult").textContent=JSON.stringify(d,null,2);
-  loadAll();
+  const res = d.result || {};
+  const dec = res.decision || (typeof res === "string" ? res : "");
+  const kind = res.category ? `（${res.category}）` : "";
+  document.getElementById("decision").innerHTML = d.ok === false
+    ? `<span class="refuse">${escapeHtml(d.error||"failed")}</span>`
+    : `<span class="${dec==="PASS"?"pass":"refuse"}">${escapeHtml(dec)}</span> ${escapeHtml(kind)}
+       ${res.final_text ? `<div class="mt-2 text-slate-200">${escapeHtml(res.final_text)}</div>` : ""}
+       ${res.reason ? `<div class="muted text-xs mt-1">${escapeHtml(res.reason)}</div>` : ""}`;
+  document.getElementById("postLog").textContent = (d.post_log||[]).join("\n") || "(empty)";
+  document.getElementById("simText").value = "";
+  loadGroup(state.current);
+  loadOverviewOnly();
+}
+async function loadOverviewOnly(){
+  try {
+    const ov = await (await fetch("/api/overview")).json();
+    state.overview = ov;
+    renderOverview();
+  } catch(e){}
 }
 loadAll();
 </script>

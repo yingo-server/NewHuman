@@ -1,8 +1,10 @@
 from __future__ import annotations
 
 import os
+import select
 import shlex
 import subprocess
+import sys
 from pathlib import Path
 
 from newhuman.logbus import CHANNELS, LogBus
@@ -76,6 +78,7 @@ class Console:
         self.env = read_env()
         self.logs = LogBus(self.env.get("NEWHUMAN_LOG_DIR", "data/logs"))
         self.current = "default"
+        self.mode = "chat"
         self.running = True
 
     # ------------------------------------------------------------------ util
@@ -90,12 +93,124 @@ class Console:
     def head(self, title: str) -> None:
         print(f"\n── {title} " + "─" * max(2, 54 - len(title)))
 
+    # ------------------------------------------------------- mode + raw input
+    def toggle_mode(self) -> None:
+        self.mode = "edit" if self.mode == "chat" else "chat"
+        print(f"\n  模式 → {self.mode.upper()}"
+              + ("   （输入内容会改人格）" if self.mode == "edit" else "   （输入内容是群聊模拟）"))
+
+    def prompt_label(self) -> str:
+        return f"newhuman[{self.current}|{self.mode.upper()}]> "
+
+    def read_line(self) -> str | None:
+        """Read a line, detecting Shift+Tab (ESC [ Z) as the mode toggle."""
+        if not sys.stdin.isatty():
+            try:
+                return input(self.prompt_label()).strip()
+            except (EOFError, KeyboardInterrupt):
+                return None
+        import termios
+        import tty
+
+        fd = sys.stdin.fileno()
+        old = termios.tcgetattr(fd)
+        buf: list[str] = []
+        try:
+            tty.setraw(fd)
+            sys.stdout.write(self.prompt_label())
+            sys.stdout.flush()
+            while True:
+                ch = sys.stdin.read(1)
+                if ch == "\x1b":
+                    seq = ch
+                    while select.select([fd], [], [], 0.02)[0]:
+                        seq += sys.stdin.read(1)
+                    if seq == "\x1b[Z":          # Shift+Tab → toggle mode
+                        sys.stdout.write("\r\x1b[2K")
+                        sys.stdout.flush()
+                        termios.tcsetattr(fd, termios.TCSADRAIN, old)
+                        self.toggle_mode()
+                        termios.tcsetattr(fd, termios.TCSADRAIN, old)
+                        tty.setraw(fd)
+                        buf.clear()
+                        sys.stdout.write(self.prompt_label())
+                        sys.stdout.flush()
+                        continue
+                    if seq in ("\x1b[A", "\x1b[B", "\x1b[C", "\x1b[D", "\x1b[3~"):
+                        continue
+                    buf.append(seq)
+                    sys.stdout.write(seq)
+                    sys.stdout.flush()
+                    continue
+                if ch in ("\r", "\n"):
+                    sys.stdout.write("\r\n")
+                    sys.stdout.flush()
+                    return "".join(buf).strip()
+                if ch in ("\x7f", "\b"):
+                    if buf:
+                        buf.pop()
+                        sys.stdout.write("\b \b")
+                        sys.stdout.flush()
+                    continue
+                if ch == "\x03":
+                    raise KeyboardInterrupt
+                if ch == "\x04":
+                    return None
+                buf.append(ch)
+                sys.stdout.write(ch)
+                sys.stdout.flush()
+        except KeyboardInterrupt:
+            sys.stdout.write("\r\n")
+            sys.stdout.flush()
+            return None
+        finally:
+            termios.tcsetattr(fd, termios.TCSADRAIN, old)
+
+    def show_post_result(self, n: int = 6) -> None:
+        """Show the post-processing log tail: this is the final decision."""
+        self.head("后处理结果")
+        lines = list(self.logs.tail(group_id=self.current, channel="post", limit=n))
+        if not lines:
+            self.say("  (暂无后处理记录)")
+        for line in lines:
+            print("  " + line)
+
+    def send_turn(self, text: str) -> None:
+        from newhuman.app import App
+
+        if self.mode == "edit":
+            pwd = self.env.get("NEWHUMAN_EDIT_PASSWORD", "")
+            if not pwd:
+                self.say("  还没设置 sys_edit 密码，先去 [4] API 与密码")
+                return
+            payload = f"(sys_edit,passwd-{pwd}) {text}"
+        else:
+            payload = f"(chat_mode) {text}"
+        try:
+            app = App(self.settings())
+            result = app.handle_text(
+                payload, group_id=self.current, sender_id="console", source="cli"
+            )
+        except Exception as e:  # noqa: BLE001
+            self.say(f"  出错: {e}")
+            return
+        if result is None:
+            self.say("  没有候选（保持沉默）")
+        elif hasattr(result, "decision"):
+            self.say(f"  决定 {result.decision.value}  类别 {result.category}")
+            if result.final_text:
+                self.say(f"  发布 {result.final_text}")
+            if result.reason:
+                self.say(f"  原因 {result.reason}")
+        else:
+            self.say(f"  {result}")
+        self.show_post_result()
+
     def pause(self) -> None:
         try:
             input("\n  回车返回菜单…")
         except (EOFError, KeyboardInterrupt):
             print()
-
     def prompt(self, label: str, allow_empty: bool = False) -> str | None:
         try:
             v = input(f"  {label}: ").strip()
@@ -134,34 +249,40 @@ class Console:
             print()
             return "0"
 
+    def print_menu(self) -> None:
+        self.head("菜单")
+        items = [
+            ("1", "状态总览"), ("2", "模型配置"), ("3", "思考强度"),
+            ("4", "API 与密码"), ("5", "群管理"), ("6", "日志查看"),
+            ("7", "模拟测试"), ("8", "安全与解封"), ("9", "服务控制"),
+            ("10", "人格编辑"), ("0", "退出"),
+        ]
+        for k, label in items:
+            print(f"  [{k}] {label}")
+        print("\n  用法: /1 打开状态总览   /menu 再看一次   直接打字=按当前模式发送")
+
     def run(self) -> None:
         print(BANNER)
-        print("  输入序号选择，或直接输入命令。  h=帮助  q=退出\n")
+        print("  直接输入 = 按当前模式发送")
+        print("  Shift+Tab = 切换 CHAT / EDIT     /menu = 菜单    /q = 退出\n")
         try:
             import readline  # noqa: F401
         except Exception:
             pass
+        self.print_menu()
         while self.running:
-            choice = self.menu(
-                "NewHuman 主菜单",
-                [
-                    ("1", "状态总览"),
-                    ("2", "模型配置"),
-                    ("3", "思考强度"),
-                    ("4", "API 与密码"),
-                    ("5", "群管理"),
-                    ("6", "日志查看"),
-                    ("7", "模拟测试"),
-                    ("8", "安全与解封"),
-                    ("9", "服务控制"),
-                    ("10", "人格编辑"),
-                    ("0", "退出"),
-                ],
-                footer="直接输入 status / show / log / logg <群> / logc <频道> / test <文本> 也能用",
-            )
-            if choice is None:
+            line = self.read_line()
+            if line is None:
                 break
-            self.dispatch(choice)
+            if not line:
+                continue
+            if line.startswith("/"):
+                self.dispatch(line[1:])
+                continue
+            if line.lower() in {"m", "menu"}:
+                self.print_menu()
+                continue
+            self.send_turn(line)
         print("  bye")
 
     def dispatch(self, raw: str) -> None:
@@ -195,6 +316,8 @@ class Console:
             parts = raw.split()
         cmd, args = parts[0].lower(), parts[1:]
         table = {
+            "menu": self.print_menu,
+            "mode": self.toggle_mode,
             "status": lambda: self.page_status(),
             "show": self.page_show,
             "config": self.page_show,
