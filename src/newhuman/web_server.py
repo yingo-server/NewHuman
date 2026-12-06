@@ -29,12 +29,31 @@ async def lifespan(_: FastAPI):
 
 app = FastAPI(title="NewHuman", lifespan=lifespan)
 
-WEB_DIR = Path(__file__).resolve().parents[2] / "web"
+def _find_web_dir() -> Path:
+    """Locate the prebuilt bundle. Built by CI, fetched by install.sh."""
+    root = Path(__file__).resolve().parents[2]
+    for candidate in (root / "web-src" / "dist", root / "web"):
+        if (candidate / "index.html").exists():
+            return candidate
+    return root / "web-src" / "dist"
+
+
+WEB_DIR = _find_web_dir()
 
 
 @app.get("/")
 def index():
     return FileResponse(WEB_DIR / "index.html")
+
+
+@app.get("/app.js")
+def app_js():
+    return FileResponse(WEB_DIR / "app.js", media_type="text/javascript")
+
+
+@app.get("/styles.css")
+def styles_css():
+    return FileResponse(WEB_DIR / "styles.css", media_type="text/css")
 
 
 @app.get("/api/overview")

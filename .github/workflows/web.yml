@@ -1,0 +1,68 @@
+name: web
+
+on:
+  push:
+    paths:
+      - "web-src/**"
+      - ".github/workflows/web.yml"
+  pull_request:
+    paths:
+      - "web-src/**"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: web-src/package.json
+
+      - name: Install toolchain
+        working-directory: web-src
+        run: npm ci
+
+      - name: Typecheck
+        working-directory: web-src
+        run: npm run typecheck
+
+      - name: Build
+        working-directory: web-src
+        run: npm run build
+
+      - name: Verify bundle is self-contained
+        run: |
+          test -f web-src/dist/index.html
+          test -f web-src/dist/app.js
+          test -f web-src/dist/styles.css
+          if grep -qE '<script[^>]+src="https?://' web-src/dist/index.html; then
+            echo "external script in output — refusing to publish" >&2
+            exit 1
+          fi
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: newhuman-web
+          path: web-src/dist
+          if-no-files-found: error
+          retention-days: 90
+
+      - name: Package bundle
+        run: (cd web-src/dist && zip -r ../newhuman-web.zip .)
+
+      - name: Publish rolling web release
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: web-latest
+          name: NewHuman WebUI (rolling)
+          files: web-src/newhuman-web.zip
+          update_existing_release: true

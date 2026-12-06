@@ -16,3 +16,7 @@ data/
 *.log
 .env
 .DS_Store
+node_modules/
+web-src/dist/
+*.tsbuildinfo
+web/package-lock.json

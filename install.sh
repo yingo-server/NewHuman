@@ -81,6 +81,21 @@ else
   chmod 600 .env || true
 fi
 
+# ---- 4b. web bundle (prebuilt by CI; nothing is compiled here) ------------
+if [ "$WITH_WEB" = "1" ]; then
+  if [ "${NEWHUMAN_BUILD_WEB:-0}" = "1" ]; then
+    say "building web bundle locally (NEWHUMAN_BUILD_WEB=1)"
+    command -v npm >/dev/null 2>&1 || die "npm not found; unset NEWHUMAN_BUILD_WEB to fetch the prebuilt bundle"
+    (cd web-src && npm ci && npm run check)
+  else
+    say "fetching prebuilt web bundle"
+    if ! bash web-src/fetch-dist.sh "$BRANCH"; then
+      warn "prebuilt bundle unavailable; the WebUI will not load"
+      warn "run with NEWHUMAN_BUILD_WEB=1 on a machine that has Node 22+"
+    fi
+  fi
+fi
+
 # ---- 5. NewHuman command ---------------------------------------------------
 say "installing NewHuman command"
 chmod +x "$INSTALL_DIR/bin/NewHuman"

@@ -1,0 +1,45 @@
+#!/usr/bin/env bash
+# Fetch the prebuilt WebUI bundle produced by CI. No Node.js, no compiler,
+# nothing is built on the target machine.
+#
+#   web-src/fetch-dist.sh [ref]
+#
+# ref defaults to main. Output: web-src/dist/
+set -euo pipefail
+
+REF="${1:-main}"
+REPO="${NEWHUMAN_REPO_SLUG:-yingo-server/NewHuman}"
+HERE="$(cd -P "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+OUT="$HERE/dist"
+
+die() { printf '\033[1;31mxx\033[0m %s\n' "$*" >&2; exit 1; }
+say() { printf '\033[1;36m==>\033[0m %s\n' "$*"; }
+
+command -v curl >/dev/null 2>&1 || die "curl is required"
+command -v unzip >/dev/null 2>&1 || die "unzip is required"
+
+WORK="$(mktemp -d)"
+trap 'rm -rf "$WORK"' EXIT
+
+say "downloading web bundle for $REPO@$REF"
+curl -fsSL --retry 3 \
+  "https://github.com/$REPO/releases/download/web-latest/newhuman-web.zip" \
+  -o "$WORK/web.zip" \
+  || die "no prebuilt bundle found; push to main and let CI build it"
+
+say "extracting to $OUT"
+rm -rf "$OUT"
+mkdir -p "$OUT"
+unzip -q "$WORK/web.zip" -d "$WORK/x"
+if [ -d "$WORK/x/dist" ]; then
+  cp -a "$WORK/x/dist/." "$OUT/"
+else
+  cp -a "$WORK/x/." "$OUT/"
+fi
+
+for f in index.html app.js styles.css; do
+  [ -s "$OUT/$f" ] || die "bundle incomplete: missing $f"
+done
+
+say "web bundle ready: $OUT"
+ls -l "$OUT"
