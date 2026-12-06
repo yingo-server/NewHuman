@@ -313,7 +313,10 @@ async function render(view: View, force = false): Promise<void> {
       },
     );
     bindSettings(state);
-    delegate($("views"), "[data-act]", (target) => void onAction(target.dataset.act ?? "", view));
+    // Header actions live outside #views, so delegate on the whole main column.
+    delegate(document.querySelector<HTMLElement>(".main")!, "[data-act]", (target) =>
+      void onAction(target.dataset.act ?? "", view),
+    );
     $("views").addEventListener("click", (ev) => {
       if ((ev.target as HTMLElement).closest("#explain-doc")) openDocs();
     });
