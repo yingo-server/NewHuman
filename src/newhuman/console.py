@@ -1,121 +1,158 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright (c) 2026 NewHuman
 # Dual-licensed: see LICENSE and LICENSE-COMMERCIAL.md
+"""Interactive console. Read-only inspection plus a few safe actions.
+
+Everything that mutates configuration lives in the WebUI; this menu exists so
+an operator on a terminal can see state and run a drill without a browser.
+"""
 from __future__ import annotations
 
 import asyncio
 import json
+import subprocess
 
 from newhuman.app import App
 from newhuman.settings import Settings
-from newhuman.version import LICENSE_ID, VERSION_DISPLAY
+from newhuman.version import VERSION_DISPLAY
+
+MENU = [
+    ("1", "status", "services, models, groups"),
+    ("2", "groups", "list groups with counters"),
+    ("3", "bots", "registered bots"),
+    ("4", "health", "health checks"),
+    ("5", "drill", "run one chat turn, never publishes"),
+    ("6", "memos", "pending approvals"),
+    ("7", "restart", "restart both systemd units"),
+    ("0", "quit", ""),
+]
 
 
-def ask(prompt: str, default: str = "") -> str:
-    try:
-        value = input(prompt).strip()
-    except (EOFError, KeyboardInterrupt):
-        return ""
-    return value or default
+def _row(key: str, name: str, note: str) -> str:
+    return f"  [{key}] {name:<8} {note}"
 
 
-def row(label: str, value: object, width: int = 14) -> str:
-    return f"  {label.ljust(width)}{value}"
+def _show_status(app: App) -> None:
+    s = app.settings
+    print("  base url     ", s.openai_base_url)
+    print("  main model   ", s.main_model, f"thinking={s.thinking_main}")
+    print("  post model   ", s.post_model, f"thinking={s.thinking_post}")
+    print("  edit model   ", s.edit_model, f"thinking={s.thinking_edit}")
+    print("  debounce     ", f"{s.debounce_seconds}s")
+    print("  data root    ", s.data_root)
+    for unit in ("newhuman-web", "newhuman-qq"):
+        try:
+            out = subprocess.run(
+                ["systemctl", "is-active", unit],
+                capture_output=True, text=True, timeout=5,
+            )
+            print(f"  {unit:<14}", out.stdout.strip() or "unknown")
+        except Exception:
+            print(f"  {unit:<14}", "(systemd unavailable)")
 
 
-class Console:
-    def __init__(self) -> None:
-        self.settings = Settings.from_env()
-        self.app = App(self.settings)
+def _show_groups(app: App) -> None:
+    groups = app.repo.groups()
+    if not groups:
+        print("  no groups yet; add the bot to a QQ group and @ it once")
+        return
+    for g in groups:
+        counts = app.repo.count_messages(g["group_id"])
+        print(
+            f"  {g['group_id']:<36} in={counts['in_count']:<5} out={counts['out_count']:<5}"
+            f" {g.get('protocol', '')}"
+        )
 
-    def status(self) -> None:
-        stats = self.app.repo.flush_global_stats()
-        usage = stats.get("usage", {})
-        groups = self.app.repo.groups()
-        print()
-        print(row("day", stats.get("day", "-")))
-        print(row("groups", len(groups)))
-        print(row("messages.in", stats.get("in_count", 0)))
-        print(row("messages.out", stats.get("out_count", 0)))
-        print(row("tokens.in", usage.get("input_tokens", 0)))
-        print(row("tokens.out", usage.get("output_tokens", 0)))
-        print(row("memos.pending", len(self.app.repo.all_pending_memos())))
 
-    def groups(self) -> None:
-        items = self.app.repo.groups()
-        print()
-        if not items:
+def _show_bots(app: App) -> None:
+    from newhuman.store.repo import load_bots
+
+    bots = load_bots(app.settings.data_root)
+    if not bots:
+        print("  no bots registered")
+        return
+    for b in bots:
+        flags = []
+        if b.get("active_message"):
+            flags.append("active-message")
+        if not b.get("enabled", True):
+            flags.append("disabled")
+        print(f"  {b['id']:<14} {b.get('protocol', ''):<14} {b.get('app_id', ''):<14} {' '.join(flags)}")
+
+
+def _show_health(app: App) -> None:
+    s = app.settings
+    checks = {
+        "model credentials": bool(s.openai_api_key),
+        "edit password": bool(s.edit_password),
+    }
+    for name, ok in checks.items():
+        print(f"  {name:<20} {'ok' if ok else 'missing'}")
+
+
+def _show_memos(app: App) -> None:
+    memos = app.repo.all_pending_memos()
+    if not memos:
+        print("  no pending approvals")
+        return
+    for m in memos:
+        print(f"  {m['group_id']:<36} {m['id']}  {m.get('problem', '')[:60]}")
+
+
+def _drill(app: App) -> None:
+    group = input("  group id (blank = first): ").strip()
+    if not group:
+        groups = app.repo.groups()
+        if not groups:
             print("  no groups")
             return
-        print(f"  {'GROUP_ID'.ljust(34)}{'IN'.rjust(6)}{'OUT'.rjust(6)}  NOTE")
-        for g in items:
-            gid = g["group_id"][:32]
-            print(
-                f"  {gid.ljust(34)}{g.get('in_count', 0):>6}{g.get('out_count', 0):>6}  "
-                f"{g.get('note') or '-'}"
-            )
+        group = groups[0]["group_id"]
+    text = input("  message: ").strip()
+    if not text:
+        return
+    result = asyncio.run(app.web_turn(group, text, mode="chat"))
+    print(json.dumps(result, ensure_ascii=False, indent=2))
 
-    def drill(self) -> None:
-        gid = ask("  group_id [default]: ", "default")
-        mode = ask("  mode chat|edit [chat]: ", "chat")
-        if mode not in ("chat", "edit"):
-            print("  error: mode must be chat or edit")
-            return
-        text = ask("  input: ")
-        if not text:
-            return
-        result = asyncio.run(self.app.web_turn(gid, text, mode=mode))
-        print()
-        print(json.dumps(result, ensure_ascii=False, indent=2))
 
-    def memos(self) -> None:
-        items = self.app.repo.all_pending_memos()
-        print()
-        if not items:
-            print("  no pending memos")
-            return
-        for m in items:
-            print(f"  {m['id']}  {m['group_id'][:24]}  {m['category']}")
-            print(f"    reason    {m['reason']}")
-            print(f"    suggested {m['suggested']}")
-        memo_id = ask("  memo_id (empty to skip): ")
-        if not memo_id:
-            return
-        gid = ask("  group_id: ")
-        action = ask("  action approve|reject [approve]: ", "approve")
-        if action.startswith("r"):
-            self.app.reject_memo(gid, memo_id)
-            print("  rejected")
-            return
-        text = ask("  text to append (empty keeps suggestion): ")
-        self.app.approve_memo(gid, memo_id, text or "（采纳备忘建议）")
-        print("  appended to dialogue")
-
-    def run(self) -> None:
-        print(f"\n  {VERSION_DISPLAY}")
-        print(f"  {LICENSE_ID}")
-        print("  type a number, or q to quit\n")
-        while True:
-            print("  1 status    2 groups    3 drill    4 memos    5 webui    q quit")
-            choice = ask("  > ")
-            if choice in ("", "q", "0"):
-                break
-            if choice == "1":
-                self.status()
-            elif choice == "2":
-                self.groups()
-            elif choice == "3":
-                self.drill()
-            elif choice == "4":
-                self.memos()
-            elif choice == "5":
-                print(f"  http://127.0.0.1:{self.settings.web_port}")
-            else:
-                print("  unknown option")
+def _restart() -> None:
+    for unit in ("newhuman-web", "newhuman-qq"):
+        try:
+            subprocess.run(["systemctl", "restart", unit], check=False, timeout=30)
+            print(f"  restarted {unit}")
+        except Exception as e:  # noqa: BLE001
+            print(f"  {unit}: {e}")
 
 
 def main() -> None:
-    Console().run()
+    settings = Settings.from_env()
+    app = App(settings)
+    print(f"\n  {VERSION_DISPLAY} console")
+    print("  type a number, or q to quit\n")
+    while True:
+        for key, name, note in MENU:
+            print(_row(key, name, note))
+        choice = input("\n  > ").strip().lower()
+        print()
+        if choice in {"q", "quit", "exit", "0"}:
+            print("  bye")
+            return
+        if choice == "1":
+            _show_status(app)
+        elif choice == "2":
+            _show_groups(app)
+        elif choice == "3":
+            _show_bots(app)
+        elif choice == "4":
+            _show_health(app)
+        elif choice == "5":
+            _drill(app)
+        elif choice == "6":
+            _show_memos(app)
+        elif choice == "7":
+            _restart()
+        else:
+            print("  unknown choice")
+        print()
 
 
 if __name__ == "__main__":
