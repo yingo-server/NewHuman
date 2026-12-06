@@ -81,7 +81,17 @@ else
   chmod 600 .env || true
 fi
 
-# ---- 5. systemd ------------------------------------------------------------
+# ---- 5. NewHuman command ---------------------------------------------------
+say "installing NewHuman command"
+chmod +x "$INSTALL_DIR/bin/NewHuman"
+if [ -w /usr/local/bin ]; then
+  ln -sf "$INSTALL_DIR/bin/NewHuman" /usr/local/bin/NewHuman
+  say "/usr/local/bin/NewHuman -> $INSTALL_DIR/bin/NewHuman"
+else
+  warn "cannot write /usr/local/bin; use $INSTALL_DIR/bin/NewHuman"
+fi
+
+# ---- 6. systemd ------------------------------------------------------------
 if [ "$WITH_SYSTEMD" = "1" ] && command -v systemctl >/dev/null 2>&1; then
   say "writing systemd units (port $PORT)"
 
@@ -135,10 +145,10 @@ else
   warn "systemd skipped"
 fi
 
-# ---- 6. done ---------------------------------------------------------------
+# ---- 7. done ---------------------------------------------------------------
 say "install complete"
 echo
-echo "  console : $INSTALL_DIR/.venv/bin/python -m newhuman.cli console"
+echo "  console : NewHuman"
 echo "  logs    : $INSTALL_DIR/.venv/bin/python -m newhuman.cli log"
 echo "  web     : http://0.0.0.0:$PORT"
 echo

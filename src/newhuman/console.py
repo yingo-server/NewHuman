@@ -3,41 +3,43 @@ from __future__ import annotations
 import os
 import shlex
 import subprocess
-import sys
 from pathlib import Path
 
 from newhuman.logbus import CHANNELS, LogBus
 from newhuman.settings import Settings
 
 BANNER = r"""
-  _   _             _   _                      
- | \ | | _____      | | | |_   _ _ __ ___   __ _ _ __  
- |  \| |/ _ \ \ /\ / / | | | | | '_ ` _ \ / _` | '_ \ 
+  _   _             _   _
+ | \ | | _____      | | | |_   _ _ __ ___   __ _ _ __
+ |  \| |/ _ \ \ /\ / / | | | | '_ ` _ \ / _` | '_ \
  | |\  |  __/\ V  V /| |_| | |_| | | | | | | (_| | | | |
  |_| \_|\___| \_/\_/  \___/ \___/|_| |_| |_|\__,_|_| |_|
-                interactive console  v0.1
+                interactive console  v0.2
 """
 
 ENV_PATH = Path(os.getenv("NEWHUMAN_ENV_FILE", ".env"))
 
-# env key -> (label, secret?)
 FIELDS = {
-    "OPENAI_BASE_URL": ("api base url", False),
-    "OPENAI_API_KEY": ("api key", True),
-    "NEWHUMAN_MAIN_MODEL": ("main model", False),
-    "NEWHUMAN_POST_MODEL": ("post model", False),
-    "NEWHUMAN_EDIT_MODEL": ("edit model", False),
-    "NEWHUMAN_MODEL_FALLBACKS": ("fallback models (comma list)", False),
-    "NEWHUMAN_THINKING_MAIN": ("main thinking effort", False),
-    "NEWHUMAN_THINKING_POST": ("post thinking effort", False),
-    "NEWHUMAN_THINKING_EDIT": ("edit thinking effort", False),
-    "NEWHUMAN_EDIT_PASSWORD": ("sys_edit password", True),
-    "NEWHUMAN_STATE_PATH": ("state file", False),
-    "NEWHUMAN_LOG_DIR": ("log dir", False),
-    "QQ_APP_ID": ("qq app id", False),
-    "QQ_APP_SECRET": ("qq app secret", True),
-    "QQ_UNIFIED_ACCOUNT_ID": ("qq unified account id", False),
+    "OPENAI_BASE_URL": ("API 端点", False),
+    "OPENAI_API_KEY": ("API 密钥", True),
+    "NEWHUMAN_MAIN_MODEL": ("主对话模型", False),
+    "NEWHUMAN_POST_MODEL": ("后处理模型", False),
+    "NEWHUMAN_EDIT_MODEL": ("编辑模型", False),
+    "NEWHUMAN_MODEL_FALLBACKS": ("回退模型链", False),
+    "NEWHUMAN_THINKING_MAIN": ("主对话思考强度", False),
+    "NEWHUMAN_THINKING_POST": ("后处理思考强度", False),
+    "NEWHUMAN_THINKING_EDIT": ("编辑思考强度", False),
+    "NEWHUMAN_EDIT_PASSWORD": ("sys_edit 密码", True),
+    "NEWHUMAN_STATE_PATH": ("状态文件", False),
+    "NEWHUMAN_LOG_DIR": ("日志目录", False),
+    "QQ_APP_ID": ("QQ App ID", False),
+    "QQ_APP_SECRET": ("QQ App Secret", True),
+    "QQ_UNIFIED_ACCOUNT_ID": ("QQ 统一账号 ID", False),
 }
+
+THINK_LEVELS = ("off", "none", "minimal", "low", "medium", "high")
+SLOTS = ("main", "post", "edit")
+SLOT_CN = {"main": "主对话", "post": "后处理", "edit": "编辑"}
 
 
 def read_env(path: Path = ENV_PATH) -> dict[str, str]:
@@ -54,8 +56,7 @@ def read_env(path: Path = ENV_PATH) -> dict[str, str]:
 def write_env(vals: dict[str, str], path: Path = ENV_PATH) -> None:
     order = [k for k in FIELDS if k in vals]
     order += [k for k in vals if k not in order]
-    lines = [f"{k}={vals[k]}" for k in order]
-    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    path.write_text("\n".join(f"{k}={vals[k]}" for k in order) + "\n", encoding="utf-8")
     try:
         path.chmod(0o600)
     except Exception:
@@ -64,7 +65,7 @@ def write_env(vals: dict[str, str], path: Path = ENV_PATH) -> None:
 
 def mask(v: str) -> str:
     if not v:
-        return "(unset)"
+        return "(未设置)"
     if len(v) <= 8:
         return "*" * len(v)
     return v[:4] + "*" * (len(v) - 8) + v[-4:]
@@ -77,7 +78,7 @@ class Console:
         self.current = "default"
         self.running = True
 
-    # ---------- helpers ----------
+    # ------------------------------------------------------------------ util
     def settings(self) -> Settings:
         for k, v in self.env.items():
             os.environ[k] = v
@@ -86,256 +87,155 @@ class Console:
     def say(self, *a) -> None:
         print(*a)
 
-    def header(self, title: str) -> None:
-        print(f"\n── {title} " + "─" * max(2, 56 - len(title)))
+    def head(self, title: str) -> None:
+        print(f"\n── {title} " + "─" * max(2, 54 - len(title)))
 
-    # ---------- commands ----------
-    def cmd_help(self, *_):
-        self.header("commands")
-        rows = [
-            ("help", "this list"),
-            ("status", "services, models, groups, security"),
-            ("show", "all config values (secrets masked)"),
-            ("set <key> <value>", "set any config value"),
-            ("model [main|post|edit] [name]", "show / set models"),
-            ("think [main|post|edit] [off|low|medium|high]", "show / set thinking effort"),
-            ("api [base|key] [value]", "show / set OpenAI endpoint"),
-            ("password [value]", "show / set sys_edit password"),
-            ("groups", "list known groups"),
-            ("group <id>", "switch current group"),
-            ("log [n]", "mixed log, all groups"),
-            ("logg <group> [n]", "single group log"),
-            ("logc <channel> [n]", "single channel log"),
-            ("channels", "list log channels"),
-            ("test <text>", "run chat_mode simulation in current group"),
-            ("unblock <user>", "unblock account in current group"),
-            ("restart", "restart systemd services"),
-            ("reload", "re-read .env"),
-            ("exit / quit", "leave console"),
-        ]
-        for c, d in rows:
-            print(f"  {c:<38} {d}")
-
-    def cmd_show(self, *_):
-        self.header("configuration")
-        for k, (label, secret) in FIELDS.items():
-            v = self.env.get(k, "")
-            print(f"  {label:<34} {mask(v) if secret else (v or '(unset)')}")
-        self.say(f"\n  env file: {ENV_PATH.resolve()}")
-
-    def cmd_set(self, *args):
-        if len(args) < 2:
-            self.say("usage: set <KEY> <value>")
-            return
-        key = args[0].upper()
-        if key not in FIELDS:
-            self.say(f"unknown key: {key}")
-            self.say("known: " + ", ".join(FIELDS))
-            return
-        value = " ".join(args[1:])
-        self.env[key] = value
-        write_env(self.env)
-        label, secret = FIELDS[key]
-        self.say(f"  {label} = {mask(value) if secret else value}")
-        self.say("  written to .env — run 'restart' to apply")
-
-    def cmd_model(self, *args):
-        if not args:
-            self.header("models")
-            for slot in ("main", "post", "edit"):
-                k = f"NEWHUMAN_{slot.upper()}_MODEL"
-                print(f"  {slot:<6} {self.env.get(k, '(unset)')}")
-            print(f"  fallback {self.env.get('NEWHUMAN_MODEL_FALLBACKS', '(none)')}")
-            return
-        if len(args) == 1:
-            slot = args[0].lower()
-            if slot not in {"main", "post", "edit"}:
-                self.say("usage: model [main|post|edit] [name]")
-                return
-            k = f"NEWHUMAN_{slot.upper()}_MODEL"
-            self.say(f"  {slot}: {self.env.get(k, '(unset)')}")
-            return
-        slot, name = args[0].lower(), args[1]
-        if slot not in {"main", "post", "edit"}:
-            self.say("usage: model [main|post|edit] [name]")
-            return
-        self.env[f"NEWHUMAN_{slot.upper()}_MODEL"] = name
-        write_env(self.env)
-        self.say(f"  {slot} model = {name}  (restart to apply)")
-
-    def cmd_think(self, *args):
-        levels = {"off", "none", "minimal", "low", "medium", "high"}
-        if not args:
-            self.header("thinking effort")
-            for slot in ("main", "post", "edit"):
-                k = f"NEWHUMAN_THINKING_{slot.upper()}"
-                print(f"  {slot:<6} {self.env.get(k, 'off')}")
-            return
-        if len(args) == 1:
-            self.say(f"  {args[0]}: {self.env.get('NEWHUMAN_THINKING_' + args[0].upper(), 'off')}")
-            return
-        slot, level = args[0].lower(), args[1].lower()
-        if slot not in {"main", "post", "edit"} or level not in levels:
-            self.say(f"usage: think [main|post|edit] [{'|'.join(sorted(levels))}]")
-            return
-        self.env[f"NEWHUMAN_THINKING_{slot.upper()}"] = level
-        write_env(self.env)
-        self.say(f"  {slot} thinking = {level}  (restart to apply)")
-
-    def cmd_api(self, *args):
-        if not args:
-            self.header("api endpoint")
-            print(f"  base {self.env.get('OPENAI_BASE_URL', '(unset)')}")
-            print(f"  key  {mask(self.env.get('OPENAI_API_KEY', ''))}")
-            return
-        if len(args) == 1:
-            self.say("usage: api [base|key] [value]")
-            return
-        which, value = args[0].lower(), " ".join(args[1:])
-        if which == "base":
-            self.env["OPENAI_BASE_URL"] = value
-            self.say(f"  base = {value}")
-        elif which == "key":
-            self.env["OPENAI_API_KEY"] = value
-            self.say(f"  key = {mask(value)}")
-        else:
-            self.say("usage: api [base|key] [value]")
-            return
-        write_env(self.env)
-        self.say("  written — run 'restart' to apply")
-
-    def cmd_password(self, *args):
-        if not args:
-            self.say(f"  sys_edit password: {mask(self.env.get('NEWHUMAN_EDIT_PASSWORD', ''))}")
-            return
-        value = " ".join(args)
-        self.env["NEWHUMAN_EDIT_PASSWORD"] = value
-        write_env(self.env)
-        self.say(f"  password = {mask(value)}  (restart to apply)")
-
-    def cmd_groups(self, *_):
-        self.header("groups")
-        names = set(self.logs.groups())
-        state = self.settings().state_path
-        p = Path(state)
-        if p.exists():
-            try:
-                import json
-
-                data = json.loads(p.read_text(encoding="utf-8"))
-                names |= set(data.get("groups", {}).keys())
-            except Exception:
-                pass
-        if not names:
-            self.say("  (no groups yet)")
-            return
-        for g in sorted(names):
-            mark = " *" if g == self.current else "  "
-            print(f" {mark} {g}")
-
-    def cmd_group(self, *args):
-        if not args:
-            self.say(f"  current group: {self.current}")
-            return
-        self.current = args[0]
-        self.say(f"  current group = {self.current}")
-
-    def cmd_log(self, *args):
-        n = int(args[0]) if args and args[0].isdigit() else 40
-        self.header(f"log (mixed, all groups) last {n}")
-        for line in self.logs.tail(limit=n):
-            print("  " + line)
-
-    def cmd_logg(self, *args):
-        if not args:
-            self.say("usage: logg <group> [n]")
-            return
-        g = args[0]
-        n = int(args[1]) if len(args) > 1 and args[1].isdigit() else 40
-        self.header(f"log group={g} last {n}")
-        for line in self.logs.tail(group_id=g, limit=n):
-            print("  " + line)
-
-    def cmd_logc(self, *args):
-        if not args:
-            self.say("usage: logc <channel> [n]   channels: " + ", ".join(CHANNELS))
-            return
-        c = args[0].lower()
-        n = int(args[1]) if len(args) > 1 and args[1].isdigit() else 40
-        self.header(f"log channel={c} last {n}")
-        for line in self.logs.tail(channel=c, limit=n):
-            print("  " + line)
-
-    def cmd_channels(self, *_):
-        self.header("channels")
-        for c in CHANNELS:
-            print(f"  {c}")
-
-    def cmd_test(self, *args):
-        if not args:
-            self.say("usage: test <text>")
-            return
-        text = " ".join(args)
-        from newhuman.app import App
-
-        self.say(f"  simulating in group '{self.current}' ...")
+    def pause(self) -> None:
         try:
-            app = App(self.settings())
-            result = app.handle_text(f"(chat_mode) {text}", group_id=self.current, sender_id="console")
-        except Exception as e:  # noqa: BLE001
-            self.say(f"  error: {e}")
-            return
-        if result is None:
-            self.say("  no candidate (speaker stays silent)")
-            return
-        if hasattr(result, "decision"):
-            self.say(f"  decision : {result.decision.value}")
-            self.say(f"  category : {result.category}")
-            if result.final_text:
-                self.say(f"  final    : {result.final_text}")
-            if result.reason:
-                self.say(f"  reason   : {result.reason}")
-        else:
-            self.say(f"  {result}")
+            input("\n  回车返回菜单…")
+        except (EOFError, KeyboardInterrupt):
+            print()
 
-    def cmd_unblock(self, *args):
-        if not args:
-            self.say("usage: unblock <user_id>")
-            return
-        from newhuman.app import App
+    def prompt(self, label: str, allow_empty: bool = False) -> str | None:
+        try:
+            v = input(f"  {label}: ").strip()
+        except (EOFError, KeyboardInterrupt):
+            print()
+            return None
+        if not v and not allow_empty:
+            self.say("  已取消")
+            return None
+        return v
 
-        app = App(self.settings())
-        app.security.unblock(self.current, args[0])
-        self.logs.emit(self.current, "security", "account unblocked from console", user=args[0])
-        self.say(f"  unblocked {args[0]} in {self.current}")
+    def ask_int(self, label: str, default: int) -> int:
+        v = self.prompt(f"{label} [默认 {default}]", allow_empty=True)
+        if v is None or v == "":
+            return default
+        try:
+            return int(v)
+        except ValueError:
+            self.say("  不是数字，用默认值")
+            return default
 
-    def cmd_restart(self, *_):
-        if not Path("/etc/systemd/system/newhuman-web.service").exists():
-            self.say("  no systemd units found on this host")
-            return
-        for unit in ("newhuman-web", "newhuman-qq"):
-            try:
-                subprocess.run(["systemctl", "restart", unit], check=False, timeout=30)
-                self.say(f"  restarted {unit}")
-            except Exception as e:  # noqa: BLE001
-                self.say(f"  {unit}: {e}")
-
-    def cmd_reload(self, *_):
+    def reload_env(self) -> None:
         self.env = read_env()
         self.logs = LogBus(self.env.get("NEWHUMAN_LOG_DIR", "data/logs"))
-        self.say("  reloaded .env")
 
-    def cmd_status(self, *_):
-        self.header("status")
+    # ------------------------------------------------------------------ menu
+    def menu(self, title: str, items: list[tuple[str, str]], footer: str = "") -> str | None:
+        self.head(title)
+        for key, label in items:
+            print(f"  [{key}] {label}")
+        if footer:
+            print(f"\n  {footer}")
+        try:
+            return input(f"\nnewhuman[{self.current}]> ").strip()
+        except (EOFError, KeyboardInterrupt):
+            print()
+            return "0"
+
+    def run(self) -> None:
+        print(BANNER)
+        print("  输入序号选择，或直接输入命令。  h=帮助  q=退出\n")
+        try:
+            import readline  # noqa: F401
+        except Exception:
+            pass
+        while self.running:
+            choice = self.menu(
+                "NewHuman 主菜单",
+                [
+                    ("1", "状态总览"),
+                    ("2", "模型配置"),
+                    ("3", "思考强度"),
+                    ("4", "API 与密码"),
+                    ("5", "群管理"),
+                    ("6", "日志查看"),
+                    ("7", "模拟测试"),
+                    ("8", "安全与解封"),
+                    ("9", "服务控制"),
+                    ("0", "退出"),
+                ],
+                footer="直接输入 status / show / log / logg <群> / logc <频道> / test <文本> 也能用",
+            )
+            if choice is None:
+                break
+            self.dispatch(choice)
+        print("  bye")
+
+    def dispatch(self, raw: str) -> None:
+        raw = raw.strip()
+        if not raw:
+            return
+        if raw.lower() in {"q", "quit", "exit", "0"}:
+            self.running = False
+            return
+        if raw.lower() in {"h", "help", "?"}:
+            self.page_help()
+            return
+        if raw.isdigit():
+            {
+                "1": self.page_status,
+                "2": self.menu_model,
+                "3": self.menu_think,
+                "4": self.menu_api,
+                "5": self.menu_group,
+                "6": self.menu_log,
+                "7": self.page_test,
+                "8": self.page_security,
+                "9": self.menu_service,
+            }.get(raw, self.page_help)()
+            return
+        # 直接命令
+        try:
+            parts = shlex.split(raw)
+        except ValueError:
+            parts = raw.split()
+        cmd, args = parts[0].lower(), parts[1:]
+        table = {
+            "status": lambda: self.page_status(),
+            "show": self.page_show,
+            "config": self.page_show,
+            "groups": self.page_groups,
+            "group": lambda: self.set_group(args[0]) if args else self.say(f"  当前群: {self.current}"),
+            "log": lambda: self.show_log(mixed=True, n=int(args[0]) if args and args[0].isdigit() else 40),
+            "logg": lambda: self.show_log(group=args[0] if args else None, n=int(args[1]) if len(args) > 1 and args[1].isdigit() else 40),
+            "logc": lambda: self.show_log(channel=args[0] if args else None, n=int(args[1]) if len(args) > 1 and args[1].isdigit() else 40),
+            "channels": self.page_channels,
+            "test": lambda: self.run_test(" ".join(args)) if args else self.page_test(),
+            "unblock": lambda: self.unblock(args[0]) if args else self.page_security(),
+            "restart": self.restart_services,
+            "reload": lambda: (self.reload_env(), self.say("  已重载 .env")),
+        }
+        fn = table.get(cmd)
+        if fn is None:
+            self.say(f"  未知输入: {raw}   (h=帮助)")
+            return
+        try:
+            fn()
+        except Exception as e:  # noqa: BLE001
+            self.say(f"  出错: {e}")
+
+    # ---------------------------------------------------------------- pages
+    def page_help(self) -> None:
+        self.head("帮助")
+        print("  菜单：输入序号即可。")
+        print("  命令：status show groups group log logg logc channels test unblock restart reload")
+        print("  任何配置改动都写入 .env，改完选 [9] 服务控制 → 重启生效。")
+        self.pause()
+
+    def page_status(self) -> None:
+        self.head("状态总览")
         s = self.settings()
-        print(f"  base url      {s.openai_base_url}")
-        print(f"  main model    {s.main_model}   thinking={s.thinking_main}")
-        print(f"  post model    {s.post_model}   thinking={s.thinking_post}")
-        print(f"  edit model    {s.edit_model}   thinking={s.thinking_edit}")
-        print(f"  fallbacks     {s.model_fallbacks or '(none)'}")
-        print(f"  state file    {s.state_path}")
-        print(f"  log dir       {s.log_dir}")
-        print(f"  groups        {len(self.logs.groups())} with logs")
+        print(f"  API 端点      {s.openai_base_url}")
+        print(f"  主对话模型    {s.main_model:<22} 思考={s.thinking_main}")
+        print(f"  后处理模型    {s.post_model:<22} 思考={s.thinking_post}")
+        print(f"  编辑模型      {s.edit_model:<22} 思考={s.thinking_edit}")
+        print(f"  回退链        {s.model_fallbacks or '(无)'}")
+        print(f"  状态文件      {s.state_path}")
+        print(f"  日志目录      {s.log_dir}")
+        print(f"  有日志的群    {len(self.logs.groups())}")
+        print(f"  当前群        {self.current}")
         for unit in ("newhuman-web", "newhuman-qq"):
             try:
                 r = subprocess.run(
@@ -344,67 +244,349 @@ class Console:
                 )
                 print(f"  {unit:<14} {r.stdout.strip() or 'unknown'}")
             except Exception:
-                print(f"  {unit:<14} (systemd unavailable)")
+                print(f"  {unit:<14} (systemd 不可用)")
+        self.pause()
 
-    # ---------- loop ----------
-    def dispatch(self, line: str) -> None:
-        line = line.strip()
-        if not line:
-            return
-        try:
-            parts = shlex.split(line)
-        except ValueError:
-            parts = line.split()
-        cmd, args = parts[0].lower(), parts[1:]
-        table = {
-            "help": self.cmd_help, "h": self.cmd_help, "?": self.cmd_help,
-            "status": self.cmd_status,
-            "show": self.cmd_show, "config": self.cmd_show,
-            "set": self.cmd_set,
-            "model": self.cmd_model,
-            "think": self.cmd_think, "thinking": self.cmd_think,
-            "api": self.cmd_api,
-            "password": self.cmd_password, "passwd": self.cmd_password,
-            "groups": self.cmd_groups,
-            "group": self.cmd_group,
-            "log": self.cmd_log,
-            "logg": self.cmd_logg,
-            "logc": self.cmd_logc,
-            "channels": self.cmd_channels,
-            "test": self.cmd_test,
-            "unblock": self.cmd_unblock,
-            "restart": self.cmd_restart,
-            "reload": self.cmd_reload,
-        }
-        if cmd in {"exit", "quit", "q"}:
-            self.running = False
-            return
-        fn = table.get(cmd)
-        if fn is None:
-            self.say(f"  unknown command: {cmd}  (try 'help')")
-            return
-        try:
-            fn(*args)
-        except TypeError as e:
-            self.say(f"  bad arguments: {e}")
-        except Exception as e:  # noqa: BLE001
-            self.say(f"  error: {e}")
+    def page_show(self) -> None:
+        self.head("全部配置")
+        for k, (label, secret) in FIELDS.items():
+            v = self.env.get(k, "")
+            print(f"  {label:<22} {mask(v) if secret else (v or '(未设置)')}")
+        print(f"\n  env 文件: {ENV_PATH.resolve()}")
+        self.pause()
 
-    def run(self) -> None:
-        print(BANNER)
-        print("  type 'help' for commands, 'exit' to leave\n")
-        try:
-            import readline  # noqa: F401
-        except Exception:
-            pass
-        while self.running:
+    def menu_model(self) -> None:
+        while True:
+            c = self.menu(
+                "模型配置",
+                [
+                    ("1", "查看当前模型"),
+                    ("2", "设置 主对话 模型"),
+                    ("3", "设置 后处理 模型"),
+                    ("4", "设置 编辑 模型"),
+                    ("5", "设置 回退模型链"),
+                    ("0", "返回"),
+                ],
+            )
+            if c in {None, "0", "q"}:
+                return
+            if c == "1":
+                self.head("当前模型")
+                for slot in SLOTS:
+                    print(f"  {SLOT_CN[slot]:<8} {self.env.get(f'NEWHUMAN_{slot.upper()}_MODEL', '(未设置)')}")
+                print(f"  回退链   {self.env.get('NEWHUMAN_MODEL_FALLBACKS', '(无)')}")
+                self.pause()
+            elif c in {"2", "3", "4"}:
+                slot = SLOTS[int(c) - 2]
+                v = self.prompt(f"{SLOT_CN[slot]} 模型名（auto / deepseek-v4-pro / …）")
+                if v:
+                    self.env[f"NEWHUMAN_{slot.upper()}_MODEL"] = v
+                    write_env(self.env)
+                    self.say(f"  {SLOT_CN[slot]} 模型 = {v}    改完去 [9] 重启生效")
+                    self.pause()
+            elif c == "5":
+                v = self.prompt("回退模型链，逗号分隔，可留空清除", allow_empty=True)
+                if v is not None:
+                    self.env["NEWHUMAN_MODEL_FALLBACKS"] = v
+                    write_env(self.env)
+                    self.say(f"  回退链 = {v or '(无)'}")
+                    self.pause()
+            else:
+                return
+
+    def menu_think(self) -> None:
+        while True:
+            c = self.menu(
+                "思考强度",
+                [
+                    ("1", "查看当前设置"),
+                    ("2", "主对话 思考强度"),
+                    ("3", "后处理 思考强度"),
+                    ("4", "编辑 思考强度"),
+                    ("0", "返回"),
+                ],
+                footer=f"可选值: {' / '.join(THINK_LEVELS)}",
+            )
+            if c in {None, "0", "q"}:
+                return
+            if c == "1":
+                self.head("当前思考强度")
+                for slot in SLOTS:
+                    print(f"  {SLOT_CN[slot]:<8} {self.env.get(f'NEWHUMAN_THINKING_{slot.upper()}', 'off')}")
+                self.pause()
+            elif c in {"2", "3", "4"}:
+                slot = SLOTS[int(c) - 2]
+                v = self.prompt(f"{SLOT_CN[slot]} 思考强度 [{'/'.join(THINK_LEVELS)}]")
+                if v:
+                    v = v.lower()
+                    if v not in THINK_LEVELS:
+                        self.say("  不在可选值内")
+                    else:
+                        self.env[f"NEWHUMAN_THINKING_{slot.upper()}"] = v
+                        write_env(self.env)
+                        self.say(f"  {SLOT_CN[slot]} 思考 = {v}    改完去 [9] 重启生效")
+                    self.pause()
+            else:
+                return
+
+    def menu_api(self) -> None:
+        while True:
+            c = self.menu(
+                "API 与密码",
+                [
+                    ("1", "查看"),
+                    ("2", "设置 API 端点"),
+                    ("3", "设置 API 密钥"),
+                    ("4", "设置 sys_edit 密码"),
+                    ("5", "设置 QQ App ID"),
+                    ("6", "设置 QQ App Secret"),
+                    ("7", "设置 QQ 统一账号 ID"),
+                    ("0", "返回"),
+                ],
+            )
+            if c in {None, "0", "q"}:
+                return
+            if c == "1":
+                self.head("API 与凭据")
+                print(f"  API 端点        {self.env.get('OPENAI_BASE_URL', '(未设置)')}")
+                print(f"  API 密钥        {mask(self.env.get('OPENAI_API_KEY', ''))}")
+                print(f"  sys_edit 密码   {mask(self.env.get('NEWHUMAN_EDIT_PASSWORD', ''))}")
+                print(f"  QQ App ID       {self.env.get('QQ_APP_ID', '(未设置)')}")
+                print(f"  QQ App Secret   {mask(self.env.get('QQ_APP_SECRET', ''))}")
+                print(f"  QQ 统一账号     {self.env.get('QQ_UNIFIED_ACCOUNT_ID', '(未设置)')}")
+                self.pause()
+            elif c in {"2", "3", "4", "5", "6", "7"}:
+                key, label, secret = {
+                    "2": ("OPENAI_BASE_URL", "API 端点", False),
+                    "3": ("OPENAI_API_KEY", "API 密钥", True),
+                    "4": ("NEWHUMAN_EDIT_PASSWORD", "sys_edit 密码", True),
+                    "5": ("QQ_APP_ID", "QQ App ID", False),
+                    "6": ("QQ_APP_SECRET", "QQ App Secret", True),
+                    "7": ("QQ_UNIFIED_ACCOUNT_ID", "QQ 统一账号 ID", False),
+                }[c]
+                v = self.prompt(label)
+                if v:
+                    self.env[key] = v
+                    write_env(self.env)
+                    self.say(f"  {label} = {mask(v) if secret else v}    改完去 [9] 重启生效")
+                    self.pause()
+            else:
+                return
+
+    def page_groups(self) -> None:
+        self.head("群列表")
+        names = set(self.logs.groups())
+        p = Path(self.settings().state_path)
+        if p.exists():
             try:
-                line = input(f"newhuman[{self.current}]> ")
-            except (EOFError, KeyboardInterrupt):
-                print()
-                break
-            self.dispatch(line)
-        print("  bye")
+                import json
+
+                names |= set(json.loads(p.read_text(encoding="utf-8")).get("groups", {}).keys())
+            except Exception:
+                pass
+        if not names:
+            self.say("  (还没有群)")
+        for g in sorted(names):
+            print(f"  {'*' if g == self.current else ' '} {g}")
+        self.pause()
+
+    def set_group(self, g: str) -> None:
+        self.current = g
+        self.say(f"  当前群 = {g}")
+
+    def menu_group(self) -> None:
+        while True:
+            c = self.menu(
+                "群管理",
+                [
+                    ("1", "列出群"),
+                    ("2", "切换当前群"),
+                    ("3", "查看当前群概况"),
+                    ("0", "返回"),
+                ],
+            )
+            if c in {None, "0", "q"}:
+                return
+            if c == "1":
+                self.page_groups()
+            elif c == "2":
+                v = self.prompt("群 ID")
+                if v:
+                    self.set_group(v)
+                    self.pause()
+            elif c == "3":
+                self.head(f"群 {self.current}")
+                recs = self.logs.read(group_id=self.current, limit=200)
+                counts: dict[str, int] = {}
+                for r in recs:
+                    counts[r.get("channel", "?")] = counts.get(r.get("channel", "?"), 0) + 1
+                if not counts:
+                    self.say("  (无日志)")
+                for ch, n in sorted(counts.items()):
+                    print(f"  {ch:<10} {n} 条")
+                self.pause()
+            else:
+                return
+
+    def show_log(self, group: str | None = None, channel: str | None = None, mixed: bool = False, n: int = 40) -> None:
+        title = "混合日志（全部群）" if mixed else f"日志 group={group or '-'} channel={channel or '-'}"
+        self.head(f"{title}  最近 {n} 条")
+        lines = list(self.logs.tail(group_id=group, channel=channel, limit=n))
+        if not lines:
+            self.say("  (无日志)")
+        for line in lines:
+            print("  " + line)
+        self.pause()
+
+    def menu_log(self) -> None:
+        while True:
+            c = self.menu(
+                "日志查看",
+                [
+                    ("1", "混合日志（全部群）"),
+                    ("2", "当前群日志"),
+                    ("3", "指定群日志"),
+                    ("4", "指定频道日志"),
+                    ("5", "频道列表"),
+                    ("0", "返回"),
+                ],
+                footer=f"频道: {' / '.join(CHANNELS)}",
+            )
+            if c in {None, "0", "q"}:
+                return
+            if c == "1":
+                self.show_log(mixed=True, n=self.ask_int("条数", 40))
+            elif c == "2":
+                self.show_log(group=self.current, n=self.ask_int("条数", 40))
+            elif c == "3":
+                g = self.prompt("群 ID")
+                if g:
+                    self.show_log(group=g, n=self.ask_int("条数", 40))
+            elif c == "4":
+                ch = self.prompt("频道")
+                if ch:
+                    if ch not in CHANNELS:
+                        self.say("  未知频道")
+                    else:
+                        self.show_log(channel=ch, n=self.ask_int("条数", 40))
+            elif c == "5":
+                self.page_channels()
+            else:
+                return
+
+    def page_channels(self) -> None:
+        self.head("日志频道")
+        for c in CHANNELS:
+            print(f"  {c}")
+        self.pause()
+
+    def run_test(self, text: str) -> None:
+        from newhuman.app import App
+
+        self.say(f"  在群 '{self.current}' 跑一次 chat_mode 模拟…")
+        try:
+            app = App(self.settings())
+            result = app.handle_text(f"(chat_mode) {text}", group_id=self.current, sender_id="console")
+        except Exception as e:  # noqa: BLE001
+            self.say(f"  出错: {e}")
+            self.pause()
+            return
+        if result is None:
+            self.say("  没有候选（保持沉默）")
+        elif hasattr(result, "decision"):
+            self.say(f"  决定     {result.decision.value}")
+            self.say(f"  类别     {result.category}")
+            if result.final_text:
+                self.say(f"  最终文本 {result.final_text}")
+            if result.reason:
+                self.say(f"  原因     {result.reason}")
+        else:
+            self.say(f"  {result}")
+        self.pause()
+
+    def page_test(self) -> None:
+        v = self.prompt("输入群友消息文本")
+        if v:
+            self.run_test(v)
+
+    def page_security(self) -> None:
+        self.head(f"安全状态  群={self.current}")
+        try:
+            from newhuman.app import App
+
+            app = App(self.settings())
+            g = app.repository.group(self.current)
+            states = g.get("security_states", {})
+            if not states:
+                self.say("  (无记录)")
+            for uid, s in states.items():
+                print(f"  {uid:<16} {s.get('status'):<8} 警告次数={s.get('warning_count', 0)}")
+        except Exception as e:  # noqa: BLE001
+            self.say(f"  读取失败: {e}")
+        v = self.prompt("要解封的用户 ID（留空跳过）", allow_empty=True)
+        if v:
+            self.unblock(v)
+        else:
+            self.pause()
+
+    def unblock(self, user: str) -> None:
+        from newhuman.app import App
+
+        try:
+            app = App(self.settings())
+            app.security.unblock(self.current, user)
+            self.logs.emit(self.current, "security", "unblocked from console", user=user)
+            self.say(f"  已在群 {self.current} 解封 {user}")
+        except Exception as e:  # noqa: BLE001
+            self.say(f"  出错: {e}")
+        self.pause()
+
+    def restart_services(self) -> None:
+        if not Path("/etc/systemd/system/newhuman-web.service").exists():
+            self.say("  本机没有 newhuman systemd 单元")
+            self.pause()
+            return
+        for unit in ("newhuman-web", "newhuman-qq"):
+            try:
+                subprocess.run(["systemctl", "restart", unit], check=False, timeout=30)
+                self.say(f"  已重启 {unit}")
+            except Exception as e:  # noqa: BLE001
+                self.say(f"  {unit}: {e}")
+        self.pause()
+
+    def menu_service(self) -> None:
+        while True:
+            c = self.menu(
+                "服务控制",
+                [
+                    ("1", "重启服务（应用配置）"),
+                    ("2", "查看服务状态"),
+                    ("3", "重载 .env"),
+                    ("0", "返回"),
+                ],
+            )
+            if c in {None, "0", "q"}:
+                return
+            if c == "1":
+                self.restart_services()
+            elif c == "2":
+                self.head("服务状态")
+                for unit in ("newhuman-web", "newhuman-qq"):
+                    try:
+                        r = subprocess.run(
+                            ["systemctl", "is-active", unit],
+                            capture_output=True, text=True, timeout=10,
+                        )
+                        print(f"  {unit:<14} {r.stdout.strip() or 'unknown'}")
+                    except Exception:
+                        print(f"  {unit:<14} (systemd 不可用)")
+                self.pause()
+            elif c == "3":
+                self.reload_env()
+                self.say("  已重载")
+                self.pause()
+            else:
+                return
 
 
 def main() -> None:
