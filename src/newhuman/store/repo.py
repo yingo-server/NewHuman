@@ -56,7 +56,6 @@ class Repo:
         self.bot_dir = self.root / "bots" / safe(bot_id)
         self.groups_dir = self.bot_dir / "groups"
         ensure_dir(self.groups_dir)
-        self.record_boot()
 
     # ---------- runtime ----------
     @property

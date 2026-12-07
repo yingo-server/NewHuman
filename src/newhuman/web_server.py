@@ -285,7 +285,7 @@ async def health_probe():
 
     client = LLMClient(settings)
     try:
-        out = await client.chat(
+        res = await client.chat(
             model=settings.post_model,
             system="Reply with the single word: ok",
             user="ping",
@@ -293,7 +293,8 @@ async def health_probe():
             thinking="off",
             max_tokens=16,
         )
-        return {"ok": True, "model": settings.post_model, "reply": out[:40]}
+        content = (res.get("content") if isinstance(res, dict) else str(res)) or ""
+        return {"ok": bool(content), "model": settings.post_model, "reply": content.strip()[:40]}
     except Exception as e:  # noqa: BLE001
         return {"ok": False, "model": settings.post_model, "error": str(e)[:300]}
 

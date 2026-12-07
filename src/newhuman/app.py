@@ -23,6 +23,7 @@ class App:
         self.settings = settings
         self.bot_id = bot_id
         self.repo = Repo(settings.data_root, bot_id)
+        self.repo.record_boot()
         self.client = LLMClient(settings)
         self.post = PostGate(self.client, settings)
         self.sender = send
