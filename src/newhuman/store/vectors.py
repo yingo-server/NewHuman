@@ -33,10 +33,12 @@ class VectorStore:
         self.keep = keep
 
     def _load(self) -> dict:
-        return read_json(
+        data = read_json(
             self.path,
             {"schema": 1, "group_id": self.group_id, "model": "", "items": []},
         )
+        # a hand-edited or crashed file may not be an object at all
+        return data if isinstance(data, dict) else {"schema": 1, "items": []}
 
     def model(self) -> str:
         return self._load().get("model", "")
@@ -47,9 +49,12 @@ class VectorStore:
     def upsert(self, message_id: str, ts: int, text: str, vec: list[float],
                model: str, kind: str = "chat") -> None:
         def mutate(data: dict) -> None:
-            items = [x for x in data.get("items", []) if x.get("id") != message_id]
+            raw = data.get("items")
+            if not isinstance(raw, list):
+                raw = []          # corrupt file: rebuild instead of crashing
+            items = [x for x in raw if isinstance(x, dict) and x.get("id") != message_id]
             items.append({"id": message_id, "ts": ts, "text": text[:400],
-                          "vec": vec, "kind": kind})
+                          "vec": vec, "kind": kind, "model": model})
             # keep the newest N; ids are appended in arrival order
             data["items"] = items[-self.keep:]
             data["model"] = model
@@ -59,7 +64,7 @@ class VectorStore:
                     mutate)
 
     def search(self, vec: list[float], k: int = 6, min_score: float = 0.25,
-               exclude_ids: set[str] | None = None) -> list[dict]:
+               exclude_ids: set[str] | None = None, model: str = "") -> list[dict]:
         skip = exclude_ids or set()
         raw = self._load().get("items")
         if not isinstance(raw, list):
@@ -72,6 +77,10 @@ class VectorStore:
                 continue
             item_vec = item.get("vec")
             if not isinstance(item_vec, list):
+                continue
+            # vectors from another embedding model are not comparable
+            item_model = item.get("model")
+            if item_model and model and item_model != model:
                 continue
             score = _cosine(vec, item_vec)
             if score >= min_score:

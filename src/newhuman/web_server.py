@@ -381,11 +381,11 @@ def bot_enabled(bot_id: str, enabled: bool = True):
 
 
 @app.delete("/api/bots/{bot_id}")
-def bot_delete(bot_id: str):
-    if not remove_bot(settings.data_root, bot_id):
-        raise HTTPException(404, "bot not found")
+def bot_delete(bot_id: str, purge: bool = False):
+    if not remove_bot(settings.data_root, bot_id, purge_data=purge):
+        raise HTTPException(404, "找不到这个机器人，可能已被删除。")
     apps.pop(bot_id, None)
-    return {"ok": True}
+    return {"ok": True, "purged": purge}
 
 
 # ---------- groups ----------

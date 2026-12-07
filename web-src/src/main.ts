@@ -317,9 +317,9 @@ async function renderRules(): Promise<string> {
         ${f("消息合并等待（秒）", "s-debounce", settings.debounce, "群友连发几条时，等这么久再一起回复")}
         ${f("记忆向量模型", "s-embed-model", settings.embed_model, "留空则只用最近几条消息做记忆")}
         ${`<label class="field"><span>记忆模式</span><select id="s-memory-mode">
-        ${[["auto","自动"],["vector","向量记忆"],["window","最近消息"],["off","关闭记忆"]]
-          .map(([v,t]) => `<option value="${v}"${settings.memory_mode === v ? " selected" : ""}>${t}</option>`).join("")}
-      </select><small>不确定就选「自动」</small></label>`}
+        ${[["auto", "自动（推荐）"], ["vector", "只走向量"], ["window", "只用最近消息"]]
+          .map(([v, t]) => `<option value="${v}"${(settings.memory_mode === v || (v === "window" && settings.memory_mode === "off")) ? " selected" : ""}>${t}</option>`).join("")}
+      </select><small>自动：有向量模型就检索旧的相似对话，失败自动退回最近消息。只用最近消息：不做向量检索。</small></label>`}
       </div>
       <div class="toolbar"><button id="settings-save" class="primary">保存参数</button><button data-act="memprobe">测试记忆检索</button></div>`)
     + card("待处理备忘", memoRows);
@@ -621,7 +621,10 @@ $("view").addEventListener("click", async (e) => {
       }
       if (act === "memprobe") {
         const r = await post<any>("/api/memory/probe");
-        toast(r.ok ? tf(`记忆检索可用 · ${r.model} · ${r.dim} 维`, `Memory search OK · ${r.model} · ${r.dim} dims`) : tf("记忆检索不可用，已回退为只带最近几条消息。", "Memory search unavailable; using the latest messages only."), !r.ok);
+        toast(r.ok
+          ? tf(`记忆检索可用 · ${r.model} · ${r.dim} 维 · 已索引 ${r.indexed ?? 0} 条，可召回 ${r.retrievable ?? 0} 条`,
+               `Memory search OK · ${r.model} · ${r.dim} dims · ${r.indexed ?? 0} indexed, ${r.retrievable ?? 0} retrievable`)
+          : tf(`记忆检索不可用：${r.error || "未知原因"}`, `Memory search unavailable: ${r.error || "unknown reason"}`), !r.ok);
         return;
       }
       return;

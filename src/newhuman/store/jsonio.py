@@ -7,8 +7,14 @@ import json
 import os
 import tempfile
 import threading
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
+
+try:  # POSIX advisory lock; absent on some platforms
+    import fcntl
+except ImportError:  # pragma: no cover
+    fcntl = None  # type: ignore[assignment]
 
 _locks: dict[str, threading.RLock] = {}
 _guard = threading.Lock()
@@ -21,6 +27,31 @@ def lock_for(path: str | Path) -> threading.RLock:
             _locks[key] = threading.RLock()
         return _locks[key]
 
+
+@contextmanager
+def file_lock(path: str | Path):
+    """Cross-process exclusive lock so two processes cannot lose writes.
+
+    The in-process RLock only serialises threads; runner and web are separate
+    processes writing the same vectors.json, which silently dropped ~60% of
+    entries in testing.
+    """
+    if fcntl is None:
+        with lock_for(path):
+            yield
+        return
+    lock_path = Path(str(path) + ".lock")
+    ensure_dir(lock_path.parent)
+    fh = open(lock_path, "a+")
+    try:
+        fcntl.flock(fh.fileno(), fcntl.LOCK_EX)
+        with lock_for(path):
+            yield
+    finally:
+        try:
+            fcntl.flock(fh.fileno(), fcntl.LOCK_UN)
+        finally:
+            fh.close()
 
 def ensure_dir(path: str | Path) -> Path:
     p = Path(path)
@@ -62,7 +93,7 @@ def write_json(path: str | Path, data: Any) -> None:
 def update_json(path: str | Path, default: Any, mutate) -> Any:
     """Read-modify-write under one lock."""
     p = Path(path)
-    with lock_for(p):
+    with file_lock(p):
         data = read_json(p, default)
         mutate(data)
         write_json(p, data)

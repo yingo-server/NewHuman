@@ -70,15 +70,26 @@ class Pipeline:
         store = VectorStore(self.repo.gdir(gid), gid)
         recent_ids = {r["id"] for r in self.repo.messages(gid, 15)}
         try:
-            hits = store.search(vec, k=4, exclude_ids=recent_ids)
+            hits = store.search(vec, k=4, min_score=0.30,
+                                exclude_ids=recent_ids,
+                                model=self.settings.embed_model)
         except Exception as exc:  # a corrupt index must never kill a reply
             self.repo.add_security_event(gid, {
                 "kind": "vector_error", "action": "fallback",
                 "note": f"index unreadable, using window: {exc}",
             })
             return []
-        # 只有明显相关才注入，避免每轮塞两条随机旧话
-        return [f"(旧) {h['text']}" for h in hits if h.get("text") and h.get("score", 0) >= 0.45]
+        # 绝对阈值 + 相对分差：只留明显高于次优的那条，避免塞随机旧话
+        if not hits:
+            return []
+        best = hits[0].get("score", 0.0)
+        second = hits[1].get("score", 0.0) if len(hits) > 1 else 0.0
+        keep = [h for h in hits
+                if h.get("text")
+                and h.get("score", 0) >= 0.45
+                and (h["score"] >= best - 1e-9)
+                and (h["score"] >= second + 0.03 or h["score"] >= 0.60)]
+        return [f"(旧) {h['text']}" for h in keep]
 
     async def _index(self, gid: str, message_id: str, text: str, kind: str = "chat") -> None:
         """Best-effort indexing. Never raises into the chat path."""
@@ -106,7 +117,8 @@ class Pipeline:
 
         self.ctx.recalled = await self._recall(gid, records)
         context_main = self.ctx.main(gid, incoming)
-        steps.append({"kind": "context", "main_chars": len(context_main)})
+        steps.append({"kind": "context", "main_chars": len(context_main),
+                      "recalled": list(getattr(self.ctx, "recalled", []) or [])})
 
         if emit:
             await emit({"type": "stage", "stage": "main"})

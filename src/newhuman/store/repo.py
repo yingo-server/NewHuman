@@ -537,12 +537,18 @@ def upsert_bot(root: str, bot: dict) -> list[dict]:
     return bots
 
 
-def remove_bot(root: str, bot_id: str) -> bool:
+def remove_bot(root: str, bot_id: str, purge_data: bool = False) -> bool:
     bots = load_bots(root)
     kept = [b for b in bots if b["id"] != bot_id]
     if len(kept) == len(bots):
         return False
     save_bots(root, kept)
+    if purge_data:
+        # history and vectors are otherwise left on disk forever
+        import shutil
+        target = Path(root) / "bots" / safe(bot_id)
+        if target.is_dir():
+            shutil.rmtree(target, ignore_errors=True)
     return True
 
 
