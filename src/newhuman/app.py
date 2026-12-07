@@ -8,7 +8,7 @@ import time
 
 from newhuman.llm.client import LLMClient
 from newhuman.post.gate import PostGate
-from newhuman.runtime.command import LOCKED_REPLY, help_text, is_help
+from newhuman.runtime.command import LOCKED_REPLY, help_text, is_help, warning_text
 from newhuman.runtime.debounce import Debouncer
 from newhuman.runtime.pipeline import Pipeline
 from newhuman.runtime.ratelimit import RateLimiter
