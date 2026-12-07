@@ -499,6 +499,8 @@ $("nav").addEventListener("click", (e) => {
   const el = (e.target as HTMLElement).closest<HTMLElement>("[data-nav]");
   if (!el) return;
   view = el.dataset.nav as ViewName;
+  // 记住当前页，刷新后仍停在这里
+  try { history.replaceState(null, "", "#/" + view); } catch { /* ignore */ }
   void render();
 });
 

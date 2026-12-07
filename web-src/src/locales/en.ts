@@ -16,6 +16,8 @@ export const EN: Record<string, string> = {
   "今日收到": "Received today",
   "今日发出": "Sent today",
   "运行时长": "Uptime",
+  "本次运行时长": "Uptime (this run)",
+  "自首次启动": "Since first start",
   "首次启动": "First started",
   "已运行时长": "Total runtime",
   "启动次数": "Startups",
