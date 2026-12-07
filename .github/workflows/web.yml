@@ -27,7 +27,7 @@ jobs:
 
       - name: Install toolchain
         working-directory: web-src
-        run: npm ci
+        run: npm install --no-audit --no-fund
 
       - name: Typecheck
         working-directory: web-src
