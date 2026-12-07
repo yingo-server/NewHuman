@@ -24,10 +24,28 @@ WRITABLE = {
 
 # Changing these requires a process restart: their values are captured when
 # App/LLMClient/RateLimiter/Debouncer are constructed.
-RESTART_REQUIRED = {
-    "openai_base_url", "debounce_seconds", "rate_user_window",
-    "rate_user_limit", "rate_user_minute", "rate_group_minute",
+FIELDS = {
+    "openai_base_url": {"label": "接口地址", "type": "str", "group": "models", "restart": True, "help": "OpenAI 兼容 API 地址；改动需重启。"},
+    "main_model": {"label": "主对话模型", "type": "str", "group": "models"},
+    "post_model": {"label": "后处理模型", "type": "str", "group": "models"},
+    "edit_model": {"label": "改人格模型", "type": "str", "group": "models"},
+    "model_fallbacks": {"label": "回退模型链", "type": "str", "group": "models", "help": "逗号分隔，主模型失败时依次尝试。"},
+    "thinking_main": {"label": "主对话思考强度", "type": "enum", "enum": ["off","none","minimal","low","medium","high"], "group": "models"},
+    "thinking_post": {"label": "后处理思考强度", "type": "enum", "enum": ["off","none","minimal","low","medium","high"], "group": "models"},
+    "thinking_edit": {"label": "改人格思考强度", "type": "enum", "enum": ["off","none","minimal","low","medium","high"], "group": "models"},
+    "max_tokens_main": {"label": "主对话最大输出", "type": "int", "unit": "Token", "min": 16, "max": 32000, "group": "models"},
+    "max_tokens_post": {"label": "后处理最大输出", "type": "int", "unit": "Token", "min": 16, "max": 32000, "group": "models"},
+    "max_tokens_edit": {"label": "改人格最大输出", "type": "int", "unit": "Token", "min": 16, "max": 32000, "group": "models"},
+    "debounce_seconds": {"label": "消息合并等待", "type": "float", "unit": "秒", "min": 0, "max": 60, "group": "chat", "restart": True, "help": "群友连发几条时，等这么久再一起回复；0 表示不合并。"},
+    "rate_user_window": {"label": "单用户窗口", "type": "int", "unit": "秒", "min": 1, "max": 3600, "group": "chat", "restart": True},
+    "rate_user_limit": {"label": "窗口内最多", "type": "int", "unit": "条", "min": 1, "max": 1000, "group": "chat", "restart": True},
+    "rate_user_minute": {"label": "单用户每分钟", "type": "int", "unit": "条", "min": 1, "max": 10000, "group": "chat", "restart": True},
+    "rate_group_minute": {"label": "单群每分钟", "type": "int", "unit": "条", "min": 1, "max": 100000, "group": "chat", "restart": True},
+    "embed_model": {"label": "Embedding model", "type": "str", "group": "memory", "help": "留空则不启用向量检索。"},
+    "memory_mode": {"label": "Memory mode", "type": "enum", "enum": ["auto","vector","window"], "group": "memory", "help": "auto：有向量模型就检索旧对话，失败退回最近消息。"},
 }
+RESTART_REQUIRED = {k for k, v in FIELDS.items() if v.get("restart")}
+
 
 
 def _load_dotenv() -> None:
@@ -127,6 +145,30 @@ class Settings(BaseModel):
             encoding="utf-8",
         )
         return written
+
+    def overrides(self) -> dict:
+        path = self.overrides_path()
+        if not path.exists():
+            return {}
+        try:
+            return json.loads(path.read_text(encoding="utf-8"))
+        except Exception:
+            return {}
+
+    def clear_overrides(self, keys: list[str] | None) -> list[str]:
+        """Remove specific overrides, or all overrides when keys is None."""
+        path = self.overrides_path()
+        if not path.exists():
+            return []
+        try:
+            current = json.loads(path.read_text(encoding="utf-8"))
+        except Exception:
+            current = {}
+        targets = list(current.keys()) if keys is None else list(keys)
+        for key in targets:
+            current.pop(key, None)
+        path.write_text(json.dumps(current, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        return targets
 
     @classmethod
     def from_env(cls) -> "Settings":

@@ -339,14 +339,17 @@ async def bot_upsert(request: Request):
         raise HTTPException(400, "请填机器人 ID。")
     if not all(c.isalnum() or c in "-_" for c in bot_id):
         raise HTTPException(400, "机器人 ID 只能用字母、数字和 - _，例如 bot_1。")
+    # merge over any existing entry so an edit cannot silently reset fields
+    existing = next((b for b in load_bots(settings.data_root) if b["id"] == bot_id), {})
+    secret_env = (body.get("secret_env") or "").strip()
     bot = {
         "id": bot_id,
-        "name": (body.get("name") or bot_id).strip(),
-        "protocol": body.get("protocol") or "qq_official",
-        "app_id": (body.get("app_id") or "").strip(),
-        "secret_env": (body.get("secret_env") or f"QQ_APP_SECRET_{bot_id.upper()}").strip(),
-        "active_message": bool(body.get("active_message")),
-        "enabled": bool(body.get("enabled", True)),
+        "name": (body.get("name") or existing.get("name") or bot_id).strip(),
+        "protocol": body.get("protocol") or existing.get("protocol") or "qq_official",
+        "app_id": (body.get("app_id") or existing.get("app_id") or "").strip(),
+        "secret_env": secret_env or existing.get("secret_env") or f"QQ_APP_SECRET_{bot_id.upper()}",
+        "active_message": bool(body.get("active_message", existing.get("active_message", False))),
+        "enabled": bool(body.get("enabled", existing.get("enabled", True))),
     }
     from newhuman.store.repo import write_bot_secret
 
@@ -366,7 +369,7 @@ def bot_active(bot_id: str, enabled: bool = True):
             b["active_message"] = enabled
             upsert_bot(settings.data_root, b)
             return {"ok": True, "active_message": enabled}
-    raise HTTPException(404, "bot not found")
+    raise HTTPException(404, "找不到这个机器人，可能已被删除。")
 
 
 @app.post("/api/bots/{bot_id}/enabled")
@@ -377,7 +380,7 @@ def bot_enabled(bot_id: str, enabled: bool = True):
             b["enabled"] = enabled
             upsert_bot(settings.data_root, b)
             return {"ok": True, "enabled": enabled}
-    raise HTTPException(404, "bot not found")
+    raise HTTPException(404, "找不到这个机器人，可能已被删除。")
 
 
 @app.delete("/api/bots/{bot_id}")
@@ -434,8 +437,12 @@ async def chat(bot_id: str, group_id: str, request: Request):
     mode = (body.get("mode") or "chat").lower()
     if not text:
         raise HTTPException(400, "消息不能为空。")
-    if mode == "edit" and not settings.edit_password:
-        raise HTTPException(400, "还没有设置编辑口令，无法改人格。在服务器的环境变量 NEWHUMAN_EDIT_PASSWORD 里设置后重启服务。")
+    if mode == "edit":
+        if not settings.edit_password:
+            raise HTTPException(400, "还没有设置编辑口令，无法改人格。在服务器的环境变量 NEWHUMAN_EDIT_PASSWORD 里设置后重启服务。")
+        provided = (request.headers.get("x-edit-password") or body.get("password") or "").strip()
+        if provided != settings.edit_password:
+            raise HTTPException(403, "编辑口令不对，无法改人格。")
 
     target = get_app(bot_id)
     queue: asyncio.Queue = asyncio.Queue()
@@ -558,7 +565,7 @@ async def memo_approve(bot_id: str, group_id: str, memo_id: str, request: Reques
 def memo_reject(bot_id: str, group_id: str, memo_id: str):
     memo = get_app(bot_id).reject_memo(group_id, memo_id)
     if not memo:
-        raise HTTPException(404, "memo not found")
+        raise HTTPException(404, "这条备忘已经处理过了。")
     return {"ok": True}
 
 
@@ -582,7 +589,8 @@ async def set_prompt(name: str, request: Request):
     from newhuman.store.prompt_store import PromptStore
 
     if name not in ("main", "post", "edit"):
-        raise HTTPException(404, "unknown prompt")
+        raise HTTPException(404, "没有这个提示词。")
+    require_edit_password(request)
     body = await request.json()
     text = (body.get("text") or "").strip()
     if not text:
@@ -592,11 +600,12 @@ async def set_prompt(name: str, request: Request):
 
 
 @app.post("/api/prompts/{name}/reset")
-def reset_prompt(name: str):
+def reset_prompt(name: str, request: Request):
     from newhuman.store.prompt_store import PromptStore
 
     if name not in ("main", "post", "edit"):
-        raise HTTPException(404, "unknown prompt")
+        raise HTTPException(404, "没有这个提示词。")
+    require_edit_password(request)
     PromptStore(settings.prompt_dir).reset(f"{name}.txt")
     return {"ok": True}
 
@@ -616,24 +625,45 @@ async def update_settings(request: Request):
     body = await request.json()
     if not isinstance(body, dict):
         raise HTTPException(400, "请求格式不对，需要传一个 JSON 对象。")
+    from newhuman.settings import FIELDS
+
     values = {k: v for k, v in body.items() if k in WRITABLE}
     ignored = sorted(k for k in body if k not in WRITABLE)
     if not values:
         raise HTTPException(400, "没有可保存的字段。")
-    # numeric fields arrive as strings from form inputs
-    for key in ("max_tokens_main", "max_tokens_post", "max_tokens_edit",
-                "rate_user_window", "rate_user_limit", "rate_user_minute",
-                "rate_group_minute"):
-        if key in values:
+
+    errors: dict[str, str] = {}
+    for key, raw in list(values.items()):
+        meta = FIELDS.get(key, {})
+        label = meta.get("label", key)
+        unit = meta.get("unit")
+        suffix = f"（{unit}）" if unit else ""
+        allowed = meta.get("enum")
+        if allowed:
+            low = str(raw).strip().lower()
+            if low not in allowed:
+                errors[key] = f"「{label}」只能是 {' / '.join(allowed)}。"
+                continue
+            values[key] = low
+            continue
+        if isinstance(raw, (int, float)) or (isinstance(raw, str) and raw.strip().lstrip("-").replace(".", "", 1).isdigit()):
             try:
-                values[key] = int(values[key])
+                num: float | int = float(raw) if key == "debounce_seconds" else int(float(raw))
             except (TypeError, ValueError):
-                raise HTTPException(400, f"「{FIELD_LABEL.get(key, key)}」要填整数。")
-    if "debounce_seconds" in values:
-        try:
-            values["debounce_seconds"] = float(values["debounce_seconds"])
-        except (TypeError, ValueError):
-            raise HTTPException(400, "「消息合并等待」要填数字，单位秒。")
+                errors[key] = f"「{label}」要填数字{suffix}。"
+                continue
+            lo, hi = meta.get("min"), meta.get("max")
+            if lo is not None and num < lo:
+                errors[key] = f"「{label}」不能小于 {lo}{suffix}。"
+                continue
+            if hi is not None and num > hi:
+                errors[key] = f"「{label}」不能大于 {hi}{suffix}。"
+                continue
+            values[key] = num
+        elif raw not in ("", None):
+            errors[key] = f"「{label}」格式不对。"
+    if errors:
+        raise HTTPException(400, {"errors": errors})
     written = settings.write_overrides(values)
     from newhuman.settings import RESTART_REQUIRED
     return {
@@ -642,6 +672,15 @@ async def update_settings(request: Request):
         "ignored": ignored,
         "restart_required": sorted(set(written) & RESTART_REQUIRED),
     }
+
+
+def require_edit_password(request: Request) -> None:
+    """Guard console writes that can change bot behaviour."""
+    if not settings.edit_password:
+        return  # nothing configured; editing is open by design
+    provided = (request.headers.get("x-edit-password") or "").strip()
+    if provided != settings.edit_password:
+        raise HTTPException(403, "编辑口令不对。")
 
 
 @app.post("/api/settings/password")
@@ -685,21 +724,91 @@ async def memory_probe():
 
 @app.get("/api/settings")
 def get_settings():
+    from newhuman.settings import FIELDS, RESTART_REQUIRED as RESTART_FIELDS
+
+    stored = settings.overrides()
+    fields = []
+    for key, meta in FIELDS.items():
+        value = settings.openai_base_url if key == "openai_base_url" else getattr(settings, key, None)
+        env_name = meta.get("env", "")
+        source = "override" if key in stored else ("env" if env_name and os.getenv(env_name) else "default")
+        fields.append({
+            "key": key, "label": meta.get("label", key), "unit": meta.get("unit"),
+            "help": meta.get("help", ""), "group": meta.get("group", "other"),
+            "enum": meta.get("enum"), "min": meta.get("min"), "max": meta.get("max"),
+            "value": value, "source": source, "restart": key in RESTART_FIELDS,
+        })
     return {
-        "base_url": settings.openai_base_url,
+        "fields": fields,
+        "overrides": sorted(stored),
         "has_password": bool(settings.edit_password),
-        "main_model": settings.main_model,
-        "post_model": settings.post_model,
-        "edit_model": settings.edit_model,
-        "thinking": {"main": settings.thinking_main, "post": settings.thinking_post,
-                     "edit": settings.thinking_edit},
-        "max_tokens": {"main": settings.max_tokens_main, "post": settings.max_tokens_post,
-                       "edit": settings.max_tokens_edit},
-        "debounce": settings.debounce_seconds,
-        "embed_model": settings.embed_model,
-        "memory_mode": settings.memory_mode,
-        "rate": {"user_window": settings.rate_user_window,
-                 "user_limit": settings.rate_user_limit,
-                 "user_minute": settings.rate_user_minute,
-                 "group_minute": settings.rate_group_minute},
+        "has_api_key": bool(settings.openai_api_key),
     }
+
+
+@app.delete("/api/settings/{key}")
+def delete_setting(key: str):
+    from newhuman.settings import FIELDS
+    if key not in FIELDS:
+        raise HTTPException(404, "没有这个设置项。")
+    settings.clear_overrides([key])
+    fresh = type(settings).from_env()
+    if hasattr(fresh, key):
+        setattr(settings, key, getattr(fresh, key))
+    return {"ok": True, "cleared": key}
+
+
+@app.post("/api/settings/reset")
+def reset_settings():
+    from newhuman.settings import FIELDS, RESTART_REQUIRED as RESTART_FIELDS
+    settings.clear_overrides(None)
+    fresh = type(settings).from_env()
+    for key in FIELDS:
+        if hasattr(fresh, key):
+            setattr(settings, key, getattr(fresh, key))
+    return {"ok": True, "restart_required": sorted(RESTART_FIELDS)}
+
+
+@app.post("/api/memory/rebuild")
+async def memory_rebuild(bot_id: str = "", group_id: str = "", limit: int = 200):
+    """Re-embed historical messages so recall works for old conversations."""
+    from newhuman.llm.client import LLMClient
+    from newhuman.store.repo import iter_bot_repos
+    from newhuman.store.vectors import VectorStore
+
+    client = LLMClient(settings)
+    indexed = 0
+    failed = 0
+    for bid, repo in iter_bot_repos(settings.data_root):
+        if bot_id and bid != bot_id:
+            continue
+        for g in repo.groups():
+            gid = g.get("group_id", "")
+            if group_id and gid != group_id:
+                continue
+            store = VectorStore(repo.gdir(gid), gid)
+            for rec in repo.messages(gid, limit):
+                text = (rec.get("post_text") or rec.get("raw_text") or rec.get("text") or "").strip()
+                if not text:
+                    continue
+                kind = "published" if rec.get("direction") == "out" else "chat"
+                try:
+                    vec = await client.embed(text)
+                except Exception:
+                    vec = None
+                if not vec:
+                    failed += 1
+                    continue
+                store.upsert(rec.get("id", ""), int(rec.get("ts") or 0), text,
+                             vec, settings.embed_model, kind)
+                indexed += 1
+    return {"ok": True, "indexed": indexed, "failed": failed,
+            "model": settings.embed_model}
+
+
+@app.get("/api/ops")
+def ops_info():
+    from newhuman.version import VERSION_DISPLAY, AUTHOR, LICENSE_ID, __version__ as VERSION
+    return {"version": VERSION, "display": VERSION_DISPLAY,
+            "author": AUTHOR, "license": LICENSE_ID,
+            "units": ["newhuman-web", "newhuman-qq"]}

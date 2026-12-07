@@ -140,3 +140,21 @@ h3 { font-size: 13px; margin: 0 0 6px; color: var(--muted); font-weight: 600; }
   .toolbar > button, .toolbar > select, .toolbar > a { flex: 1 1 100%; }
 }
 
+
+/* 设置页：来源徽标 / 单位 / 行内链接 */
+.src { font-size: 11px; font-weight: 500; padding: 1px 6px; border-radius: 999px;
+       background: #eef2f6; color: #4a5560; margin-left: 6px; vertical-align: 1px; }
+.src-override { background: #e5f2fa; color: #1f6f96; }
+.src-restart { background: #fff4e0; color: #8a5a00; }
+.unit { color: var(--muted); font-size: 12px; white-space: nowrap; padding: 0 6px; }
+.with-unit { display: flex; align-items: center; gap: 4px; }
+.with-unit > input, .with-unit > select { flex: 1 1 auto; min-width: 0; }
+button.link { border: 0; background: transparent; color: var(--primary); padding: 0 4px;
+              font-size: 12px; min-height: 0; text-decoration: underline; }
+button.link:hover { background: transparent; }
+/* 弹窗固定头尾，body 单独滚动 */
+.dialog { display: flex; flex-direction: column; max-height: min(86vh, 720px); }
+.dialog h2 { flex: 0 0 auto; display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.dialog-body { flex: 1 1 auto; overflow: auto; }
+.dialog-close { border: 0; background: transparent; font-size: 18px; line-height: 1;
+                width: 44px; height: 44px; margin: -8px -10px -8px 0; color: var(--muted); }
