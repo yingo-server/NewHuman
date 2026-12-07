@@ -5,6 +5,8 @@
 // Minimal WebUI. One file, no framework.
 // Every panel reads a real endpoint and renders it as readable rows, never raw JSON.
 
+import { applyI18n, lang, langPref, setLangPref, tf } from "./i18n";
+
 type Json = Record<string, any>;
 type ViewName = "run" | "groups" | "bots" | "rules" | "docs";
 
@@ -32,15 +34,16 @@ const esc = (v: unknown): string =>
   String(v ?? "").replace(/[&<>"']/g, (c) =>
     ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#039;" }[c] ?? c));
 
-const num = (n: unknown): string => Number(n ?? 0).toLocaleString("zh-CN");
+const num = (n: unknown): string => Number(n ?? 0).toLocaleString(lang() === "en" ? "en-US" : "zh-CN");
 const sec = (s: unknown): string => {
   const v = Number(s ?? 0);
-  if (v < 60) return `${v} 秒`;
-  if (v < 3600) return `${Math.floor(v / 60)} 分 ${v % 60} 秒`;
-  if (v < 86400) return `${Math.floor(v / 3600)} 小时 ${Math.floor((v % 3600) / 60)} 分`;
-  return `${Math.floor(v / 86400)} 天 ${Math.floor((v % 86400) / 3600)} 小时`;
+  const en = lang() === "en";
+  if (v < 60) return en ? `${v}s` : `${v} 秒`;
+  if (v < 3600) return en ? `${Math.floor(v / 60)}m ${v % 60}s` : `${Math.floor(v / 60)} 分 ${v % 60} 秒`;
+  if (v < 86400) return en ? `${Math.floor(v / 3600)}h ${Math.floor((v % 3600) / 60)}m` : `${Math.floor(v / 3600)} 小时 ${Math.floor((v % 3600) / 60)} 分`;
+  return en ? `${Math.floor(v / 86400)}d ${Math.floor((v % 86400) / 3600)}h` : `${Math.floor(v / 86400)} 天 ${Math.floor((v % 86400) / 3600)} 小时`;
 };
-const clock = (ts: number): string => ts ? new Date(ts * 1000).toLocaleString("zh-CN", { hour12: false }) : "—";
+const clock = (ts: number): string => ts ? new Date(ts * 1000).toLocaleString(lang() === "en" ? "en-GB" : "zh-CN", { hour12: false }) : "—";
 
 async function req<T = Json>(path: string, init?: RequestInit): Promise<T> {
   const res = await fetch(path, { cache: "no-store", ...init });
@@ -99,8 +102,8 @@ function renderRun(data: any): string {
       ["首次启动", clock(rt.first_run_at)],
       ["已运行时长", sec(rt.age_seconds)],
       ["启动次数", num(rt.starts)],
-      ["接入群", `${(data.groups ?? []).length} 个`],
-      ["机器人", `${num(data.bots)} 个`],
+      ["接入群", tf(`${(data.groups ?? []).length} 个`, String((data.groups ?? []).length))],
+      ["机器人", tf(`${num(data.bots)} 个`, num(data.bots))],
       ["待处理备忘", num(data.memos)],
     ])}
     <div class="toolbar">
@@ -122,7 +125,7 @@ function picker(): string {
     ${groups.map((g: any) => {
       const v = `${g.bot_id || "default"}|${g.group_id}`;
       const label = g.note ? `${g.note}（${g.group_id.slice(-6)}）` : g.group_id;
-      return `<option value="${esc(v)}"${v === `${bot}|${group}` ? " selected" : ""}>${esc(label)}</option>`;
+      return `<option value="${esc(v)}"${v === `${bot}|${group}` ? " selected" : ""} data-raw>${esc(label)}</option>`;
     }).join("")}
   </select></label>`;
 }
@@ -135,19 +138,19 @@ function bubble(m: any): string {
     const tail = last4 && who !== last4 ? last4 : "";
     return `<div class="msg in">
       <div class="msg-head"><b>${esc(who)}</b><span class="mono">${esc(tail)}</span><span>${clock(m.ts)}</span></div>
-      <div class="msg-text">${esc(m.raw_text)}</div>
+      <div class="msg-text" data-raw>${esc(m.raw_text)}</div>
     </div>`;
   }
   if (m.status === "refused") {
     return `<div class="msg out refused">
       <div class="msg-head"><b>已拦截</b><span>${clock(m.ts)}</span></div>
-      <div class="msg-text">${esc(m.reason || "后处理拒绝")}</div>
+      <div class="msg-text" data-raw>${esc(m.reason || tf("后处理拒绝", "Rejected by post-check"))}</div>
       <details><summary>原始输出</summary><pre>${esc(m.raw_text || "")}</pre></details>
     </div>`;
   }
   return `<div class="msg out">
     <div class="msg-head"><b>机器人</b><span>${clock(m.ts)}</span></div>
-    <div class="msg-text">${esc(m.post_text || m.raw_text)}</div>
+    <div class="msg-text" data-raw>${esc(m.post_text || m.raw_text)}</div>
     <details><summary>原始输出与后处理结果</summary>
       <div class="muted">原始输出</div><pre>${esc(m.raw_text || "")}</pre>
       <div class="muted">后处理结果</div><pre>${esc(m.post_text || "")}</pre>
@@ -172,12 +175,12 @@ async function renderGroups(): Promise<string> {
   const persona = (dlg.entries ?? []).map((e: any) =>
     `<div class="msg ${e.role === "operator" ? "in" : "out"}">
       <div class="msg-head"><b>${esc(e.role === "operator" ? "你" : "机器人")}</b><span>${clock(e.ts)}</span></div>
-      <div class="msg-text">${esc(e.text)}</div>
+      <div class="msg-text" data-raw>${esc(e.text)}</div>
     </div>`).join("") || `<div class="notice">还没有人格。切到「改人格」，用一句话描述你想要的人设。</div>`;
 
   const blocked = (sc.filtered ?? []).map((f: any) =>
     `<div class="row"><div class="row-main">
-      <div class="row-name mono">${esc(f.sender_id)}</div>
+      <div class="row-name mono" data-raw>${esc(f.sender_id)}</div>
       <div class="row-meta">${esc(f.level)} · ${f.until ? clock(f.until) : "永久"}</div>
     </div><button data-act="unblock" data-user="${esc(f.sender_id)}">解除限制</button></div>`).join("")
     || `<div class="notice">没有被拦截的群友。</div>`;
@@ -232,21 +235,40 @@ async function renderGroups(): Promise<string> {
 
 // ---------- 机器人 ----------
 
+function openDialog(title: string, body: string): void {
+  const dlg = document.createElement("dialog");
+  dlg.className = "dialog";
+  dlg.innerHTML = `<h2>${title}</h2><div class="dialog-body">${body}</div>`;
+  document.body.appendChild(dlg);
+  dlg.addEventListener("close", () => dlg.remove());
+  dlg.addEventListener("click", (e) => {
+    if ((e.target as HTMLElement).dataset.act === "dialog-close") dlg.close();
+  });
+  dlg.showModal();
+  applyI18n(dlg);
+  dlg.id = "app-dialog";
+}
+
 async function renderBots(): Promise<string> {
   const data = await req<any>("/api/bots");
   const rows = (data.bots ?? []).map((b: any) =>
     `<div class="row"><div class="row-main">
-      <div class="row-name">${esc(b.name || b.id)} ${b.enabled ? "" : '<span class="bad">（已停用）</span>'}</div>
-      <div class="row-meta mono">${esc(b.protocol)} · ${esc(b.app_id || "无 app_id")} · ${b.active_message ? "主动消息开" : "仅被动"}</div>
+      <div class="row-name"><span data-raw>${esc(b.name || b.id)}</span> ${b.enabled ? "" : '<span class="bad">（已停用）</span>'}</div>
+      <div class="row-meta mono" data-raw>${esc(b.protocol)} · ${esc(b.app_id || "no app_id")} · ${b.active_message ? "主动消息开" : "仅被动"}</div>
     </div>
     <button data-act="bot-test" data-id="${esc(b.id)}" aria-label="测试机器人 ${esc(b.name || b.id)} 的连接">测试连接</button>
     <button data-act="bot-active" data-id="${esc(b.id)}" data-value="${b.active_message ? "0" : "1"}">${b.active_message ? "关闭主动消息" : "开启主动消息"}</button>
     <button data-act="bot-enabled" data-id="${esc(b.id)}" data-value="${b.enabled ? "0" : "1"}" aria-label="${b.enabled ? "停用机器人" : "启用机器人"} ${esc(b.name || b.id)}">${b.enabled ? "停用机器人" : "启用机器人"}</button>
     </div>`).join("") || `<div class="notice">还没有机器人。用下面的表单添加第一个。</div>`;
 
-  const listCard = card("已接入的机器人", `${rows}<div id="bot-out" class="notice" hidden style="margin-top:10px"></div>`);
-  const addCard = card("添加机器人", `
-    <div class="form-grid">
+  const listCard = card("已接入的机器人", `
+    <div class="toolbar"><button data-act="bot-new" class="primary">添加机器人</button></div>
+    ${rows}
+    <div id="bot-out" class="notice" hidden style="margin-top:10px"></div>`);
+  return listCard;
+}
+function botFormHtml(): string {
+  return `<div class="form-grid">
       <label class="field"><span>机器人 ID</span><input id="nb-id" placeholder="bot_1"><small>只用小写字母、数字和 - _，创建后不能改</small></label>
       <label class="field"><span>显示名</span><input id="nb-name" placeholder="群里显示的名字，如 小助手"></label>
       <label class="field"><span>协议</span><select id="nb-protocol"><option value="qq_official">QQ 官方</option><option value="onebot_v11">OneBot v11</option></select></label>
@@ -254,8 +276,7 @@ async function renderBots(): Promise<string> {
       <label class="field"><span>App Secret</span><input id="nb-secret" type="password"><small>留空则从下面填的环境变量读取</small></label>
       <label class="field"><span>环境变量名</span><input id="nb-env" placeholder="QQ_APP_SECRET_BOT_1"><small>服务器上存 Secret 的变量名</small></label>
     </div>
-    <div class="toolbar"><button id="bot-add" class="primary">添加</button></div>`);
-  return listCard + addCard;
+    <div class="toolbar"><button id="bot-add" class="primary">添加</button><button data-act="bot-cancel">取消</button></div>`;
 }
 
 // ---------- 规则 ----------
@@ -267,8 +288,8 @@ async function renderRules(): Promise<string> {
   ]);
   const memoRows = (memos.memos ?? []).map((m: any) =>
     `<div class="row"><div class="row-main">
-      <div class="row-name">${esc(m.reason || m.category || m.memo_id)}</div>
-      <div class="row-meta mono">${esc(m.group_id)} · ${esc(m.suggested || "")}</div>
+      <div class="row-name" data-raw>${esc(m.reason || m.category || m.memo_id)}</div>
+      <div class="row-meta mono" data-raw>${esc(m.group_id)} · ${esc(m.suggested || "")}</div>
     </div>
     <button data-act="memo-approve" data-memo="${esc(m.memo_id || m.id)}" data-bot="${esc(m.bot_id || "default")}" data-group="${esc(m.group_id)}" data-suggested="${esc(m.suggested || "")}">写入人格</button>
     <button data-act="memo-reject" data-memo="${esc(m.memo_id || m.id)}" data-bot="${esc(m.bot_id || "default")}" data-group="${esc(m.group_id)}">驳回备忘</button>
@@ -321,9 +342,14 @@ function renderDocs(): string {
 
 // ---------- 路由 ----------
 
+const NAV_LABEL: Record<ViewName, [string, string]> = {
+  run: ["概览", "Overview"], groups: ["群聊", "Chats"], bots: ["机器人", "Bots"],
+  rules: ["设置", "Settings"], docs: ["说明", "Guide"],
+};
+
 function nav(): void {
-  $("nav").innerHTML = VIEWS.map(([id, l]) =>
-    `<button data-nav="${id}" class="${id === view ? "on" : ""}">${l}</button>`).join("");
+  $("nav").innerHTML = VIEWS.map(([id]) =>
+    `<button data-nav="${id}" class="${id === view ? "on" : ""}">${tf(NAV_LABEL[id][0], NAV_LABEL[id][1])}</button>`).join("");
 }
 
 async function loadOverview(force = false): Promise<void> {
@@ -363,7 +389,6 @@ async function buildViewFor(target: ViewName): Promise<string> {
   if (target === "rules") return renderRules();
   return renderDocs();
 }
-const buildView = () => buildViewFor(view);
 
 async function render(force = false): Promise<void> {
   const gen = ++renderGen;
@@ -372,7 +397,7 @@ async function render(force = false): Promise<void> {
 
   // 1) 立即绘制：有缓存就显示上次内容，否则显示骨架
   const cached = viewCache.get(view);
-  if (cached && !force) host.innerHTML = cached.html;
+  if (cached && !force) { host.innerHTML = cached.html; applyI18n(document.body); }
   else host.innerHTML = skeleton();
 
   // 2) 后台刷新
@@ -383,13 +408,14 @@ async function render(force = false): Promise<void> {
     viewCache.set(target, { html, t: Date.now() });
     if (gen !== renderGen || view !== target) return; // 已切走：只存缓存，不覆盖屏幕
     host.innerHTML = html;
+    applyI18n(document.body);
   } catch (err) {
     if (gen !== renderGen) return;
     if (!cached) {
       host.innerHTML = card("没能加载这个页面", `<p>服务没有返回数据。先点「重试」；还是不行就到服务器上看 newhuman-web 的日志。</p>
         <div class="toolbar"><button data-act="refresh">重试</button></div>`);
     } else {
-      toast(`刷新失败：${(err as Error).message}`, true);
+      toast(tf(`刷新失败：${(err as Error).message}`, `Refresh failed: ${(err as Error).message}`), true);
     }
   } finally {
     if (gen === renderGen) setLoading(false);
@@ -432,13 +458,21 @@ async function streamTurn(text: string): Promise<void> {
 
 // ---------- 事件 ----------
 
-$("nav").addEventListener("click", (e) => {
-  const el = (e.target as HTMLElement).closest<HTMLElement>("[data-nav]");
-  if (!el) return;
-  view = el.dataset.nav as ViewName;
-  void render();
+function mountLangPicker(): void {
+  if (document.getElementById("lang-select")) return;
+  const sel = document.createElement("select");
+  sel.id = "lang-select";
+  sel.className = "lang-select";
+  sel.innerHTML = `<option value="auto">自动</option><option value="zh">中文</option><option value="en">English</option>`;
+  sel.value = langPref();
+  sel.addEventListener("change", () => {
+    setLangPref(sel.value as "auto" | "zh" | "en");
+    viewCache.clear();
+    void render(true);
+  });
+  document.querySelector("header")?.appendChild(sel);
+}
 
-// 空闲时预热其他视图，首次点击也是秒开
 function prefetch(): void {
   const rest: ViewName[] = [];
   for (const [id] of VIEWS) if (id !== view) rest.push(id);
@@ -457,7 +491,12 @@ function prefetch(): void {
   if (idle) idle(() => step(), { timeout: 2000 });
   else setTimeout(step, 1500);
 }
-window.addEventListener("load", () => setTimeout(prefetch, 800));
+
+$("nav").addEventListener("click", (e) => {
+  const el = (e.target as HTMLElement).closest<HTMLElement>("[data-nav]");
+  if (!el) return;
+  view = el.dataset.nav as ViewName;
+  void render();
 });
 
 $("view").addEventListener("change", (e) => {
@@ -465,28 +504,8 @@ $("view").addEventListener("change", (e) => {
   if (el.id === "group-select") {
     const [b, g] = el.value.split("|");
     bot = b || "default"; group = g || "";
+    viewCache.delete("groups");
     void render();
-
-// 空闲时预热其他视图，首次点击也是秒开
-function prefetch(): void {
-  const rest: ViewName[] = [];
-  for (const [id] of VIEWS) if (id !== view) rest.push(id);
-  let i = 0;
-  const step = () => {
-    if (i >= rest.length) return;
-    const target = rest[i++];
-    if (!target) return;
-    if (viewCache.has(target)) { step(); return; }
-    buildViewFor(target)
-      .then((html) => { viewCache.set(target, { html, t: Date.now() }); })
-      .catch(() => { /* 预取失败忽略，点击时会重试 */ })
-      .finally(() => setTimeout(step, 120));
-  };
-  const idle = (window as any).requestIdleCallback;
-  if (idle) idle(() => step(), { timeout: 2000 });
-  else setTimeout(step, 1500);
-}
-window.addEventListener("load", () => setTimeout(prefetch, 800));
   }
 });
 
@@ -512,7 +531,7 @@ $("view").addEventListener("click", async (e) => {
       b.classList.toggle("primary", (b as HTMLElement).dataset.mode === mode);
     });
     const ta = document.getElementById("turn-text") as HTMLTextAreaElement | null;
-    if (ta) ta.placeholder = mode === "edit" ? "描述想要的机器人人格" : "贴一句群友会说的话";
+    if (ta) ta.placeholder = mode === "edit" ? tf("描述想要的机器人人格", "Describe the persona you want") : tf("贴一句群友会说的话", "Paste a message a member might send");
     return;
   }
 
@@ -533,13 +552,13 @@ $("view").addEventListener("click", async (e) => {
           kids.reverse().forEach((k) => box.appendChild(k));
         }
         order = order === "asc" ? "desc" : "asc";
-        t.textContent = order === "asc" ? "切换为倒序" : "切换为正序";
+        t.textContent = order === "asc" ? tf("切换为倒序", "Newest first") : tf("切换为正序", "Oldest first");
         return;
       }
       if (act === "probe") {
         const r = await post<any>("/api/health/probe");
         const box = $("run-probe"); box.hidden = false;
-        box.textContent = r.ok ? `模型可用 · ${r.model ?? ""} · 回复：${(r.reply ?? "").slice(0, 40)}` : `模型没有响应：${r.error ?? "未知原因"}。检查模型名和 API 地址后重试。`;
+        box.textContent = r.ok ? tf(`模型可用 · ${r.model ?? ""} · 回复：${(r.reply ?? "").slice(0, 40)}`, `Model OK · ${r.model ?? ""} · reply: ${(r.reply ?? "").slice(0, 40)}`) : tf(`模型没有响应：${r.error ?? "未知原因"}。检查模型名和 API 地址后重试。`, `Model did not respond: ${r.error ?? "unknown reason"}. Check the model name and API base URL, then retry.`);
         return;
       }
       if (act === "health") {
@@ -558,12 +577,15 @@ $("view").addEventListener("click", async (e) => {
       }
       if (act === "unblock") {
         await post(`/api/security/${encodeURIComponent(bot)}/${encodeURIComponent(group)}/unblock?user=${encodeURIComponent(t.dataset.user || "")}`);
-        toast(`已解除对 ${t.dataset.user || "该用户"} 的限制，下一轮起恢复回复`); viewCache.delete(view); await render(true); return;
+        toast(tf(`已解除对 ${t.dataset.user || "该用户"} 的限制，下一轮起恢复回复`, `Unblocked ${t.dataset.user || "this user"}; replies resume next turn`)); viewCache.delete(view); await render(true); return;
       }
+      if (act === "bot-new") { openDialog(tf("添加机器人", "Add a bot"), botFormHtml()); return; }
+      if (act === "dialog-close") { (document.getElementById("app-dialog") as HTMLDialogElement | null)?.close(); return; }
+      if (act === "bot-cancel") { (document.getElementById("app-dialog") as HTMLDialogElement | null)?.close(); return; }
       if (act === "bot-test") {
         const r = await post<any>(`/api/bots/${encodeURIComponent(t.dataset.id || "")}/test`);
         const box = $("bot-out"); box.hidden = false;
-        box.textContent = r.ok ? `凭据有效 · Token 有效期 ${r.expires_in ?? "?"} 秒` : `凭据没通过：${r.message || r.error || "未知原因"}。检查 App ID 和 Secret，并确认服务器能访问 QQ 开放平台。`;
+        box.textContent = r.ok ? tf(`凭据有效 · Token 有效期 ${r.expires_in ?? "?"} 秒`, `Credentials OK · token valid for ${r.expires_in ?? "?"}s`) : tf(`凭据没通过：${r.message || r.error || "未知原因"}。检查 App ID 和 Secret，并确认服务器能访问 QQ 开放平台。`, `Credentials rejected: ${r.message || r.error || "unknown reason"}. Check App ID and Secret, and that the server can reach the QQ open platform.`);
         return;
       }
       if (act === "bot-active" || act === "bot-enabled") {
@@ -579,11 +601,11 @@ $("view").addEventListener("click", async (e) => {
         const tail = act === "memo-approve" ? "approve" : "reject";
         await post(`/api/memos/${encodeURIComponent(t.dataset.bot || "default")}/${encodeURIComponent(t.dataset.group || "")}/${encodeURIComponent(t.dataset.memo || "")}/${tail}`,
           tail === "approve" ? { suggested: t.dataset.suggested || "" } : undefined);
-        toast(tail === "approve" ? "已写入人格" : "已驳回备忘"); viewCache.delete(view); await render(true); return;
+        toast(tail === "approve" ? tf("已写入人格", "Saved to persona") : tf("已驳回备忘", "Memo dismissed")); viewCache.delete(view); await render(true); return;
       }
       if (act === "memprobe") {
         const r = await post<any>("/api/memory/probe");
-        toast(r.ok ? `记忆检索可用 · ${r.model} · ${r.dim} 维` : "记忆检索不可用，已回退为只带最近几条消息。", !r.ok);
+        toast(r.ok ? tf(`记忆检索可用 · ${r.model} · ${r.dim} 维`, `Memory search OK · ${r.model} · ${r.dim} dims`) : tf("记忆检索不可用，已回退为只带最近几条消息。", "Memory search unavailable; using the latest messages only."), !r.ok);
         return;
       }
       return;
@@ -594,7 +616,7 @@ $("view").addEventListener("click", async (e) => {
     if (id === "turn-send") {
       const ta = document.getElementById("turn-text") as HTMLTextAreaElement | null;
       const text = ta?.value.trim();
-      if (!text) { toast("先写一句要发送的内容", true); return; }
+      if (!text) { toast(tf("先写一句要发送的内容", "Type a message first"), true); return; }
       await streamTurn(text); return;
     }
     if (id === "prompt-load") {
@@ -609,7 +631,7 @@ $("view").addEventListener("click", async (e) => {
       const ok = window.confirm(`保存提示词？\n\n这会替换服务器上的「${({ main: "主对话", post: "后处理", edit: "改人格" } as Record<string, string>)[name] ?? name}」提示词，下一轮起生效。\n机器人的人格不受影响——人格在「群聊 → 人格」里改。`);
       if (!ok) return;
       await post(`/api/prompts/${name}`, { text });
-      toast("已保存提示词（人格未改动）"); return;
+      toast(tf("已保存提示词（人格未改动）", "Prompt saved (persona unchanged)")); return;
     }
     if (id === "prompt-reset") {
       const name = ($("prompt-name") as HTMLSelectElement).value;
@@ -618,7 +640,7 @@ $("view").addEventListener("click", async (e) => {
       await post(`/api/prompts/${name}/reset`);
       const r = await req<any>(`/api/prompts/${name}`);
       ($("prompt-text") as HTMLTextAreaElement).value = r.text ?? "";
-      toast("已恢复默认提示词"); return;
+      toast(tf("已恢复默认提示词", "Reset to default prompt")); return;
     }
     if (id === "settings-save") {
       const val = (k: string) => (document.getElementById(k) as HTMLInputElement | null)?.value ?? "";
@@ -627,12 +649,12 @@ $("view").addEventListener("click", async (e) => {
         debounce: Number(val("s-debounce")) || undefined, embed_model: val("s-embed-model"), memory_mode: val("s-memory-mode"),
         max_tokens: { main: Number(val("s-max-main")) || undefined, post: Number(val("s-max-post")) || undefined },
       });
-      toast(r.restart_required ? "已保存。部分参数要重启服务才生效：systemctl restart newhuman-web" : "参数已保存"); return;
+      toast(r.restart_required ? tf("已保存。部分参数要重启服务才生效：systemctl restart newhuman-web", "Saved. Some values apply after a restart: systemctl restart newhuman-web") : tf("参数已保存", "Settings saved")); return;
     }
     if (id === "bot-add") {
       const v = (k: string) => (document.getElementById(k) as HTMLInputElement | HTMLSelectElement | null)?.value ?? "";
       const r = await post<any>("/api/bots", { id: v("nb-id"), name: v("nb-name"), protocol: v("nb-protocol"), app_id: v("nb-appid"), app_secret: v("nb-secret"), secret_env: v("nb-env") });
-      if (r.ok) { toast("机器人已添加"); viewCache.delete("bots"); await render(true); } else toast(`没能添加机器人：${r.error || "未知原因"}。检查机器人 ID 是否重复、App ID 是否填写。`, true); return;
+      if (r.ok) { toast(tf("机器人已添加", "Bot added")); (document.getElementById("app-dialog") as HTMLDialogElement | null)?.close(); viewCache.delete("bots"); await render(true); } else toast(tf(`没能添加机器人：${r.error || "未知原因"}。检查机器人 ID 是否重复、App ID 是否填写。`, `Could not add the bot: ${r.error || "unknown reason"}. Check that the Bot ID is unique and the App ID is filled in.`), true); return;
     }
   } catch (err) {
     toast((err as Error).message, true);
@@ -641,25 +663,8 @@ $("view").addEventListener("click", async (e) => {
 
 // ---------- 启动 ----------
 
+mountLangPicker();
 void render();
-
-// 空闲时预热其他视图，首次点击也是秒开
-function prefetch(): void {
-  const rest: ViewName[] = [];
-  for (const [id] of VIEWS) if (id !== view) rest.push(id);
-  let i = 0;
-  const step = () => {
-    if (i >= rest.length) return;
-    const target = rest[i++];
-    if (!target) return;
-    if (viewCache.has(target)) { step(); return; }
-    buildViewFor(target)
-      .then((html) => { viewCache.set(target, { html, t: Date.now() }); })
-      .catch(() => { /* 预取失败忽略，点击时会重试 */ })
-      .finally(() => setTimeout(step, 120));
-  };
-  const idle = (window as any).requestIdleCallback;
-  if (idle) idle(() => step(), { timeout: 2000 });
-  else setTimeout(step, 1500);
-}
 window.addEventListener("load", () => setTimeout(prefetch, 800));
+
+

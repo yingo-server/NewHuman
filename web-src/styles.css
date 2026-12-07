@@ -94,6 +94,38 @@ h3 { font-size: 13px; margin: 0 0 6px; color: var(--muted); font-weight: 600; }
 @keyframes pulse { 0%,100%{opacity:.25} 50%{opacity:1} }
 @media (prefers-reduced-motion: reduce) { .skel,.loading-dot{animation:none} }
 
+
+/* 语言选择 */
+.lang-select { width: auto; margin-left: auto; padding: 4px 8px; font-size: 13px; }
+/* 弹窗 */
+.dialog { border: 1px solid var(--line); border-radius: var(--radius); padding: 0; width: min(560px, calc(100vw - 32px)); }
+.dialog::backdrop { background: rgba(15,17,21,.32); }
+.dialog h2 { margin: 0; padding: 16px 18px; border-bottom: 1px solid var(--line); font-size: 15px; }
+.dialog-body { padding: 16px 18px; max-height: min(70vh, 620px); overflow: auto; }
+/* 竖屏：行内按钮折行、卡片内边距收紧、长串换行 */
+@media (max-width: 760px) {
+  .row { flex-wrap: wrap; gap: 8px; }
+  .row-main { flex: 1 1 100%; }
+  .row button { flex: 1 1 auto; }
+  .kv { grid-template-columns: 1fr; }
+  .kv > div { gap: 6px; }
+  .kv > div b, .kv-row { overflow-wrap: anywhere; }
+  .card { padding: 12px; }
+  .stats { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+  .stat { padding: 10px; }
+  .stat b { font-size: 19px; }
+  .msg-head { flex-wrap: wrap; row-gap: 2px; }
+  .seg { display: flex; width: 100%; }
+  .seg button { flex: 1 1 0; }
+  .toolbar { gap: 6px; }
+  .toolbar > * { flex: 1 1 calc(50% - 6px); min-width: 0; }
+  h2 { font-size: 14px; }
+}
+@media (max-width: 420px) {
+  .stats { grid-template-columns: 1fr; }
+  .toolbar > * { flex: 1 1 100%; }
+}
+
 @media (max-width: 760px) {
   header { height: auto; align-items: flex-start; flex-direction: column; gap: 6px; padding: 10px 12px; }
   nav { width: 100%; }
