@@ -289,12 +289,15 @@ async function renderRules(): Promise<string> {
       <div class="form-grid">
         ${f("主对话模型", "s-main-model", settings.main_model)}
         ${f("后处理模型", "s-post-model", settings.post_model)}
-        ${f("编辑模型", "s-edit-model", settings.edit_model)}
+        ${f("改人格模型", "s-edit-model", settings.edit_model)}
         ${f("主对话最大输出（Token）", "s-max-main", settings.max_tokens?.main, "单轮回复的长度上限")}
         ${f("后处理最大输出（Token）", "s-max-post", settings.max_tokens?.post, "单轮审查的长度上限")}
         ${f("消息合并等待（秒）", "s-debounce", settings.debounce, "群友连发几条时，等这么久再一起回复")}
         ${f("记忆向量模型", "s-embed-model", settings.embed_model, "留空则只用最近几条消息做记忆")}
-        ${f("记忆模式", "s-memory-mode", settings.memory_mode, "auto 自动 / vector 向量 / window 最近消息 / off 关闭")}
+        ${`<label class="field"><span>记忆模式</span><select id="s-memory-mode">
+        ${[["auto","自动"],["vector","向量记忆"],["window","最近消息"],["off","关闭记忆"]]
+          .map(([v,t]) => `<option value="${v}"${settings.memory_mode === v ? " selected" : ""}>${t}</option>`).join("")}
+      </select><small>不确定就选「自动」</small></label>`}
       </div>
       <div class="toolbar"><button id="settings-save" class="primary">保存参数</button><button data-act="memprobe">测试记忆检索</button></div>`)
     + card("待处理备忘", memoRows);
