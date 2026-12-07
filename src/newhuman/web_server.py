@@ -617,6 +617,7 @@ async def update_settings(request: Request):
     if not isinstance(body, dict):
         raise HTTPException(400, "请求格式不对，需要传一个 JSON 对象。")
     values = {k: v for k, v in body.items() if k in WRITABLE}
+    ignored = sorted(k for k in body if k not in WRITABLE)
     if not values:
         raise HTTPException(400, "没有可保存的字段。")
     # numeric fields arrive as strings from form inputs
@@ -634,7 +635,13 @@ async def update_settings(request: Request):
         except (TypeError, ValueError):
             raise HTTPException(400, "「消息合并等待」要填数字，单位秒。")
     written = settings.write_overrides(values)
-    return {"ok": True, "written": written, "restart_required": False}
+    from newhuman.settings import RESTART_REQUIRED
+    return {
+        "ok": True,
+        "written": written,
+        "ignored": ignored,
+        "restart_required": sorted(set(written) & RESTART_REQUIRED),
+    }
 
 
 @app.post("/api/settings/password")

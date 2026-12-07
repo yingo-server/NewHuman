@@ -19,6 +19,7 @@ let bot = "default";
 let group = "";
 let mode: "chat" | "edit" = "chat";
 let order: "asc" | "desc" = "asc";
+let loadedPrompt: string | null = null;
 let ov: any = null;
 const cache = new Map<string, { t: number; v: any }>();
 
@@ -503,6 +504,17 @@ $("nav").addEventListener("click", (e) => {
 
 $("view").addEventListener("change", (e) => {
   const el = e.target as HTMLSelectElement;
+  if (el.id === "prompt-name") {
+    loadedPrompt = null;
+    void (async () => {
+      try {
+        const r = await req<any>(`/api/prompts/${el.value}`);
+        const ta = document.getElementById("prompt-text") as HTMLTextAreaElement | null;
+        if (ta) { ta.value = r.text ?? ""; loadedPrompt = el.value; }
+      } catch (err) { toast((err as Error).message, true); }
+    })();
+    return;
+  }
   if (el.id === "group-select") {
     const [b, g] = el.value.split("|");
     bot = b || "default"; group = g || "";
@@ -578,7 +590,7 @@ $("view").addEventListener("click", async (e) => {
         return;
       }
       if (act === "unblock") {
-        await post(`/api/security/${encodeURIComponent(bot)}/${encodeURIComponent(group)}/unblock?user=${encodeURIComponent(t.dataset.user || "")}`);
+        await post(`/api/security/${encodeURIComponent(bot)}/${encodeURIComponent(group)}/unblock?sender_id=${encodeURIComponent(t.dataset.user || "")}`);
         toast(tf(`已解除对 ${t.dataset.user || "该用户"} 的限制，下一轮起恢复回复`, `Unblocked ${t.dataset.user || "this user"}; replies resume next turn`)); viewCache.delete(view); await render(true); return;
       }
       if (act === "bot-new") { openDialog(tf("添加机器人", "Add a bot"), botFormHtml()); return; }
@@ -625,11 +637,15 @@ $("view").addEventListener("click", async (e) => {
       const name = ($("prompt-name") as HTMLSelectElement).value;
       const r = await req<any>(`/api/prompts/${name}`);
       ($("prompt-text") as HTMLTextAreaElement).value = r.text ?? "";
+      loadedPrompt = name;
       return;
     }
     if (id === "prompt-save") {
       const name = ($("prompt-name") as HTMLSelectElement).value;
       const text = ($("prompt-text") as HTMLTextAreaElement).value;
+      if (loadedPrompt !== name) {
+        toast(tf("当前内容属于另一份提示词，请先点「读取提示词」。", "This content belongs to another prompt. Click Load first."), true); return;
+      }
       const ok = window.confirm(`保存提示词？\n\n这会替换服务器上的「${({ main: "主对话", post: "后处理", edit: "改人格" } as Record<string, string>)[name] ?? name}」提示词，下一轮起生效。\n机器人的人格不受影响——人格在「群聊 → 人格」里改。`);
       if (!ok) return;
       await post(`/api/prompts/${name}`, { text });
@@ -646,12 +662,28 @@ $("view").addEventListener("click", async (e) => {
     }
     if (id === "settings-save") {
       const val = (k: string) => (document.getElementById(k) as HTMLInputElement | null)?.value ?? "";
-      const r = await post<any>("/api/settings", {
+      // numeric inputs: keep 0, reject garbage, omit blanks
+      const num = (k: string): number | undefined => {
+        const raw = val(k).trim();
+        if (!raw) return undefined;
+        const n = Number(raw);
+        if (!Number.isFinite(n)) throw new Error(tf(`「${k}」要填数字。`, `${k} must be a number.`));
+        return n;
+      };
+      const payload: Record<string, unknown> = {
         main_model: val("s-main-model"), post_model: val("s-post-model"), edit_model: val("s-edit-model"),
-        debounce: Number(val("s-debounce")) || undefined, embed_model: val("s-embed-model"), memory_mode: val("s-memory-mode"),
-        max_tokens: { main: Number(val("s-max-main")) || undefined, post: Number(val("s-max-post")) || undefined },
-      });
-      toast(r.restart_required ? tf("已保存。部分参数要重启服务才生效：systemctl restart newhuman-web", "Saved. Some values apply after a restart: systemctl restart newhuman-web") : tf("参数已保存", "Settings saved")); return;
+        embed_model: val("s-embed-model"), memory_mode: val("s-memory-mode"),
+      };
+      const d = num("s-debounce"); if (d !== undefined) payload.debounce_seconds = d;
+      const mm = num("s-max-main"); if (mm !== undefined) payload.max_tokens_main = mm;
+      const mp = num("s-max-post"); if (mp !== undefined) payload.max_tokens_post = mp;
+      const r = await post<any>("/api/settings", payload);
+      if (Array.isArray(r.ignored) && r.ignored.length) {
+        toast(tf(`以下字段未保存：${r.ignored.join("、")}`, `Not saved: ${r.ignored.join(", ")}`), true); return;
+      }
+      toast(r.restart_required && r.restart_required.length
+        ? tf("已保存。以下参数要重启服务才生效：systemctl restart newhuman-web", "Saved. These apply after a restart: systemctl restart newhuman-web")
+        : tf("参数已保存", "Settings saved")); return;
     }
     if (id === "bot-add") {
       const v = (k: string) => (document.getElementById(k) as HTMLInputElement | HTMLSelectElement | null)?.value ?? "";

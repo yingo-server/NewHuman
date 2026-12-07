@@ -22,6 +22,13 @@ WRITABLE = {
     "embed_model", "memory_mode",
 }
 
+# Changing these requires a process restart: their values are captured when
+# App/LLMClient/RateLimiter/Debouncer are constructed.
+RESTART_REQUIRED = {
+    "openai_base_url", "debounce_seconds", "rate_user_window",
+    "rate_user_limit", "rate_user_minute", "rate_group_minute",
+}
+
 
 def _load_dotenv() -> None:
     """Populate os.environ from .env without overriding existing variables."""
