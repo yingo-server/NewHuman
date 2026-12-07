@@ -700,6 +700,12 @@ $("view").addEventListener("click", async (e) => {
 // ---------- 启动 ----------
 
 mountLangPicker();
+// 深链接：刷新 / 收藏 / 分享后停留在同一页
+(function restoreViewFromHash() {
+  const m = /^#\/([a-z]+)/.exec(location.hash);
+  const valid = ["run", "groups", "bots", "rules", "docs"];
+  if (m && valid.includes(m[1] ?? "")) view = m[1] as ViewName;
+})();
 void render();
 window.addEventListener("load", () => setTimeout(prefetch, 800));
 // Keep runtime counters live without hitting the server.
