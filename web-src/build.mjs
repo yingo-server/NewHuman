@@ -1,6 +1,6 @@
-// Bundle TS to a single file; concatenate the three CSS layers in order.
+// Bundle TS to a single file; copy the single stylesheet.
 import { build } from "esbuild";
-import { copyFile, mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { copyFile, mkdir, rm } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
 
@@ -19,8 +19,6 @@ await build({
   logLevel: "info",
 });
 
-const layers = ["tokens.css", "base.css", "ui.css"];
-const css = await Promise.all(layers.map((f) => readFile(join(here, "src", "styles", f), "utf8")));
-await writeFile(join(out, "styles.css"), css.join("\n\n"));
+await copyFile(join(here, "styles.css"), join(out, "styles.css"));
 await copyFile(join(here, "index.html"), join(out, "index.html"));
 console.log("web build -> dist/");

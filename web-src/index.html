@@ -1,33 +1,22 @@
 <!doctype html>
 <html lang="zh-CN">
 <head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="color-scheme" content="light dark">
-<title>NewHuman</title>
-<link rel="stylesheet" href="styles.css">
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>NewHuman</title>
+  <link rel="stylesheet" href="styles.css">
 </head>
 <body>
-<div class="app">
-  <aside class="side">
-    <div class="brand"><div class="brand-mark">NH NewHuman</div><div class="brand-sub">episodic persona runtime</div></div>
-    <nav class="nav" id="nav"></nav>
-    <div class="sidefoot" id="sidefoot"></div>
-  </aside>
-  <main class="main">
-    <header class="top">
-      <div>
-        <div class="crumb" id="crumb"></div>
-        <h1 class="title" id="title"></h1>
-        <p class="subtitle" id="subtitle"></p>
-      </div>
-      <div class="actions" id="actions"></div>
-    </header>
-    <div id="content"></div>
+  <header>
+    <b>NewHuman</b>
+    <nav id="nav"></nav>
+  </header>
+
+  <main>
+    <div id="view"></div>
   </main>
-</div>
-<div class="toasts" id="toasts"></div>
-<div id="dialogs"></div>
-<script type="module" src="app.js"></script>
+
+  <div id="toast"></div>
+  <script type="module" src="app.js"></script>
 </body>
 </html>
