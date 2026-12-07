@@ -36,7 +36,7 @@ const esc = (v: unknown): string =>
 
 const num = (n: unknown): string => Number(n ?? 0).toLocaleString(lang() === "en" ? "en-US" : "zh-CN");
 const sec = (s: unknown): string => {
-  const v = Number(s ?? 0);
+  const v = Math.floor(Number(s ?? 0));
   const en = lang() === "en";
   if (v < 60) return en ? `${v}s` : `${v} 秒`;
   if (v < 3600) return en ? `${Math.floor(v / 60)}m ${v % 60}s` : `${Math.floor(v / 60)} 分 ${v % 60} 秒`;
@@ -98,9 +98,9 @@ function renderRun(data: any): string {
       <div class="stat">今日发出<b>${num(st.out_count)}</b></div>
     </div>
     ${kv([
-      ["运行时长", sec(rt.uptime_seconds)],
+      ["本次运行时长", `<span data-rt="uptime">${sec(rt.uptime_seconds)}</span>`],
       ["首次启动", clock(rt.first_run_at)],
-      ["已运行时长", sec(rt.age_seconds)],
+      ["自首次启动", `<span data-rt="age">${sec(rt.age_seconds)}</span>`],
       ["启动次数", num(rt.starts)],
       ["接入群", tf(`${(data.groups ?? []).length} 个`, String((data.groups ?? []).length))],
       ["机器人", tf(`${num(data.bots)} 个`, num(data.bots))],
@@ -405,6 +405,7 @@ async function render(force = false): Promise<void> {
   const target = view;
   try {
     const html = await buildViewFor(target);
+    if (target === "run" && ov?.runtime) (ov.runtime as any)._clientAt = Date.now();
     viewCache.set(target, { html, t: Date.now() });
     if (gen !== renderGen || view !== target) return; // 已切走：只存缓存，不覆盖屏幕
     host.innerHTML = html;
@@ -483,7 +484,8 @@ function prefetch(): void {
     if (!target) return;
     if (viewCache.has(target)) { step(); return; }
     buildViewFor(target)
-      .then((html) => { viewCache.set(target, { html, t: Date.now() }); })
+      .then((html) => { if (target === "run" && ov?.runtime) (ov.runtime as any)._clientAt = Date.now();
+    viewCache.set(target, { html, t: Date.now() }); })
       .catch(() => { /* 预取失败忽略，点击时会重试 */ })
       .finally(() => setTimeout(step, 120));
   };
@@ -666,5 +668,16 @@ $("view").addEventListener("click", async (e) => {
 mountLangPicker();
 void render();
 window.addEventListener("load", () => setTimeout(prefetch, 800));
+// Keep runtime counters live without hitting the server.
+window.setInterval(() => {
+  if (view !== "run") return;
+  const rt = ov?.runtime;
+  if (!rt) return;
+  const t0 = Number((rt as any)._clientAt ?? Date.now());
+  const up = document.querySelector("[data-rt=\"uptime\"]");
+  const age = document.querySelector("[data-rt=\"age\"]");
+  if (up) up.textContent = sec(Math.max(0, rt.uptime_seconds + (Date.now() - t0) / 1000));
+  if (age) age.textContent = sec(Math.max(0, rt.age_seconds + (Date.now() - t0) / 1000));
+}, 1000);
 
 
