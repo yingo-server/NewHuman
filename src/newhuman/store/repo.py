@@ -216,10 +216,9 @@ class Repo:
         out: list[str] = []
         for rec in self.messages(gid, 200)[-limit * 2:]:
             if rec["dir"] == "in":
-                mark = "（限流）" if rec.get("rate_limited") else ""
-                out.append(f"{rec['sender_name']}({rec['sender_id'][-4:]}){mark}: {rec['raw_text']}")
+                out.append(f"{rec['sender_name']}({rec['sender_id'][-4:]})：{rec['raw_text']}")
             elif rec["status"] != "refused":
-                out.append(f"我: {rec.get('post_text') or rec.get('raw_text')}")
+                out.append(f"我：{rec.get('post_text') or rec.get('raw_text')}")
         return out[-limit:]
 
     def own_published(self, gid: str, limit: int = 12) -> list[str]:

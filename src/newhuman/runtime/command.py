@@ -30,25 +30,18 @@ def help_text(group_id: str, user_id: str) -> str:
 
 
 def warning_text(user_id: str) -> str:
-    """First-offence notice. Plain text, no decoration."""
+    """First-offence notice. Formal, no blame, says what happens next."""
     return "\n".join(
         [
-            "SECURITY_NOTICE",
+            "安全提醒",
             "",
+            "你这条消息触发了自动拦截，这一轮不会回复。",
+            "",
+            "处理方式",
+            "30 分钟内你的消息只记录、不回复。",
+            "再触发一次将直接锁定，需要群管理员手动解除。",
+            "",
+            "如果判断有误，把下面这行发给群管理员：",
             f"USER_ID: {user_id}",
-            "",
-            "REASON",
-            "prompt injection or",
-            "unauthorized persona override",
-            "",
-            "ACTION",
-            "response refused",
-            "account frozen for 1800s",
-            "messages still recorded,",
-            "generation not triggered",
-            "",
-            "NEXT",
-            "a second offence locks the",
-            "account without notice",
         ]
     )

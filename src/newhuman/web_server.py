@@ -3,6 +3,8 @@
 # Dual-licensed: see LICENSE and LICENSE-COMMERCIAL.md
 from __future__ import annotations
 
+import logging
+
 import asyncio
 import json
 from contextlib import asynccontextmanager
@@ -24,6 +26,7 @@ from newhuman.store.repo import (
 import os
 import time as _time
 
+log = logging.getLogger(__name__)
 settings = Settings.from_env()
 _PROCESS_START = _time.time()
 apps: dict[str, App] = {}
@@ -181,7 +184,7 @@ def logs(unit: str = "newhuman-web", lines: int = 200, level: str = "", q: str =
     try:
         raw = subprocess.run(cmd, capture_output=True, text=True, timeout=15).stdout
     except Exception as e:  # noqa: BLE001
-        raise HTTPException(500, f"journalctl unavailable: {e}")
+        raise HTTPException(500, "读不到系统日志。确认服务用 systemd 启动，或直接到服务器上看 journalctl。")
 
     rows = []
     for line in raw.splitlines():
@@ -230,7 +233,7 @@ async def bot_test(bot_id: str, request: Request):
     bots_now = load_bots(settings.data_root)
     bot = next((b for b in bots_now if b["id"] == bot_id), None)
     if bot is None:
-        raise HTTPException(404, "bot not found")
+        raise HTTPException(404, "找不到这个机器人，可能已被删除。")
 
     app_id = (body.get("app_id") or bot.get("app_id") or "").strip()
     secret_env = (body.get("secret_env") or bot.get("secret_env") or "QQ_APP_SECRET").strip()
@@ -242,7 +245,7 @@ async def bot_test(bot_id: str, request: Request):
         or os.environ.get(secret_env, "")
     )
     if not app_id or not secret:
-        return {"ok": False, "error": f"缺少 app_id 或环境变量 {secret_env}"}
+        return {"ok": False, "error": f"缺少 App ID 或环境变量 {secret_env}。填在机器人的 App ID 字段，或在服务器上设置这个环境变量。"}
 
     try:
         async with httpx.AsyncClient(timeout=12) as client:
@@ -252,7 +255,7 @@ async def bot_test(bot_id: str, request: Request):
             )
         data = resp.json()
     except Exception as e:  # noqa: BLE001
-        return {"ok": False, "error": f"请求失败：{e}"}
+        return {"ok": False, "error": f"没能连上 QQ 开放平台：{e}。检查服务器能否出网以及 DNS。"}
 
     if resp.status_code == 200 and data.get("access_token"):
         return {
@@ -260,7 +263,7 @@ async def bot_test(bot_id: str, request: Request):
             "expires_in": data.get("expires_in"),
             "message": f"凭据有效，token 有效期 {data.get('expires_in')} 秒",
         }
-    return {"ok": False, "error": data.get("errmsg") or f"HTTP {resp.status_code}"}
+    return {"ok": False, "error": f"QQ 平台拒绝了这组凭据：{data.get('errmsg') or resp.status_code}。确认 App ID 和 Secret 属于同一个机器人。"}
 
 
 @app.get("/api/health")
@@ -333,9 +336,9 @@ async def bot_upsert(request: Request):
     body = await request.json()
     bot_id = (body.get("id") or "").strip()
     if not bot_id:
-        raise HTTPException(400, "id is required")
+        raise HTTPException(400, "请填机器人 ID。")
     if not all(c.isalnum() or c in "-_" for c in bot_id):
-        raise HTTPException(400, "id may only contain letters, digits, - and _")
+        raise HTTPException(400, "机器人 ID 只能用字母、数字和 - _，例如 bot_1。")
     bot = {
         "id": bot_id,
         "name": (body.get("name") or bot_id).strip(),
@@ -421,7 +424,7 @@ def turn_detail(bot_id: str, group_id: str, turn_id: str):
         for turn in data.get("turns", []):
             if turn.get("id") == turn_id:
                 return turn
-    raise HTTPException(404, "turn not found")
+    raise HTTPException(404, "找不到这一轮对话。")
 
 
 @app.post("/api/groups/{bot_id}/{group_id}/chat")
@@ -430,9 +433,9 @@ async def chat(bot_id: str, group_id: str, request: Request):
     text = (body.get("text") or "").strip()
     mode = (body.get("mode") or "chat").lower()
     if not text:
-        raise HTTPException(400, "empty text")
+        raise HTTPException(400, "消息不能为空。")
     if mode == "edit" and not settings.edit_password:
-        raise HTTPException(400, "edit password not configured")
+        raise HTTPException(400, "还没有设置编辑口令，无法改人格。在服务器的环境变量 NEWHUMAN_EDIT_PASSWORD 里设置后重启服务。")
 
     target = get_app(bot_id)
     queue: asyncio.Queue = asyncio.Queue()
@@ -444,7 +447,8 @@ async def chat(bot_id: str, group_id: str, request: Request):
         try:
             await target.web_turn(group_id, text, mode, emit=emit)
         except Exception as e:  # noqa: BLE001
-            await queue.put({"type": "error", "message": str(e)[:200]})
+            log.exception("turn failed")
+            await queue.put({"type": "error", "message": "这一轮没有跑完。稍后重试；如果一直这样，请看服务日志。"})
         finally:
             await queue.put({"type": "done"})
 
@@ -542,10 +546,10 @@ async def memo_approve(bot_id: str, group_id: str, memo_id: str, request: Reques
     body = await request.json()
     suggested = (body.get("suggested") or "").strip()
     if not suggested:
-        raise HTTPException(400, "empty suggested text")
+        raise HTTPException(400, "这条备忘没有建议内容，无法写入人格。")
     memo = get_app(bot_id).approve_memo(group_id, memo_id, suggested)
     if not memo:
-        raise HTTPException(404, "memo not found")
+        raise HTTPException(404, "这条备忘不存在，或已经处理过了。")
     notify(group_id)
     return {"ok": True, "memo": memo}
 
@@ -567,7 +571,7 @@ def get_prompt(name: str):
 
     defaults = {"main": MAIN_SYSTEM, "post": POST_SYSTEM, "edit": EDIT_SYSTEM}
     if name not in defaults:
-        raise HTTPException(404, "unknown prompt")
+        raise HTTPException(404, "没有这个提示词。")
     store = PromptStore(settings.prompt_dir)
     return {"name": name, "text": store.get(f"{name}.txt", defaults[name]),
             "custom": store.path(f"{name}.txt").exists()}
@@ -582,7 +586,7 @@ async def set_prompt(name: str, request: Request):
     body = await request.json()
     text = (body.get("text") or "").strip()
     if not text:
-        raise HTTPException(400, "empty prompt")
+        raise HTTPException(400, "提示词不能为空。")
     PromptStore(settings.prompt_dir).set(f"{name}.txt", text)
     return {"ok": True}
 
@@ -597,6 +601,13 @@ def reset_prompt(name: str):
     return {"ok": True}
 
 
+FIELD_LABEL = {
+    "max_tokens_main": "主对话最大输出", "max_tokens_post": "后处理最大输出",
+    "main_model": "主对话模型", "post_model": "后处理模型", "edit_model": "改人格模型",
+    "debounce": "消息合并等待", "embed_model": "记忆向量模型", "memory_mode": "记忆模式",
+}
+
+
 @app.post("/api/settings")
 async def update_settings(request: Request):
     """Persist runtime-tunable values. Keys outside the whitelist are ignored."""
@@ -604,10 +615,10 @@ async def update_settings(request: Request):
 
     body = await request.json()
     if not isinstance(body, dict):
-        raise HTTPException(400, "object expected")
+        raise HTTPException(400, "请求格式不对，需要传一个 JSON 对象。")
     values = {k: v for k, v in body.items() if k in WRITABLE}
     if not values:
-        raise HTTPException(400, "no writable field supplied")
+        raise HTTPException(400, "没有可保存的字段。")
     # numeric fields arrive as strings from form inputs
     for key in ("max_tokens_main", "max_tokens_post", "max_tokens_edit",
                 "rate_user_window", "rate_user_limit", "rate_user_minute",
@@ -616,12 +627,12 @@ async def update_settings(request: Request):
             try:
                 values[key] = int(values[key])
             except (TypeError, ValueError):
-                raise HTTPException(400, f"{key} must be an integer")
+                raise HTTPException(400, f"「{FIELD_LABEL.get(key, key)}」要填整数。")
     if "debounce_seconds" in values:
         try:
             values["debounce_seconds"] = float(values["debounce_seconds"])
         except (TypeError, ValueError):
-            raise HTTPException(400, "debounce_seconds must be a number")
+            raise HTTPException(400, "「消息合并等待」要填数字，单位秒。")
     written = settings.write_overrides(values)
     return {"ok": True, "written": written, "restart_required": False}
 
@@ -644,7 +655,7 @@ async def memory_probe():
     vec = await client.embed("ping")
     if vec is None:
         return {"ok": False, "model": settings.embed_model,
-                "error": "无可用向量模型，回退为上下文注入"}
+                "error": "没有可用的向量模型，已改用最近几条消息做记忆。"}
     return {"ok": True, "model": settings.embed_model, "dim": len(vec)}
 
 
