@@ -330,28 +330,63 @@ async function loadOverview(force = false): Promise<void> {
 }
 
 let renderGen = 0;
-async function render(): Promise<void> {
+const viewCache = new Map<ViewName, { html: string; t: number }>();
+
+function skeleton(): string {
+  return `<section class="card"><h2>加载中</h2>
+    <div class="stats">${'<div class="stat skel"></div>'.repeat(4)}</div>
+    <div class="skel skel-line"></div><div class="skel skel-line"></div><div class="skel skel-line"></div>
+  </section>`;
+}
+
+function setLoading(on: boolean): void {
+  let el = document.getElementById("loading-dot");
+  if (!el) {
+    el = document.createElement("span");
+    el.id = "loading-dot";
+    el.className = "loading-dot";
+    document.querySelector("header")?.appendChild(el);
+  }
+  el.hidden = !on;
+}
+
+async function buildViewFor(target: ViewName): Promise<string> {
+  if (target === "run") { await loadOverview(); return renderRun(ov); }
+  if (target === "groups") { await loadOverview(); return renderGroups(); }
+  if (target === "bots") return renderBots();
+  if (target === "rules") return renderRules();
+  return renderDocs();
+}
+const buildView = () => buildViewFor(view);
+
+async function render(force = false): Promise<void> {
   const gen = ++renderGen;
   nav();
   const host = $("view");
+
+  // 1) 立即绘制：有缓存就显示上次内容，否则显示骨架
+  const cached = viewCache.get(view);
+  if (cached && !force) host.innerHTML = cached.html;
+  else host.innerHTML = skeleton();
+
+  // 2) 后台刷新
+  setLoading(true);
+  const target = view;
   try {
-    if (view === "run") {
-      await loadOverview();
-      host.innerHTML = renderRun(ov);
-    } else if (view === "groups") {
-      await loadOverview();
-      host.innerHTML = await renderGroups();
-    } else if (view === "bots") {
-      host.innerHTML = await renderBots();
-    } else if (view === "rules") {
-      host.innerHTML = await renderRules();
-    } else {
-      host.innerHTML = renderDocs();
-    }
-    if (gen !== renderGen) return; // 有更新的渲染覆盖了本次
+    const html = await buildViewFor(target);
+    viewCache.set(target, { html, t: Date.now() });
+    if (gen !== renderGen || view !== target) return; // 已切走：只存缓存，不覆盖屏幕
+    host.innerHTML = html;
   } catch (err) {
     if (gen !== renderGen) return;
-    host.innerHTML = card("出错了", `<pre>${esc((err as Error).message)}</pre><button data-act="refresh">重试</button>`);
+    if (!cached) {
+      host.innerHTML = card("加载失败", `<p>${esc((err as Error).message)}</p>
+        <div class="toolbar"><button data-act="refresh">重试</button></div>`);
+    } else {
+      toast(`刷新失败：${(err as Error).message}`, true);
+    }
+  } finally {
+    if (gen === renderGen) setLoading(false);
   }
 }
 
@@ -396,6 +431,27 @@ $("nav").addEventListener("click", (e) => {
   if (!el) return;
   view = el.dataset.nav as ViewName;
   void render();
+
+// 空闲时预热其他视图，首次点击也是秒开
+function prefetch(): void {
+  const rest: ViewName[] = [];
+  for (const [id] of VIEWS) if (id !== view) rest.push(id);
+  let i = 0;
+  const step = () => {
+    if (i >= rest.length) return;
+    const target = rest[i++];
+    if (!target) return;
+    if (viewCache.has(target)) { step(); return; }
+    buildViewFor(target)
+      .then((html) => { viewCache.set(target, { html, t: Date.now() }); })
+      .catch(() => { /* 预取失败忽略，点击时会重试 */ })
+      .finally(() => setTimeout(step, 120));
+  };
+  const idle = (window as any).requestIdleCallback;
+  if (idle) idle(() => step(), { timeout: 2000 });
+  else setTimeout(step, 1500);
+}
+window.addEventListener("load", () => setTimeout(prefetch, 800));
 });
 
 $("view").addEventListener("change", (e) => {
@@ -404,6 +460,27 @@ $("view").addEventListener("change", (e) => {
     const [b, g] = el.value.split("|");
     bot = b || "default"; group = g || "";
     void render();
+
+// 空闲时预热其他视图，首次点击也是秒开
+function prefetch(): void {
+  const rest: ViewName[] = [];
+  for (const [id] of VIEWS) if (id !== view) rest.push(id);
+  let i = 0;
+  const step = () => {
+    if (i >= rest.length) return;
+    const target = rest[i++];
+    if (!target) return;
+    if (viewCache.has(target)) { step(); return; }
+    buildViewFor(target)
+      .then((html) => { viewCache.set(target, { html, t: Date.now() }); })
+      .catch(() => { /* 预取失败忽略，点击时会重试 */ })
+      .finally(() => setTimeout(step, 120));
+  };
+  const idle = (window as any).requestIdleCallback;
+  if (idle) idle(() => step(), { timeout: 2000 });
+  else setTimeout(step, 1500);
+}
+window.addEventListener("load", () => setTimeout(prefetch, 800));
   }
 });
 
@@ -437,7 +514,7 @@ $("view").addEventListener("click", async (e) => {
     // ---- data-act ----
     if (t?.dataset.act) {
       const act = t.dataset.act;
-      if (act === "refresh") { await render(); return; }
+      if (act === "refresh") { viewCache.delete(view); await render(true); return; }
       if (act === "jump-latest") {
         const se = document.scrollingElement || document.documentElement;
         se.scrollTop = se.scrollHeight;
@@ -475,7 +552,7 @@ $("view").addEventListener("click", async (e) => {
       }
       if (act === "unblock") {
         await post(`/api/security/${encodeURIComponent(bot)}/${encodeURIComponent(group)}/unblock?user=${encodeURIComponent(t.dataset.user || "")}`);
-        toast("已解除"); await render(); return;
+        toast("已解除"); viewCache.delete(view); await render(true); return;
       }
       if (act === "bot-test") {
         const r = await post<any>(`/api/bots/${encodeURIComponent(t.dataset.id || "")}/test`);
@@ -552,3 +629,24 @@ $("view").addEventListener("click", async (e) => {
 // ---------- 启动 ----------
 
 void render();
+
+// 空闲时预热其他视图，首次点击也是秒开
+function prefetch(): void {
+  const rest: ViewName[] = [];
+  for (const [id] of VIEWS) if (id !== view) rest.push(id);
+  let i = 0;
+  const step = () => {
+    if (i >= rest.length) return;
+    const target = rest[i++];
+    if (!target) return;
+    if (viewCache.has(target)) { step(); return; }
+    buildViewFor(target)
+      .then((html) => { viewCache.set(target, { html, t: Date.now() }); })
+      .catch(() => { /* 预取失败忽略，点击时会重试 */ })
+      .finally(() => setTimeout(step, 120));
+  };
+  const idle = (window as any).requestIdleCallback;
+  if (idle) idle(() => step(), { timeout: 2000 });
+  else setTimeout(step, 1500);
+}
+window.addEventListener("load", () => setTimeout(prefetch, 800));
