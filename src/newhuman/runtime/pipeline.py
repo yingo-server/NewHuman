@@ -69,8 +69,16 @@ class Pipeline:
             return []
         store = VectorStore(self.repo.gdir(gid), gid)
         recent_ids = {r["id"] for r in self.repo.messages(gid, 15)}
-        hits = store.search(vec, k=4, exclude_ids=recent_ids)
-        return [f"(旧) {h['text']}" for h in hits if h.get("text")]
+        try:
+            hits = store.search(vec, k=4, exclude_ids=recent_ids)
+        except Exception as exc:  # a corrupt index must never kill a reply
+            self.repo.add_security_event(gid, {
+                "kind": "vector_error", "action": "fallback",
+                "note": f"index unreadable, using window: {exc}",
+            })
+            return []
+        # 只有明显相关才注入，避免每轮塞两条随机旧话
+        return [f"(旧) {h['text']}" for h in hits if h.get("text") and h.get("score", 0) >= 0.45]
 
     async def _index(self, gid: str, message_id: str, text: str, kind: str = "chat") -> None:
         """Best-effort indexing. Never raises into the chat path."""

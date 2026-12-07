@@ -36,9 +36,12 @@ def test_warning_text_is_plain():
     from newhuman.runtime.command import warning_text
 
     text = warning_text("U456")
-    assert "SECURITY_NOTICE" in text
+    assert "安全提醒" in text
     assert "USER_ID: U456" in text
     assert "@" not in text
+    # 面向群友的文本必须可读：不含未解释的英文协议词与秒数单位
+    assert "SECURITY_NOTICE" not in text
+    assert "1800s" not in text
 
 
 def test_locked_reply_is_plain():

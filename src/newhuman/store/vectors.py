@@ -61,16 +61,24 @@ class VectorStore:
     def search(self, vec: list[float], k: int = 6, min_score: float = 0.25,
                exclude_ids: set[str] | None = None) -> list[dict]:
         skip = exclude_ids or set()
+        raw = self._load().get("items")
+        if not isinstance(raw, list):
+            return []
         scored = []
-        for item in self._load().get("items", []):
+        for item in raw:
+            if not isinstance(item, dict):
+                continue
             if item.get("id") in skip:
                 continue
-            score = _cosine(vec, item.get("vec") or [])
+            item_vec = item.get("vec")
+            if not isinstance(item_vec, list):
+                continue
+            score = _cosine(vec, item_vec)
             if score >= min_score:
                 scored.append((score, item))
         scored.sort(key=lambda pair: pair[0], reverse=True)
         return [
-            {"id": item["id"], "ts": item.get("ts", 0),
+            {"id": item.get("id", ""), "ts": item.get("ts", 0),
              "text": item.get("text", ""), "score": round(score, 3)}
             for score, item in scored[:k]
         ]

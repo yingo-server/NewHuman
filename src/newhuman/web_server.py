@@ -663,7 +663,24 @@ async def memory_probe():
     if vec is None:
         return {"ok": False, "model": settings.embed_model,
                 "error": "没有可用的向量模型，已改用最近几条消息做记忆。"}
-    return {"ok": True, "model": settings.embed_model, "dim": len(vec)}
+    # 真正跑一次检索，而不是只 ping 一次 embedding
+    indexed = 0
+    hits = 0
+    try:
+        from newhuman.store.repo import iter_bot_repos
+        from newhuman.store.vectors import VectorStore
+        for _bid, repo in iter_bot_repos(settings.data_root):
+            for g in repo.groups():
+                store = VectorStore(repo.gdir(g.get("group_id", "")))
+                n = len(store._load().get("items") or [])
+                indexed += n
+                if n and not hits:
+                    hits = len(store.search(vec, k=3, min_score=0.0))
+    except Exception as exc:
+        return {"ok": False, "model": settings.embed_model, "dim": len(vec),
+                "error": f"检索失败：{exc}"}
+    return {"ok": True, "model": settings.embed_model, "dim": len(vec),
+            "indexed": indexed, "retrievable": hits}
 
 
 @app.get("/api/settings")
