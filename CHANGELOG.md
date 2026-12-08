@@ -15,6 +15,25 @@ Multi-provider routing, vision hooks, model discovery and terminal parity.
 ...
 # Changelog
 
+## v0.6.0 — 2026-12-09
+
+CLI 与服务化输出标准；全端点 CC 防护。
+
+### 新增
+
+- CLI 改为子命令：`status`、`sessions`、`providers`、`config`、`set`、`memory`、`logs`、`restart`、`chat`、`serve`。
+- 所有列表命令支持 `--json`；`--version` 可用；错误写 stderr，退出码 1/2/3 区分运行失败、用法错误、需要确认。
+- `NewHuman` 无参数仍进入交互菜单，有参数走子命令。
+- systemd 风格日志：`LEVEL logger: key=value ...`，时间/单元/PID 由 journald 提供。
+- 请求日志：`http_request method=… path=… status=… duration_ms=…`。
+- 统一 HTTP 错误：`application/problem+json`，含 `detail` 与 `error.code`。
+- 全 `/api` 端点 CC 防护：每客户端 240 请求/分钟，`Retry-After`，`X-RateLimit-*`；请求体上限 2 MiB。
+
+### 修复
+
+- `typer` 未列入依赖导致 CLI 无法启动。
+- `--version` 在无子命令时被当作缺失命令。
+
 ## v0.5.2 — 2026-12-09
 
 可维护性重构，第一步。

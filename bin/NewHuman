@@ -13,4 +13,7 @@ PY="$ROOT/.venv/bin/python"
 [ -x "$PY" ] || { echo "NewHuman venv missing at $PY — run install.sh" >&2; exit 1; }
 export NEWHUMAN_ENV_FILE="${NEWHUMAN_ENV_FILE:-$ROOT/.env}"
 cd "$ROOT"
-exec "$PY" -m newhuman.console "$@"
+if [ "$#" -gt 0 ]; then
+  exec "$PY" -m newhuman.cli "$@"
+fi
+exec "$PY" -m newhuman.console

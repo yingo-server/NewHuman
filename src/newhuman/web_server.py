@@ -12,10 +12,12 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 
 from fastapi import FastAPI, HTTPException, Request, WebSocket, WebSocketDisconnect
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 
 from newhuman.app import App
 from newhuman.settings import Settings
+from newhuman.service_logging import setup_logging
 from newhuman.providers import (
     detect_capabilities,
     load_providers,
@@ -38,6 +40,7 @@ from newhuman.store.repo import (
 import os
 import time as _time
 
+setup_logging()
 log = logging.getLogger(__name__)
 _PROCESS_START = _time.time()
 
@@ -82,6 +85,54 @@ def _auth_allowed(ip: str, provided: str) -> tuple[bool, bool]:
     _AUTH_FAILS[ip] = (count + 1, start)
     return False, False
 
+def _problem(status: int, code: str, message: str, headers: dict | None = None) -> JSONResponse:
+    return JSONResponse(
+        {"detail": message, "error": {"code": code, "message": message}},
+        status_code=status, media_type="application/problem+json", headers=headers or {},
+    )
+
+
+_CC_WINDOW = 60.0
+_CC_MAX = 240
+_CC_HITS: dict[str, tuple[float, int]] = {}
+
+def _cc_allow(ip: str) -> tuple[bool, int, float]:
+    """Fixed-window request limit per client. Returns ok, remaining, retry_after."""
+    now = _time.time()
+    start, count = _CC_HITS.get(ip, (now, 0))
+    if now - start >= _CC_WINDOW:
+        start, count = now, 0
+    count += 1
+    _CC_HITS[ip] = (start, count)
+    remaining = max(0, _CC_MAX - count)
+    return count <= _CC_MAX, remaining, max(0.0, _CC_WINDOW - (now - start))
+
+@app.middleware("http")
+async def _request_guard(request, call_next):
+    path = request.url.path
+    ip = request.client.host if request.client else "unknown"
+    if path.startswith("/api"):
+        length = request.headers.get("content-length")
+        if length and length.isdigit() and int(length) > 2 * 1024 * 1024:
+            return _problem(413, "payload_too_large", "请求体过大（上限 2 MiB）。")
+        ok, remaining, retry = _cc_allow(ip)
+        if not ok:
+            return _problem(
+                429, "too_many_requests", "请求过于频繁，请稍后再试。",
+                headers={"Retry-After": str(int(retry) + 1),
+                         "X-RateLimit-Limit": str(_CC_MAX),
+                         "X-RateLimit-Remaining": "0"},
+            )
+    started = _time.time()
+    response = await call_next(request)
+    if path.startswith("/api"):
+        response.headers["X-RateLimit-Limit"] = str(_CC_MAX)
+        response.headers["X-RateLimit-Remaining"] = str(max(0, _CC_MAX - _CC_HITS.get(ip, (0, 0))[1]))
+        log.info("http_request method=%s path=%s status=%s duration_ms=%.1f",
+                 request.method, path, response.status_code, (_time.time() - started) * 1000)
+    return response
+
+
 @app.middleware("http")
 async def _security_headers(request, call_next):
     response = await call_next(request)
@@ -107,10 +158,42 @@ async def _edit_password_guard(request, call_next):
             provided = (request.headers.get("x-edit-password") or "").strip()
             ok, limited = _auth_allowed(request.client.host if request.client else "?", provided)
             if limited:
-                return JSONResponse({"detail": "尝试次数过多，5 分钟后再试。"}, status_code=429)
+                return _problem(429, "too_many_requests", "尝试次数过多，5 分钟后再试。")
             if not ok:
-                return JSONResponse({"detail": "编辑口令不对。"}, status_code=403)
+                return _problem(403, "forbidden", "编辑口令不对。")
     return await call_next(request)
+
+_ERROR_CODES = {
+    400: "bad_request", 401: "unauthorized", 403: "forbidden", 404: "not_found",
+    409: "conflict", 413: "payload_too_large", 422: "unprocessable_entity",
+    429: "too_many_requests", 500: "internal_error", 502: "bad_gateway",
+    503: "service_unavailable",
+}
+
+@app.exception_handler(HTTPException)
+async def _http_error(request: Request, exc: HTTPException):
+    detail = exc.detail
+    message = detail.get("message") if isinstance(detail, dict) else str(detail)
+    payload = {
+        "detail": detail,
+        "error": {"code": _ERROR_CODES.get(exc.status_code, "error"), "message": message},
+    }
+    log.warning("http_error method=%s path=%s status=%s code=%s",
+                request.method, request.url.path, exc.status_code,
+                payload["error"]["code"])
+    return JSONResponse(payload, status_code=exc.status_code,
+                        media_type="application/problem+json")
+
+@app.exception_handler(RequestValidationError)
+async def _validation_error(request: Request, exc: RequestValidationError):
+    payload = {
+        "detail": exc.errors(),
+        "error": {"code": "invalid_request", "message": "请求参数不合法。"},
+    }
+    log.warning("http_error method=%s path=%s status=422 code=invalid_request",
+                request.method, request.url.path)
+    return JSONResponse(payload, status_code=422,
+                        media_type="application/problem+json")
 
 get_app("default").on_change = notify
 

@@ -18,6 +18,7 @@ Reply mode per bot:
 from __future__ import annotations
 
 import os
+import logging
 import sys
 import time
 
@@ -25,6 +26,7 @@ import botpy
 from botpy.message import GroupMessage
 
 from newhuman.app import App
+from newhuman.service_logging import setup_logging
 from newhuman.settings import Settings
 from newhuman.store.repo import load_bots, read_bot_secret, safe, upsert_bot
 
@@ -32,6 +34,7 @@ from newhuman.store.repo import load_bots, read_bot_secret, safe, upsert_bot
 PASSIVE_TTL_SECONDS = 300
 PASSIVE_MAX_REPLIES = 5
 
+log = logging.getLogger("newhuman.runner.official")
 settings = Settings.from_env()
 intents = botpy.Intents(public_messages=True)
 
@@ -46,7 +49,7 @@ class BotRunner(botpy.Client):
         self.passive: dict[str, tuple[str, float, int]] = {}
 
     async def on_ready(self):
-        print(f"[NewHuman] bot {self.bot_id} ready")
+        log.info("bot_ready bot=%s", self.bot_id)
         self.app.start_background()
 
     async def send_group(self, group_id: str, text: str) -> None:
@@ -64,8 +67,7 @@ class BotRunner(botpy.Client):
         if not use_passive and not active_allowed:
             # Passive budget exhausted (msg_id expired or its reply quota used up)
             # and proactive messaging is off: the remaining segments are dropped.
-            print(f"[NewHuman] {self.bot_id}/{group_id}: passive budget spent, "
-                  f"active messaging disabled; dropping")
+            log.warning("passive_budget_spent bot=%s session=%s active_disabled=true", self.bot_id, group_id)
             self.app.repo.add_security_event(group_id, {
                 "kind": "send_blocked", "action": "drop",
                 "note": "passive budget spent; enable active_message for longer replies",
@@ -83,7 +85,7 @@ class BotRunner(botpy.Client):
                     group_openid=group_id, msg_type=0, content=text
                 )
         except Exception as e:  # noqa: BLE001
-            print(f"[NewHuman] {self.bot_id}/{group_id} send failed: {e}")
+            log.error("send_failed bot=%s session=%s error=%s", self.bot_id, group_id, e)
 
     async def on_group_at_message_create(self, message: GroupMessage):
         text = (message.content or "").strip()
@@ -129,11 +131,11 @@ def bots_from_env() -> list[dict]:
 
 
 def main() -> None:
+    setup_logging()
     bots = bots_from_env()
     if not bots:
-        print("[NewHuman] 未配置机器人。")
-        print("  设置 QQ_APP_ID 与 QQ_APP_SECRET 环境变量后重试。")
-        print("  或在 WebUI 的「机器人」页添加，然后重启本服务。")
+        log.error("no_bots_configured")
+        log.error("hint: set QQ_APP_ID and QQ_APP_SECRET, or add a bot in the console")
         sys.exit(1)
     if len(bots) == 1:
         b = bots[0]
