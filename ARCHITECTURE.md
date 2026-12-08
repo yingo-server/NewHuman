@@ -251,3 +251,19 @@ gate      只判定与润色，不发布
 开源    AGPL-3.0-or-later（LICENSE）
 商业    LICENSE-COMMERCIAL.md
 ```
+
+## HTTP 层模块边界（v0.6.1 起）
+
+```
+src/newhuman/
+  web_server.py          仅创建 FastAPI、挂中间件、静态资源、WebSocket、include_router
+  web/state.py           全局 settings、每机器人 App 缓存、notify、口令校验
+  web/routes/ops.py      版本、QQ 能力、运维状态、重启、诊断
+  web/routes/*.py        后续按域继续拆分：providers / bots / sessions / settings
+```
+
+约束：
+
+- 路由模块只从 `web.state` 取共享对象，不 import `web_server`。
+- `web_server.py` 不再新增业务函数；新端点一律进 `web/routes/`。
+- 所有写路由由鉴权中间件统一保护，路由自身不重复判断口令。

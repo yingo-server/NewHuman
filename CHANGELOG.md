@@ -15,6 +15,21 @@ Multi-provider routing, vision hooks, model discovery and terminal parity.
 ...
 # Changelog
 
+## v0.6.1 — 2026-12-09
+
+路由模块化第一步。
+
+### 变更
+
+- 新增 `newhuman/web/routes/` 包，路由与 `web_server.py` 解耦。
+- 版本、QQ 能力、运维状态、重启、诊断迁到 `web/routes/ops.py`。
+- `web_server.py` 只保留应用组装、中间件、静态资源与 WebSocket。
+- `ARCHITECTURE.md` 增加 HTTP 层模块边界约束。
+
+### 保持
+
+- 读取鉴权、路径穿越防护、日志白名单、CSP、CC 限流、problem+json 错误格式不变。
+
 ## v0.6.0 — 2026-12-09
 
 CLI 与服务化输出标准；全端点 CC 防护。

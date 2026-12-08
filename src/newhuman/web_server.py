@@ -26,6 +26,7 @@ from newhuman.providers import (
     resolve_provider,
     upsert_provider,
 )
+from newhuman.web.routes.ops import router as ops_router
 from newhuman.web.state import (
     apps, get_app, notify, require_edit_password, settings, subscribers,
 )
@@ -54,6 +55,7 @@ async def lifespan(_: FastAPI):
 
 
 app = FastAPI(title="NewHuman", lifespan=lifespan)
+app.include_router(ops_router)
 
 # Write endpoints that touch behaviour require the edit password.
 # Read-only probes stay open so the UI can diagnose without a password.
@@ -491,21 +493,6 @@ async def models_refresh():
     return await __import__("asyncio").to_thread(refresh_all_models, settings.data_root, settings)
 
 
-@app.get("/api/qq/capabilities")
-async def qq_capabilities():
-    """Report what the QQ official SDK can receive.
-
-    The SDK exposes group AT message create events; there is no public group
-    message create event for ordinary (non-@) group messages in this runtime.
-    """
-    return {
-        "protocol": "qq_official",
-        "group_at_messages": True,
-        "all_group_messages": False,
-        "note": "QQ 官方机器人只能收到群内 @ 机器人的消息；未 @ 的普通群消息不会下发。",
-        "sdk_events": ["GROUP_AT_MESSAGE_CREATE"],
-    }
-
 @app.post("/api/health/probe")
 async def health_probe():
     """Actually call the model. Proves the endpoint and key work end to end."""
@@ -525,19 +512,6 @@ async def health_probe():
         return {"ok": bool(content), "model": settings.post_model, "reply": content.strip()[:40]}
     except Exception as e:  # noqa: BLE001
         return {"ok": False, "model": settings.post_model, "error": str(e)[:300]}
-
-
-@app.get("/api/version")
-def version():
-    from newhuman.version import AUTHOR, COPYRIGHT, LICENSE_ID, VERSION_DISPLAY, __version__
-
-    return {
-        "version": __version__,
-        "display": VERSION_DISPLAY,
-        "author": AUTHOR,
-        "copyright": COPYRIGHT,
-        "license": LICENSE_ID,
-    }
 
 
 # ---------- bots ----------
@@ -1030,13 +1004,6 @@ async def memory_rebuild(bot_id: str = "", group_id: str = "", limit: int = 200)
             "model": settings.embed_model}
 
 
-@app.get("/api/ops")
-def ops_info():
-    from newhuman.version import VERSION_DISPLAY, AUTHOR, LICENSE_ID, __version__ as VERSION
-    return {"version": VERSION, "display": VERSION_DISPLAY,
-            "author": AUTHOR, "license": LICENSE_ID,
-            "units": ["newhuman-web", "newhuman-qq"]}
-
 # ---------- validation, probes, audit, diagnostics, ops ----------
 
 @app.post("/api/settings/validate")
@@ -1192,58 +1159,3 @@ async def config_import(request: Request):
 
     append_audit(settings.data_root, {"source": "web", "action": "config.import", "fields": applied})
     return {"ok": True, "applied": applied}
-
-
-@app.get("/api/diagnostics")
-async def diagnostics():
-    """One-shot health report used by the ops panel."""
-    from newhuman.providers import load_providers, public_provider
-    from newhuman.settings import RESTART_REQUIRED
-
-    checks: dict[str, object] = {}
-    checks["api_key"] = bool(settings.openai_api_key)
-    checks["edit_password"] = bool(settings.edit_password)
-    checks["providers"] = len(load_providers(settings.data_root))
-    checks["bots"] = len(load_bots(settings.data_root))
-    pending = sorted(set(settings.overrides().keys()) & RESTART_REQUIRED)
-    checks["pending_restart"] = pending
-    try:
-        from newhuman.llm.client import LLMClient
-        vec = await LLMClient(settings).embed("ping")
-        checks["embedding"] = bool(vec)
-        checks["embedding_dim"] = len(vec) if vec else 0
-    except Exception:
-        checks["embedding"] = False
-    return {"ok": True, "checks": checks,
-            "models": {"main": settings.main_model, "post": settings.post_model,
-                       "edit": settings.edit_model, "embed": settings.embed_model,
-                       "vision": settings.vision_model or None},
-            "providers": [public_provider(p) for p in load_providers(settings.data_root)]}
-
-
-@app.get("/api/ops/services")
-def ops_services():
-    """Report systemd unit state without changing anything."""
-    import subprocess
-    out = {}
-    for unit in ("newhuman-web", "newhuman-qq"):
-        try:
-            r = subprocess.run(["systemctl", "is-active", unit], capture_output=True, timeout=5)
-            out[unit] = r.stdout.decode().strip() or "unknown"
-        except Exception:
-            out[unit] = "unknown"
-    return {"units": out}
-
-
-@app.post("/api/ops/restart")
-def ops_restart(unit: str = "newhuman-web"):
-    """Restart one managed unit. Requires the edit password (middleware)."""
-    import subprocess
-    if unit not in ("newhuman-web", "newhuman-qq"):
-        raise HTTPException(400, "只能重启 NewHuman 自己的服务。")
-    try:
-        subprocess.run(["systemctl", "restart", unit], check=True, timeout=25)
-    except Exception as exc:
-        raise HTTPException(500, f"重启失败：{str(exc)[:120]}")
-    return {"ok": True, "unit": unit}
-
