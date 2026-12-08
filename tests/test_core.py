@@ -322,3 +322,11 @@ def test_private_session_kind():
         meta = repo.ensure_group("dm_123456", protocol="onebot_v11_private")
         assert meta["kind"] == "private"
         assert repo.groups()[0]["kind"] == "private"
+
+
+def test_safe_rejects_path_traversal():
+    from newhuman.store.repo import safe
+    assert safe("..") == "_"
+    assert safe(".") == "_"
+    assert safe("../../etc") == "____etc"
+    assert safe("group-1") == "group-1"

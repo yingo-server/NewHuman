@@ -15,6 +15,19 @@ Multi-provider routing, vision hooks, model discovery and terminal parity.
 ...
 # Changelog
 
+## v0.5.1 — 2026-12-09
+
+安全修复。
+
+### 修复
+
+- 会话 ID 路径穿越：`safe()` 现在会中和 `..` 与纯点号，避免通过群/机器人 ID 逃出数据目录。
+- 未授权读取：群消息、人格对话、安全事件、统计、设置、提示词、供应商、机器人、日志、运维与导出接口现在都要求编辑口令。
+- `/api/logs` 只允许查看 NewHuman 自己的两个 systemd unit。
+- 口令比较改为 `hmac.compare_digest`；同一来源 5 分钟内失败 10 次返回 429。
+- 增加 CSP、`X-Frame-Options`、`X-Content-Type-Options`、`Referrer-Policy` 响应头。
+- 前端并发 403 只弹一次口令框，避免同时多个请求反复打断。
+
 ## v0.5.0 — 2026-12-09
 
 破坏性重构：存储从「群」升级为「会话」，并补齐控制台闭环。

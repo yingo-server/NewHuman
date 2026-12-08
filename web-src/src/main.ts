@@ -57,14 +57,25 @@ function authHeaders(extra: Record<string, string> = {}): Record<string, string>
   return pw ? { ...extra, "X-Edit-Password": pw } : extra;
 }
 
+let pwInflight: Promise<string> | null = null;
+function askPasswordOnce(): Promise<string> {
+  if (pwInflight) return pwInflight;
+  pwInflight = new Promise<string>((resolve) => {
+    const pw = window.prompt(tf("这一步需要编辑口令。请输入：", "This action needs the edit password:"));
+    if (pw) rememberPw(pw);
+    resolve(pw ?? "");
+    pwInflight = null;
+  });
+  return pwInflight;
+}
+
 async function req<T = Json>(path: string, init?: RequestInit): Promise<T> {
   const merged: RequestInit = { cache: "no-store", ...init,
     headers: authHeaders((init?.headers as Record<string, string>) ?? {}) };
   let res = await fetch(path, merged);
   if (res.status === 403) {
-    const pw = window.prompt(tf("这一步需要编辑口令。请输入：", "This action needs the edit password:"));
+    const pw = await askPasswordOnce();
     if (pw) {
-      rememberPw(pw);
       res = await fetch(path, { ...merged, headers: authHeaders((init?.headers as Record<string, string>) ?? {}) });
     }
   }

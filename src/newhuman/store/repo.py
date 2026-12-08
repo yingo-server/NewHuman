@@ -42,8 +42,13 @@ def today() -> str:
 
 
 def safe(name: str) -> str:
-    """Filesystem-safe directory name for an external identifier."""
+    """Filesystem-safe directory name for an external identifier.
+
+    Dots are kept for normal ids, but dot-only names and ".." must never
+    survive: they would escape the per-bot directory.
+    """
     out = "".join(c if (c.isalnum() or c in "-_.") else "_" for c in str(name))
+    out = out.replace("..", "_").strip(".")
     return out[:96] or "_"
 
 

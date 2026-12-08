@@ -6,6 +6,7 @@ from __future__ import annotations
 import logging
 
 import asyncio
+import hmac
 import json
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -77,19 +78,60 @@ app = FastAPI(title="NewHuman", lifespan=lifespan)
 # Write endpoints that touch behaviour require the edit password.
 # Read-only probes stay open so the UI can diagnose without a password.
 _AUTH_EXEMPT = {
-    "/api/health/probe",
-    "/api/memory/probe",
     "/api/settings/validate",
 }
+
+# Reads that contain group content, credentials metadata or configuration.
+_SENSITIVE_PREFIXES = (
+    "/api/groups", "/api/dialogue", "/api/security", "/api/analytics",
+    "/api/bots", "/api/providers", "/api/settings", "/api/memos",
+    "/api/config", "/api/diagnostics", "/api/logs", "/api/crashes", "/api/ops",
+    "/api/prompts", "/api/models", "/api/overview",
+)
+
+_AUTH_FAILS: dict[str, tuple[int, float]] = {}
+
+def _auth_allowed(ip: str, provided: str) -> tuple[bool, bool]:
+    """Return (ok, rate_limited). Counts failures per client for 5 minutes."""
+    now = _time.time()
+    count, start = _AUTH_FAILS.get(ip, (0, now))
+    if now - start > 300:
+        count, start = 0, now
+    if count >= 10:
+        return False, True
+    if hmac.compare_digest(provided or "", settings.edit_password):
+        _AUTH_FAILS.pop(ip, None)
+        return True, False
+    _AUTH_FAILS[ip] = (count + 1, start)
+    return False, False
+
+@app.middleware("http")
+async def _security_headers(request, call_next):
+    response = await call_next(request)
+    response.headers.setdefault("X-Content-Type-Options", "nosniff")
+    response.headers.setdefault("X-Frame-Options", "DENY")
+    response.headers.setdefault("Referrer-Policy", "no-referrer")
+    response.headers.setdefault(
+        "Content-Security-Policy",
+        "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; "
+        "script-src 'self'; connect-src 'self' ws: wss:",
+    )
+    return response
+
 
 @app.middleware("http")
 async def _edit_password_guard(request, call_next):
     path = request.url.path
-    if request.method in {"POST", "PUT", "PATCH", "DELETE"}:
+    write = request.method in {"POST", "PUT", "PATCH", "DELETE"}
+    sensitive_read = request.method == "GET" and path.startswith(_SENSITIVE_PREFIXES)
+    if (write or sensitive_read) and settings.edit_password:
         exempt = path in _AUTH_EXEMPT or path.endswith("/chat")
-        if not exempt and settings.edit_password:
+        if not exempt:
             provided = (request.headers.get("x-edit-password") or "").strip()
-            if provided != settings.edit_password:
+            ok, limited = _auth_allowed(request.client.host if request.client else "?", provided)
+            if limited:
+                return JSONResponse({"detail": "尝试次数过多，5 分钟后再试。"}, status_code=429)
+            if not ok:
                 return JSONResponse({"detail": "编辑口令不对。"}, status_code=403)
     return await call_next(request)
 
@@ -207,7 +249,9 @@ def logs(unit: str = "newhuman-web", lines: int = 200, level: str = "", q: str =
     import re
     import subprocess
 
-    cmd = ["journalctl", "-u", unit, "-n", str(min(lines, 2000)), "--no-pager",
+    if unit not in ("newhuman-web", "newhuman-qq"):
+        raise HTTPException(400, "只能查看 NewHuman 自己的日志。")
+    cmd = ["journalctl", "-u", unit, "-n", str(max(1, min(lines, 2000))), "--no-pager",
            "-o", "short-iso"]
     try:
         raw = subprocess.run(cmd, capture_output=True, text=True, timeout=15).stdout
@@ -807,7 +851,7 @@ def require_edit_password(request: Request) -> None:
     if not settings.edit_password:
         return  # nothing configured; editing is open by design
     provided = (request.headers.get("x-edit-password") or "").strip()
-    if provided != settings.edit_password:
+    if not hmac.compare_digest(provided, settings.edit_password):
         raise HTTPException(403, "编辑口令不对。")
 
 
