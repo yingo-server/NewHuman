@@ -304,3 +304,21 @@ def test_bot_secret_file_roundtrip(tmp_path):
     write_bot_secret(str(tmp_path), "alpha", "s3cr3t")
     bot = {"id": "alpha", "secret_env": "NOPE_NOT_SET"}
     assert read_bot_secret(str(tmp_path), bot) == "s3cr3t"
+
+
+def test_writable_covers_provider_and_vision_fields():
+    from newhuman.settings import FIELDS, WRITABLE
+    for key in ("main_provider", "post_provider", "edit_provider",
+                "embed_provider", "vision_model", "vision_enabled"):
+        assert key in FIELDS
+        assert key in WRITABLE
+
+
+def test_private_session_kind():
+    from newhuman.store.repo import Repo
+    import tempfile
+    with tempfile.TemporaryDirectory() as d:
+        repo = Repo(d, "default")
+        meta = repo.ensure_group("dm_123456", protocol="onebot_v11_private")
+        assert meta["kind"] == "private"
+        assert repo.groups()[0]["kind"] == "private"

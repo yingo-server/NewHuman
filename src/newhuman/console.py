@@ -53,6 +53,18 @@ def _ask(label: str, default: str = "") -> str:
     return value or default
 
 
+def _guard(app: App) -> bool:
+    """Local console still asks for the edit password when one is configured."""
+    pw = app.settings.edit_password
+    if not pw:
+        return True
+    got = _ask("edit password")
+    if got != pw:
+        print("  wrong password")
+        return False
+    return True
+
+
 def _pick_group(app: App) -> str:
     groups = app.repo.group_ids()
     if not groups:
@@ -216,6 +228,8 @@ def cmd_security(app: App) -> None:
             print(f"  {item.get('sender_id', ''):<36} {item.get('level', ''):<10} "
                   f"{'permanent' if not until else f'{left}s left'}")
     action = _ask("block / unblock / skip", "skip")
+    if action in {"block", "unblock"} and not _guard(app):
+        return
     if action == "block":
         sender = _ask("sender id")
         level = _ask("level (permanent / 1h / 6h / 24h)", "permanent")
@@ -241,7 +255,7 @@ def cmd_prompt(app: App) -> None:
     from newhuman.prompts.post_system import POST_SYSTEM as POST_DEFAULT
 
     defaults = {"main": MAIN_SYSTEM, "post": POST_DEFAULT, "edit": EDIT_SYSTEM}
-    current = store.get(name, defaults[name])
+    current = store.get(f"{name}.txt", defaults[name])
     print(f"\n--- {name} ({len(current)} chars) ---")
     print(current)
     print("--- end ---")
@@ -257,10 +271,14 @@ def cmd_prompt(app: App) -> None:
             if line.strip() == ".":
                 break
             lines.append(line)
-        store.set(name, "\n".join(lines))
+        if not _guard(app):
+            return
+        store.set(f"{name}.txt", "\n".join(lines))
         print("  saved; next generation uses it")
     elif action == "reset":
-        store.reset(name)
+        if not _guard(app):
+            return
+        store.reset(f"{name}.txt")
         print("  restored default")
 
 
@@ -271,6 +289,8 @@ def cmd_params(app: App) -> None:
         print(f"    {key:<24}{getattr(s, key, '')}")
     edits = _ask("set key=value pairs (comma separated, blank = skip)")
     if not edits:
+        return
+    if not _guard(app):
         return
     values: dict = {}
     for pair in edits.split(","):
@@ -293,6 +313,8 @@ def cmd_params(app: App) -> None:
 def cmd_talk(app: App) -> None:
     gid = _pick_group(app)
     if not gid:
+        return
+    if not _guard(app):
         return
     text = _ask("what to tell the persona")
     if not text:
@@ -393,11 +415,13 @@ def cmd_ops(app: App) -> None:
 
 
 def cmd_reset(app: App) -> None:
+    if not _guard(app):
+        return
     key = _ask("key to clear (blank = all)")
     if key:
         print(f"  cleared: {app.settings.clear_overrides([key])}")
     elif _ask("clear ALL overrides? type yes") == "yes":
-        print(f"  cleared: {app.settings.clear_all_overrides()}")
+        print(f"  cleared: {app.settings.clear_overrides(None)}")
     else:
         print("  nothing changed")
 

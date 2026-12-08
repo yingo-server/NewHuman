@@ -54,8 +54,13 @@ class Repo:
         self.root = Path(root)
         self.bot_id = bot_id
         self.bot_dir = self.root / "bots" / safe(bot_id)
-        self.groups_dir = self.bot_dir / "groups"
-        ensure_dir(self.groups_dir)
+        legacy = self.bot_dir / "groups"
+        self.sessions_dir = self.bot_dir / "sessions"
+        # v0.4 stored group state under groups/. Sessions are the superset now.
+        if legacy.exists() and not self.sessions_dir.exists():
+            legacy.rename(self.sessions_dir)
+        ensure_dir(self.sessions_dir)
+        self.groups_dir = self.sessions_dir
 
     # ---------- runtime ----------
     @property
@@ -100,12 +105,21 @@ class Repo:
     # ---------- groups ----------
     def groups(self) -> list[dict]:
         data = read_json(self.index_path(), {"schema": 1, "groups": []})
-        return data.get("groups", [])
+        out = []
+        for item in data.get("groups", []):
+            out.append({**item, "session_id": item.get("session_id") or item.get("group_id"),
+                        "kind": item.get("kind") or "group"})
+        return out
+
+    def sessions(self) -> list[dict]:
+        return self.groups()
 
     def group_ids(self) -> list[str]:
         return [g["group_id"] for g in self.groups()]
 
-    def ensure_group(self, gid: str, protocol: str = "unknown") -> dict:
+    def ensure_group(self, gid: str, protocol: str = "unknown", kind: str = "group") -> dict:
+        if kind == "group" and str(gid).startswith("dm_"):
+            kind = "private"
         meta_path = self.gdir(gid) / "group.json"
         if not meta_path.exists():
             write_json(
@@ -113,7 +127,9 @@ class Repo:
                 {
                     "schema": 1,
                     "bot_id": self.bot_id,
+                    "session_id": gid,
                     "group_id": gid,
+                    "kind": kind,
                     "note": "",
                     "protocol": protocol,
                     "enabled": True,
@@ -121,7 +137,7 @@ class Repo:
                     "memo_unread": 0,
                 },
             )
-            self._index_upsert(gid, protocol)
+            self._index_upsert(gid, protocol, kind)
         return read_json(meta_path, {})
 
     def group_meta(self, gid: str) -> dict:
@@ -132,7 +148,7 @@ class Repo:
         self.ensure_group(gid)
         return update_json(self.gdir(gid) / "group.json", {}, lambda d: d.update(note=note))
 
-    def _index_upsert(self, gid: str, protocol: str) -> None:
+    def _index_upsert(self, gid: str, protocol: str, kind: str = "group") -> None:
         def mutate(data):
             items = data.setdefault("groups", [])
             for item in items:
@@ -141,6 +157,8 @@ class Repo:
             items.append(
                 {
                     "group_id": gid,
+                    "session_id": gid,
+                    "kind": kind,
                     "note": "",
                     "protocol": protocol,
                     "connected_at": now_ts(),

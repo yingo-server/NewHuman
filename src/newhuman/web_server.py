@@ -11,7 +11,7 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 
 from fastapi import FastAPI, HTTPException, Request, WebSocket, WebSocketDisconnect
-from fastapi.responses import FileResponse, StreamingResponse
+from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 
 from newhuman.app import App
 from newhuman.settings import Settings
@@ -73,6 +73,26 @@ async def lifespan(_: FastAPI):
 
 
 app = FastAPI(title="NewHuman", lifespan=lifespan)
+
+# Write endpoints that touch behaviour require the edit password.
+# Read-only probes stay open so the UI can diagnose without a password.
+_AUTH_EXEMPT = {
+    "/api/health/probe",
+    "/api/memory/probe",
+    "/api/settings/validate",
+}
+
+@app.middleware("http")
+async def _edit_password_guard(request, call_next):
+    path = request.url.path
+    if request.method in {"POST", "PUT", "PATCH", "DELETE"}:
+        exempt = path in _AUTH_EXEMPT or path.endswith("/chat")
+        if not exempt and settings.edit_password:
+            provided = (request.headers.get("x-edit-password") or "").strip()
+            if provided != settings.edit_password:
+                return JSONResponse({"detail": "编辑口令不对。"}, status_code=403)
+    return await call_next(request)
+
 get_app("default").on_change = notify
 
 
@@ -95,12 +115,12 @@ def index():
 
 @app.get("/app.js")
 def app_js():
-    return FileResponse(WEB_DIR / "app.js", media_type="text/javascript")
+    return FileResponse(WEB_DIR / "app.js", media_type="text/javascript", headers={"Cache-Control": "no-store"})
 
 
 @app.get("/styles.css")
 def styles_css():
-    return FileResponse(WEB_DIR / "styles.css", media_type="text/css")
+    return FileResponse(WEB_DIR / "styles.css", media_type="text/css", headers={"Cache-Control": "no-store"})
 
 
 @app.websocket("/ws")
@@ -291,7 +311,18 @@ def health():
 
 @app.get("/api/providers")
 def providers_list():
-    return {"providers": [public_provider(x) for x in load_providers(settings.data_root)]}
+    # The env-configured endpoint always exists as the built-in provider.
+    builtin = {
+        "id": "default",
+        "name": "主接口（环境变量）",
+        "base_url": settings.openai_base_url,
+        "api_key_env": "OPENAI_API_KEY",
+        "has_api_key": bool(settings.openai_api_key),
+        "enabled": True,
+        "builtin": True,
+    }
+    items = [builtin] + [public_provider(x) for x in load_providers(settings.data_root)]
+    return {"providers": items}
 
 @app.post("/api/providers")
 async def providers_save(request: Request):
@@ -318,12 +349,24 @@ async def providers_save(request: Request):
 
 @app.delete("/api/providers/{provider_id}")
 def providers_delete(provider_id: str):
+    if provider_id == "default":
+        raise HTTPException(400, "主接口来自环境变量，不能删除。")
     if not remove_provider(settings.data_root, provider_id):
         raise HTTPException(404, "找不到这个 Provider。")
     return {"ok": True}
 
 @app.get("/api/models")
 async def models_list(provider: str = "default"):
+    if provider == "all":
+        from newhuman.providers import cached_models
+        cache = cached_models(settings.data_root)
+        providers = []
+        for pid, item in cache.items():
+            providers.append({"provider": pid, "models": [
+                {"id": mid, "capabilities": detect_capabilities(mid),
+                 "provider": pid} for mid in item.get("models", [])
+            ], "updated_at": item.get("updated_at")})
+        return {"providers": providers}
     p = resolve_provider(provider, settings.data_root, settings)
     if not p["base_url"]:
         raise HTTPException(400, "这个 Provider 没有配置接口地址。")
@@ -337,6 +380,12 @@ async def models_list(provider: str = "default"):
     return {"provider": p["id"], "models": [
         {"id": mid, "capabilities": detect_capabilities(mid)} for mid in ids
     ]}
+
+@app.post("/api/models/refresh")
+async def models_refresh():
+    from newhuman.providers import refresh_all_models
+    return await __import__("asyncio").to_thread(refresh_all_models, settings.data_root, settings)
+
 
 @app.get("/api/qq/capabilities")
 async def qq_capabilities():
@@ -718,9 +767,9 @@ async def update_settings(request: Request):
                 continue
             values[key] = low
             continue
-        if isinstance(raw, (int, float)) or (isinstance(raw, str) and raw.strip().lstrip("-").replace(".", "", 1).isdigit()):
+        if meta.get("type") in {"int", "float"}:
             try:
-                num: float | int = float(raw) if key == "debounce_seconds" else int(float(raw))
+                num: float | int = float(raw) if meta.get("type") == "float" else int(float(raw))
             except (TypeError, ValueError):
                 errors[key] = f"「{label}」要填数字{suffix}。"
                 continue
@@ -732,12 +781,19 @@ async def update_settings(request: Request):
                 errors[key] = f"「{label}」不能大于 {hi}{suffix}。"
                 continue
             values[key] = num
-        elif raw not in ("", None):
-            errors[key] = f"「{label}」格式不对。"
+        else:
+            values[key] = "" if raw is None else str(raw).strip()
     if errors:
         raise HTTPException(400, {"errors": errors})
     written = settings.write_overrides(values)
-    from newhuman.settings import RESTART_REQUIRED
+    from newhuman.settings import RESTART_REQUIRED, append_audit
+    changed = {}
+    for key, value in written.items():
+        if "key" in key or "password" in key or "api_key" in key:
+            changed[key] = "已变更"
+        else:
+            changed[key] = value
+    append_audit(settings.data_root, {"source": "web", "action": "settings.update", "fields": changed})
     return {
         "ok": True,
         "written": written,
@@ -884,3 +940,214 @@ def ops_info():
     return {"version": VERSION, "display": VERSION_DISPLAY,
             "author": AUTHOR, "license": LICENSE_ID,
             "units": ["newhuman-web", "newhuman-qq"]}
+
+# ---------- validation, probes, audit, diagnostics, ops ----------
+
+@app.post("/api/settings/validate")
+async def validate_settings(request: Request):
+    """Check values without writing. Same rules as the real save."""
+    from newhuman.settings import FIELDS, WRITABLE
+    from newhuman.providers import load_providers
+
+    body = await request.json()
+    if not isinstance(body, dict):
+        raise HTTPException(400, "请求格式不对，需要传一个 JSON 对象。")
+    errors: dict[str, str] = {}
+    unknown = sorted(k for k in body if k not in FIELDS)
+    for key, raw in body.items():
+        meta = FIELDS.get(key)
+        if not meta:
+            continue
+        label = meta.get("label", key)
+        allowed = meta.get("enum")
+        if allowed and str(raw).strip().lower() not in allowed:
+            errors[key] = f"「{label}」只能是 {' / '.join(allowed)}。"
+            continue
+        if meta.get("type") in {"int", "float"}:
+            try:
+                num = float(raw)
+            except (TypeError, ValueError):
+                errors[key] = f"「{label}」要填数字。"
+                continue
+            lo, hi = meta.get("min"), meta.get("max")
+            if lo is not None and num < lo:
+                errors[key] = f"「{label}」不能小于 {lo}。"
+            if hi is not None and num > hi:
+                errors[key] = f"「{label}」不能大于 {hi}。"
+        if key.endswith("_provider") and raw not in ("", None, "default"):
+            if raw not in {p.get("id") for p in load_providers(settings.data_root)}:
+                errors[key] = f"「{label}」指向的供应商不存在。"
+    return {"ok": not errors, "errors": errors, "unknown": unknown,
+            "writable": sorted(WRITABLE)}
+
+
+@app.post("/api/providers/{provider_id}/probe")
+async def provider_probe(provider_id: str):
+    """Verify the provider key, list models, and report capabilities."""
+    from newhuman.providers import resolve_provider, detect_capabilities
+
+    p = resolve_provider(provider_id, settings.data_root, settings)
+    if not p["base_url"]:
+        raise HTTPException(400, "这个供应商没有配置接口地址。")
+    from openai import AsyncOpenAI
+    client = AsyncOpenAI(base_url=p["base_url"], api_key=p["api_key"])
+    try:
+        resp = await client.models.list()
+        ids = sorted({m.id for m in resp.data if getattr(m, "id", None)})
+    except Exception as exc:
+        return {"ok": False, "provider": p["id"],
+                "error": f"没能连上供应商：{str(exc)[:160]}"}
+    sample = ids[:5]
+    caps = {mid: detect_capabilities(mid) for mid in sample}
+    return {"ok": True, "provider": p["id"], "model_count": len(ids),
+            "models": sample, "capabilities": caps}
+
+
+@app.get("/api/settings/audit")
+def settings_audit(limit: int = 60):
+    from pathlib import Path
+    path = Path(settings.data_root) / "settings-audit.jsonl"
+    if not path.exists():
+        return {"events": []}
+    lines = path.read_text(encoding="utf-8", errors="ignore").splitlines()[-limit:]
+    out = []
+    for line in reversed(lines):
+        try:
+            out.append(json.loads(line))
+        except Exception:
+            continue
+    return {"events": out}
+
+
+@app.get("/api/config/export")
+def config_export():
+    """Snapshot of settings/providers/prompts with secrets redacted."""
+    from pathlib import Path
+    from newhuman.providers import load_providers, public_provider
+    from newhuman.store.prompt_store import PromptStore
+
+    from newhuman.context import EDIT_SYSTEM, MAIN_SYSTEM, POST_SYSTEM
+    defaults = {"main": MAIN_SYSTEM, "post": POST_SYSTEM, "edit": EDIT_SYSTEM}
+    store = PromptStore(settings.prompt_dir)
+    prompts = {}
+    for name in ("main", "post", "edit"):
+        prompts[name] = store.get(f"{name}.txt", defaults[name])
+    return {
+        "version": 1,
+        "settings": settings.overrides(),
+        "providers": [
+            {"id": "default", "name": "主接口（环境变量）", "base_url": settings.openai_base_url,
+             "api_key_env": "OPENAI_API_KEY", "enabled": True, "builtin": True}
+        ] + [public_provider(p) for p in load_providers(settings.data_root)],
+        "prompts": prompts,
+        "bots": [
+            {k: v for k, v in b.items() if k != "app_secret"}
+            for b in load_bots(settings.data_root)
+        ],
+    }
+
+
+@app.post("/api/config/import")
+async def config_import(request: Request):
+    """Apply an exported snapshot. Secrets are never imported."""
+    from newhuman.providers import upsert_provider, load_providers
+    from newhuman.store.prompt_store import PromptStore
+    from newhuman.settings import FIELDS, append_audit
+
+    body = await request.json()
+    if not isinstance(body, dict):
+        raise HTTPException(400, "导入内容格式不对。")
+    applied: dict[str, int] = {}
+
+    incoming_settings = body.get("settings")
+    if isinstance(incoming_settings, dict):
+        clean = {k: v for k, v in incoming_settings.items() if k in FIELDS and k in __import__("newhuman.settings", fromlist=["WRITABLE"]).WRITABLE}
+        settings.write_overrides(clean)
+        applied["settings"] = len(clean)
+
+    incoming_prompts = body.get("prompts")
+    if isinstance(incoming_prompts, dict):
+        store = PromptStore(settings.prompt_dir)
+        n = 0
+        for name in ("main", "post", "edit"):
+            text = incoming_prompts.get(name)
+            if isinstance(text, str) and text.strip():
+                store.set(f"{name}.txt", text)
+                n += 1
+        applied["prompts"] = n
+
+    incoming_providers = body.get("providers")
+    if isinstance(incoming_providers, list):
+        existing = {p.get("id") for p in load_providers(settings.data_root)}
+        n = 0
+        for item in incoming_providers:
+            if not isinstance(item, dict) or not item.get("id"):
+                continue
+            if item["id"] in existing:
+                continue  # never overwrite credentials silently
+            upsert_provider(settings.data_root, {
+                "id": item["id"], "name": item.get("name") or item["id"],
+                "base_url": item.get("base_url") or "",
+                "api_key_env": item.get("api_key_env") or "",
+                "enabled": bool(item.get("enabled", True)),
+            })
+            n += 1
+        applied["providers"] = n
+
+    append_audit(settings.data_root, {"source": "web", "action": "config.import", "fields": applied})
+    return {"ok": True, "applied": applied}
+
+
+@app.get("/api/diagnostics")
+async def diagnostics():
+    """One-shot health report used by the ops panel."""
+    from newhuman.providers import load_providers, public_provider
+    from newhuman.settings import RESTART_REQUIRED
+
+    checks: dict[str, object] = {}
+    checks["api_key"] = bool(settings.openai_api_key)
+    checks["edit_password"] = bool(settings.edit_password)
+    checks["providers"] = len(load_providers(settings.data_root))
+    checks["bots"] = len(load_bots(settings.data_root))
+    pending = sorted(set(settings.overrides().keys()) & RESTART_REQUIRED)
+    checks["pending_restart"] = pending
+    try:
+        from newhuman.llm.client import LLMClient
+        vec = await LLMClient(settings).embed("ping")
+        checks["embedding"] = bool(vec)
+        checks["embedding_dim"] = len(vec) if vec else 0
+    except Exception:
+        checks["embedding"] = False
+    return {"ok": True, "checks": checks,
+            "models": {"main": settings.main_model, "post": settings.post_model,
+                       "edit": settings.edit_model, "embed": settings.embed_model,
+                       "vision": settings.vision_model or None},
+            "providers": [public_provider(p) for p in load_providers(settings.data_root)]}
+
+
+@app.get("/api/ops/services")
+def ops_services():
+    """Report systemd unit state without changing anything."""
+    import subprocess
+    out = {}
+    for unit in ("newhuman-web", "newhuman-qq"):
+        try:
+            r = subprocess.run(["systemctl", "is-active", unit], capture_output=True, timeout=5)
+            out[unit] = r.stdout.decode().strip() or "unknown"
+        except Exception:
+            out[unit] = "unknown"
+    return {"units": out}
+
+
+@app.post("/api/ops/restart")
+def ops_restart(unit: str = "newhuman-web"):
+    """Restart one managed unit. Requires the edit password (middleware)."""
+    import subprocess
+    if unit not in ("newhuman-web", "newhuman-qq"):
+        raise HTTPException(400, "只能重启 NewHuman 自己的服务。")
+    try:
+        subprocess.run(["systemctl", "restart", unit], check=True, timeout=25)
+    except Exception as exc:
+        raise HTTPException(500, f"重启失败：{str(exc)[:120]}")
+    return {"ok": True, "unit": unit}
+

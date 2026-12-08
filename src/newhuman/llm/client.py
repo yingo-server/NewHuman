@@ -67,13 +67,18 @@ class LLMClient:
                 chain.append(name)
         return chain
 
-    async def embed(self, text: str) -> list[float] | None:
+    async def embed(self, text: str, provider: str = "") -> list[float] | None:
         """Return an embedding, or None when no embedding model is reachable."""
         model = (self.settings.embed_model or "").strip()
         if not model or not text.strip():
             return None
+        client = self
+        pid = provider or getattr(self.settings, "embed_provider", "") or "default"
+        if pid and pid != (self.provider.get("id") or "default"):
+            from newhuman.providers import resolve_provider
+            client = LLMClient(self.settings, resolve_provider(pid, self.settings.data_root, self.settings))
         try:
-            resp = await self.client.embeddings.create(model=model, input=text[:2000])
+            resp = await client.client.embeddings.create(model=model, input=text[:2000])
             return list(resp.data[0].embedding)
         except Exception:
             return None

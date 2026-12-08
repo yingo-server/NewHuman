@@ -20,6 +20,8 @@ WRITABLE = {
     "debounce_seconds", "rate_user_window", "rate_user_limit",
     "rate_user_minute", "rate_group_minute",
     "embed_model", "memory_mode",
+    "main_provider", "post_provider", "edit_provider", "embed_provider",
+    "vision_model", "vision_enabled",
 }
 
 # Changing these requires a process restart: their values are captured when
@@ -46,6 +48,7 @@ FIELDS = {
     "main_provider": {"label": "主对话供应商", "type": "str", "group": "models", "help": "default 表示主接口；也可填「供应商」页里的 ID。"},
     "post_provider": {"label": "后处理供应商", "type": "str", "group": "models", "help": "default 表示主接口；也可填「供应商」页里的 ID。"},
     "edit_provider": {"label": "改人格供应商", "type": "str", "group": "models", "help": "default 表示主接口；也可填「供应商」页里的 ID。"},
+    "embed_provider": {"label": "向量供应商", "type": "str", "group": "memory", "help": "留空跟随 Embedding model 使用的接口；也可填「供应商」页里的 ID。"},
     "vision_model": {"label": "视觉模型", "type": "str", "group": "models", "help": "主模型没有视觉能力时，用这个模型识别图片；留空表示按主模型能力处理。"},
     "vision_enabled": {"label": "视觉能力", "type": "enum", "enum": ["auto","on","off"], "group": "models", "help": "auto=按模型能力；on=始终走视觉模型；off=关闭图片输入。"},
 }
@@ -79,6 +82,30 @@ def _load_dotenv() -> None:
         return
 
 
+def _atomic_write_json(path: Path, data: dict) -> None:
+    """Write JSON atomically; keep one .bak so a crash cannot lose settings."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(path.suffix + ".tmp")
+    tmp.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    if path.exists():
+        try:
+            path.with_suffix(path.suffix + ".bak").write_bytes(path.read_bytes())
+        except OSError:
+            pass
+    os.replace(tmp, path)
+
+
+def append_audit(data_root: str | Path, entry: dict) -> None:
+    """Append one settings change to an append-only audit log."""
+    import time as _t
+
+    path = Path(data_root) / "settings-audit.jsonl"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    record = {"ts": int(_t.time()), **entry}
+    with path.open("a", encoding="utf-8") as fh:
+        fh.write(json.dumps(record, ensure_ascii=False) + "\n")
+
+
 class Settings(BaseModel):
     openai_base_url: str = "https://api.openai.com/v1"
     openai_api_key: str = ""
@@ -102,6 +129,7 @@ class Settings(BaseModel):
     main_provider: str = "default"
     post_provider: str = "default"
     edit_provider: str = "default"
+    embed_provider: str = "default"
     vision_model: str = ""
     vision_enabled: str = "auto"
     debounce_seconds: float = 3.0
@@ -150,10 +178,7 @@ class Settings(BaseModel):
             current[key] = value
             setattr(self, key, value)
             written[key] = value
-        path.write_text(
-            json.dumps(current, ensure_ascii=False, indent=2) + "\n",
-            encoding="utf-8",
-        )
+        _atomic_write_json(path, current)
         return written
 
     def overrides(self) -> dict:
@@ -177,7 +202,7 @@ class Settings(BaseModel):
         targets = list(current.keys()) if keys is None else list(keys)
         for key in targets:
             current.pop(key, None)
-        path.write_text(json.dumps(current, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        _atomic_write_json(path, current)
         return targets
 
     @classmethod
@@ -209,6 +234,7 @@ class Settings(BaseModel):
             main_provider=envc("NEWHUMAN_MAIN_PROVIDER", "default"),
             post_provider=envc("NEWHUMAN_POST_PROVIDER", "default"),
             edit_provider=envc("NEWHUMAN_EDIT_PROVIDER", "default"),
+            embed_provider=envc("NEWHUMAN_EMBED_PROVIDER", "default"),
             vision_model=envc("NEWHUMAN_VISION_MODEL", ""),
             vision_enabled=envc("NEWHUMAN_VISION_ENABLED", "auto"),
             debounce_seconds=float(envc("NEWHUMAN_DEBOUNCE", "3")),

@@ -16,7 +16,7 @@ from __future__ import annotations
 import asyncio
 
 from nonebot import get_bots, on_message
-from nonebot.adapters.onebot.v11 import GroupMessageEvent
+from nonebot.adapters.onebot.v11 import GroupMessageEvent, PrivateMessageEvent
 from nonebot.plugin import PluginMetadata
 
 from newhuman.app import App
@@ -47,7 +47,10 @@ async def _send_for(bot_id: str, group_id: str, text: str) -> None:
     candidates = get_bots().values()
     for conn in candidates:
         try:
-            await conn.send_group_msg(group_id=int(group_id), message=text)
+            if str(group_id).startswith("dm_"):
+                await conn.send_private_msg(user_id=int(str(group_id)[3:]), message=text)
+            else:
+                await conn.send_group_msg(group_id=int(group_id), message=text)
             return
         except Exception:
             continue
@@ -110,4 +113,24 @@ async def handle(event: GroupMessageEvent):
         text=text,
         mentioned=event.is_tome(),
         protocol="onebot_v11",
+    )
+
+
+@matcher.handle()
+async def handle_private(event: PrivateMessageEvent):
+    text = event.get_plaintext().strip()
+    if not text:
+        return
+    bot_id = _resolve_bot_id(event)  # type: ignore[arg-type]
+    app = await _app_for(bot_id)
+    sender = getattr(event, "sender", None)
+    name = getattr(sender, "nickname", "") if sender else ""
+    user_id = str(event.user_id)
+    await app.incoming(
+        group_id="dm_" + user_id,
+        sender_id=user_id,
+        sender_name=name or user_id[-4:],
+        text=text,
+        mentioned=True,
+        protocol="onebot_v11_private",
     )

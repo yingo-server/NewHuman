@@ -11,7 +11,7 @@ type Json = Record<string, any>;
 type ViewName = "run" | "groups" | "bots" | "providers" | "rules" | "docs";
 
 const VIEWS: Array<[ViewName, string]> = [
-  ["run", "概览"], ["groups", "群聊"], ["bots", "机器人"], ["providers", "供应商"], ["rules", "设置"], ["docs", "说明"],
+  ["run", "概览"], ["groups", "会话"], ["bots", "机器人"], ["providers", "供应商"], ["rules", "设置"], ["docs", "说明"],
 ];
 
 let view: ViewName = "run";
@@ -149,16 +149,21 @@ function renderRun(data: any): string {
 
 // ---------- 群聊 ----------
 
-function picker(): string {
-  const groups = ov?.groups ?? [];
-  if (!groups.length) return `<div class="notice warn">还没有群。把机器人拉进 QQ 群并 @ 它一次，这里就会出现对话。</div>`;
-  return `<label class="field"><span>当前群</span><select id="group-select">
-    ${groups.map((g: any) => {
-      const v = `${g.bot_id || "default"}|${g.group_id}`;
-      const label = g.note ? `${g.note}（${g.group_id.slice(-6)}）` : g.group_id;
-      return `<option value="${esc(v)}"${v === `${bot}|${group}` ? " selected" : ""} data-raw>${esc(label)}</option>`;
-    }).join("")}
-  </select></label>`;
+function picker(bots: any[] = [], groups: any[] = []): string {
+  if (!bots.length) return `<div class="notice warn">还没有机器人。先去「机器人」页添加一个。</div>`;
+  const mine = groups.filter((g: any) => (g.bot_id || "default") === bot);
+  if (!mine.length) return `<div class="notice warn">这个机器人还没有会话。把它拉进 QQ 群并 @ 它一次。</div>`;
+  return `<div class="toolbar" style="margin:0;gap:8px">
+    <label class="field" style="margin:0;flex:0 0 150px"><span>机器人</span>
+      <select id="bot-select">${bots.map((b: any) => `<option value="${esc(b.id)}"${b.id === bot ? " selected" : ""}>${esc(b.name || b.id)}</option>`).join("")}</select></label>
+    <label class="field" style="margin:0;flex:1 1 auto"><span>会话</span>
+      <select id="group-select" style="width:100%">${mine.map((g: any) => {
+        const v = g.session_id || g.group_id;
+        const label = (g.note ? `${g.note} · ` : "") + (g.kind === "private" ? "单聊 " : "群聊 ") + String(g.group_id).slice(-6);
+        return `<option value="${esc(v)}"${v === group ? " selected" : ""} data-raw>${esc(label)}</option>`;
+      }).join("")}</select></label>
+    <button data-act="group-note">${tf("改备注", "Rename")}</button>
+  </div>`;
 }
 
 function bubble(m: any): string {
@@ -186,11 +191,24 @@ function bubble(m: any): string {
       <div class="muted">原始输出</div><pre>${esc(m.raw_text || "")}</pre>
       <div class="muted">后处理结果</div><pre>${esc(m.post_text || "")}</pre>
     </details>
+    ${m.turn_id ? `<div class="toolbar" style="margin-top:6px"><button data-act="turn-detail" data-turn="${esc(m.turn_id)}">${tf("查看这一轮", "View this turn")}</button></div>` : ""}
   </div>`;
 }
 
 async function renderGroups(): Promise<string> {
-  if (!group) return card("群聊", `${picker()}`);
+  const [allGroups, botList] = await Promise.all([
+    req<any>("/api/groups").catch(() => ({ groups: [] })),
+    req<any>("/api/bots").catch(() => ({ bots: [] })),
+  ]);
+  const gs = allGroups.groups ?? [];
+  const bs = botList.bots ?? [];
+  if (!bs.length) return card("会话", `${picker(bs, gs)}`);
+  if (!bot) bot = bs[0].id;
+  if (!group) {
+    const first = gs.find((g: any) => (g.bot_id || "default") === bot);
+    if (first) group = first.session_id || first.group_id;
+  }
+  if (!group) return card("会话", `${picker(bs, gs)}`);
   const B = encodeURIComponent(bot), G = encodeURIComponent(group);
   const [msgs, dlg, sc, an] = await Promise.all([
     req<any>(`/api/groups/${B}/${G}/messages?limit=200`).catch(() => ({ records: [] })),
@@ -235,7 +253,7 @@ async function renderGroups(): Promise<string> {
     ? `<div class="muted" style="margin-top:10px">按模型</div>` + kv(Object.entries(per.by_model).map(([k, v]) => [k, num(v)]))
     : "");
 
-  return card("群聊", `${picker()}
+  return card("会话", `${picker(bs, gs)}
     <div class="seg" style="margin-top:12px">
       <button data-sub="transcript" class="on">对话</button>
       <button data-sub="persona">人格</button>
@@ -260,7 +278,14 @@ async function renderGroups(): Promise<string> {
       <div class="toolbar"><button id="turn-send" class="primary">${mode === "edit" ? "写入人格" : "发送演练"}</button><span class="muted">${mode === "edit" ? "写入人格，不发布" : "演练，不发布"}</span></div>
       <pre id="turn-out"></pre>
     </div>
-    <div data-pane="security" hidden><h3>受限账号</h3>${blocked}<h3 style="margin-top:14px">最近事件</h3>${events}</div>
+    <div data-pane="security" hidden>
+      <h3>手动封禁</h3>
+      <label class="field"><span>群友 ID</span><input id="block-id" placeholder="sender_id"></label>
+      <label class="field"><span>时长</span><select id="block-level">
+        <option value="1">1 小时</option><option value="6">6 小时</option>
+        <option value="24">24 小时</option><option value="0">永久</option></select></label>
+      <div class="toolbar"><button data-act="block" class="danger">${tf("封禁", "Block")}</button></div>
+      <h3>受限账号</h3>${blocked}<h3 style="margin-top:14px">最近事件</h3>${events}</div>
     <div data-pane="stats" hidden>${statsHtml}</div>`);
 }
 
@@ -327,13 +352,15 @@ async function renderProviders(): Promise<string> {
     <div class="row">
       <div class="row-main">
         <b>${esc(p.name || p.id)}</b>
-        <div class="row-meta">${esc(p.id)} · ${esc(p.base_url || "默认接口")} · ${p.has_api_key ? "已配置密钥" : "未配置密钥"}</div>
+        <div class="row-meta">${esc(p.id)} · ${esc(p.base_url || "默认接口")} · ${p.has_api_key ? "已配置密钥" : "未配置密钥"}${p.builtin ? " · 内置" : ""}</div>
       </div>
+      <button data-act="pv-test" data-id="${esc(p.id)}">测试连接</button>
       <button data-act="pv-models" data-id="${esc(p.id)}">模型列表</button>
-      <button data-act="pv-del" data-id="${esc(p.id)}" class="danger">删除</button>
+      ${p.builtin ? "" : `<button data-act="pv-del" data-id="${esc(p.id)}" class="danger">删除</button>`}
     </div>`).join("") : `<div class="notice">${tf("还没有供应商。用下面的表单添加第一个。", "No providers yet. Add the first one below.")}</div>`;
   return card(tf("AI 供应商", "AI providers"), `
     ${rows}
+    <div class="toolbar"><button data-act="models-refresh">${tf("刷新全部模型列表", "Refresh all model lists")}</button></div>
     <div class="form-grid mt12">
       <label class="field"><span>Provider ID</span><input id="pv-id" placeholder="deepseek"></label>
       <label class="field"><span>${tf("显示名", "Name")}</span><input id="pv-name" placeholder="DeepSeek"></label>
@@ -346,10 +373,18 @@ async function renderProviders(): Promise<string> {
 }
 
 async function renderRules(): Promise<string> {
-  const [settings, memos] = await Promise.all([
+  const [settings, memos, modelData] = await Promise.all([
     req<any>("/api/settings"),
     req<any>("/api/memos").catch(() => ({ memos: [] })),
+    req<any>("/api/models?provider=all").catch(() => ({ providers: [] })),
   ]);
+  const modelIds: string[] = [];
+  for (const pv of (modelData.providers ?? [])) {
+    for (const m of (pv.models ?? [])) {
+      if (m.id && !modelIds.includes(m.id)) modelIds.push(m.id);
+    }
+  }
+  const datalist = `<datalist id="model-options">${modelIds.map((m) => `<option value="${esc(m)}"></option>`).join("")}</datalist>`;
   const memoRows = (memos.memos ?? []).map((m: any) =>
     `<div class="row"><div class="row-main">
       <div class="row-name" data-raw>${esc(m.reason || m.category || m.memo_id)}</div>
@@ -357,6 +392,7 @@ async function renderRules(): Promise<string> {
     </div>
     <button data-act="memo-approve" data-memo="${esc(m.memo_id || m.id)}" data-bot="${esc(m.bot_id || "default")}" data-group="${esc(m.group_id)}" data-suggested="${esc(m.suggested || "")}">写入人格</button>
     <button data-act="memo-reject" data-memo="${esc(m.memo_id || m.id)}" data-bot="${esc(m.bot_id || "default")}" data-group="${esc(m.group_id)}">驳回备忘</button>
+    <button data-act="memo-read" data-memo="${esc(m.memo_id || m.id)}" data-bot="${esc(m.bot_id || "default")}" data-group="${esc(m.group_id)}">标为已读</button>
     </div>`).join("") || `<div class="notice">没有待处理的备忘。后处理发现某个问题会反复出现时，会在这里等你决定。</div>`;
 
   const fields: any[] = settings.fields ?? [];
@@ -375,7 +411,7 @@ async function renderRules(): Promise<string> {
     const control = x.enum
       ? `<select data-key="${esc(x.key)}">${x.enum.map((v: string) =>
           `<option value="${esc(v)}"${String(x.value) === v ? " selected" : ""}>${esc(v)}</option>`).join("")}</select>`
-      : `<input data-key="${esc(x.key)}" value="${esc(x.value ?? "")}">`;
+      : `<input data-key="${esc(x.key)}" value="${esc(x.value ?? "")}"${/model|vision/.test(x.key) ? ' list="model-options"' : ""}>`;
     return `<label class="field" data-field="${esc(x.key)}">
       <span>${esc(x.label)} ${badge}${restart}${reset}</span>
       <div class="with-unit">${control}${unit}</div>
@@ -413,10 +449,14 @@ async function renderRules(): Promise<string> {
         `<div class="toolbar"><button id="settings-save-2" class="primary">保存参数</button></div>`)
     + passwordCard
     + card("运维", `<div id="ops-body" class="kv"><div><span>状态</span><b>点「加载运维信息」</b></div></div>
-        <div class="toolbar"><button data-act="ops-load">加载运维信息</button><button data-act="logs-peek">查看最近日志</button></div>
-        <pre id="ops-log" hidden></pre>`)
+        <div class="toolbar"><button data-act="ops-load">加载运维信息</button><button data-act="logs-peek">查看最近日志</button>
+          <button data-act="diagnostics">一键体检</button><button data-act="audit">变更历史</button>
+          <button data-act="config-export">导出配置</button></div>
+        <div class="toolbar"><button data-act="restart-web" class="danger">重启 Web 服务</button>
+          <button data-act="restart-qq" class="danger">重启 QQ 服务</button></div>
+        <pre id="ops-log" hidden></pre><pre id="ops-extra" hidden></pre>`)
     + card("待处理备忘", memoRows)
-    + card("危险操作", `<div class="toolbar"><button class="danger" data-act="settings-reset-all">清除所有界面覆盖（回到环境变量）</button></div>`);
+    + card("危险操作", `<div class="toolbar"><button class="danger" data-act="settings-reset-all">清除所有界面覆盖（回到环境变量）</button></div>`) + datalist;
 }
 
 // ---------- 说明 ----------
@@ -438,7 +478,7 @@ function renderDocs(): string {
 // ---------- 路由 ----------
 
 const NAV_LABEL: Record<ViewName, [string, string]> = {
-  run: ["概览", "Overview"], groups: ["群聊", "Chats"], bots: ["机器人", "Bots"], providers: ["供应商", "Providers"],
+  run: ["概览", "Overview"], groups: ["会话", "Chats"], bots: ["机器人", "Bots"], providers: ["供应商", "Providers"],
   rules: ["设置", "Settings"], docs: ["说明", "Guide"],
 };
 
@@ -625,9 +665,15 @@ $("view").addEventListener("change", (e) => {
     })();
     return;
   }
+  if (el.id === "bot-select") {
+    bot = el.value;
+    group = "";
+    viewCache.delete("groups");
+    void render();
+    return;
+  }
   if (el.id === "group-select") {
-    const [b, g] = el.value.split("|");
-    bot = b || "default"; group = g || "";
+    group = el.value;
     viewCache.delete("groups");
     void render();
   }
@@ -697,6 +743,72 @@ $("view").addEventListener("click", async (e) => {
           ["负载", Array.isArray(pr.load) ? pr.load.join(" / ") : "—"],
         ]) : "";
         $("run-health").innerHTML = checks + proc || `<div class="notice">无检查项</div>`;
+        return;
+      }
+      if (act === "group-note") {
+        const note = window.prompt(tf("这个群的备注名", "Note for this group"), "");
+        if (note === null) return;
+        await post(`/api/groups/${encodeURIComponent(bot)}/${encodeURIComponent(group)}/note?note=${encodeURIComponent(note)}`);
+        toast(tf("备注已保存", "Note saved")); viewCache.clear(); await render(true); return;
+      }
+      if (act === "block") {
+        const sid = (document.getElementById("block-id") as HTMLInputElement | null)?.value.trim() || "";
+        const hours = Number((document.getElementById("block-level") as HTMLSelectElement | null)?.value ?? "0");
+        if (!sid) { toast(tf("先填群友 ID", "Enter a member ID first"), true); return; }
+        await post(`/api/security/${encodeURIComponent(bot)}/${encodeURIComponent(group)}/block?sender_id=${encodeURIComponent(sid)}&hours=${hours}`);
+        toast(tf(`已封禁 ${sid}`, `Blocked ${sid}`)); viewCache.delete(view); await render(true); return;
+      }
+      if (act === "turn-detail") {
+        const r = await req<any>(`/api/groups/${encodeURIComponent(bot)}/${encodeURIComponent(group)}/turn/${encodeURIComponent(t.dataset.turn || "")}`);
+        openDialog(tf("这一轮的完整过程", "Full trace of this turn"),
+          `<pre style="max-height:60vh;overflow:auto">${esc(JSON.stringify(r.turn ?? r, null, 2))}</pre>`);
+        return;
+      }
+      if (act === "diagnostics") {
+        const r = await req<any>("/api/diagnostics");
+        const box = $("ops-extra"); box.hidden = false;
+        box.textContent = JSON.stringify(r, null, 2);
+        return;
+      }
+      if (act === "audit") {
+        const r = await req<any>("/api/settings/audit");
+        openDialog(tf("配置变更历史", "Settings change history"),
+          `<pre style="max-height:60vh;overflow:auto">${esc((r.events ?? []).map((e: any) => `${clock(e.ts)}  ${e.action ?? ""}  ${JSON.stringify(e.fields ?? {})}`).join("\n") || "还没有记录")}</pre>`);
+        return;
+      }
+      if (act === "config-export") {
+        const r = await req<any>("/api/config/export");
+        const blob = new Blob([JSON.stringify(r, null, 2)], { type: "application/json" });
+        const a = document.createElement("a");
+        a.href = URL.createObjectURL(blob);
+        a.download = "newhuman-config.json";
+        a.click();
+        URL.revokeObjectURL(a.href);
+        toast(tf("已导出（密钥已脱敏）", "Exported (secrets redacted)"));
+        return;
+      }
+      if (act === "restart-web" || act === "restart-qq") {
+        const unit = act === "restart-web" ? "newhuman-web" : "newhuman-qq";
+        if (!window.confirm(tf(`重启 ${unit}？期间服务会短暂中断。`, `Restart ${unit}? The service will blip.`))) return;
+        const r = await post<any>(`/api/ops/restart?unit=${encodeURIComponent(unit)}`);
+        toast(tf(`${unit} 已重启`, `${unit} restarted`));
+        return r;
+      }
+      if (act === "memo-read") {
+        await post(`/api/memos/${encodeURIComponent(t.dataset.bot || "default")}/${encodeURIComponent(t.dataset.group || "")}/${encodeURIComponent(t.dataset.memo || "")}/read`);
+        toast(tf("已标为已读", "Marked as read")); viewCache.delete(view); await render(true); return;
+      }
+      if (act === "models-refresh") {
+        const r = await post<any>("/api/models/refresh");
+        const box = document.getElementById("provider-out");
+        if (box) { box.hidden = false; box.textContent = JSON.stringify(r.providers ?? r, null, 2); }
+        toast(tf("模型列表已刷新", "Model lists refreshed"));
+        return;
+      }
+      if (act === "pv-test") {
+        const pid = t.dataset.id || "default";
+        const r = await post<any>("/api/providers/" + encodeURIComponent(pid) + "/probe");
+        toast(r.ok ? tf(`${pid} 可用 · ${r.model_count} 个模型`, `${pid} OK · ${r.model_count} models`) : tf(`不可用：${r.error}`, `Unavailable: ${r.error}`), !r.ok);
         return;
       }
       if (act === "unblock") {
@@ -828,6 +940,19 @@ $("view").addEventListener("click", async (e) => {
       if (!window.confirm(tf("删除供应商 " + pid + "？", "Delete provider " + pid + "?"))) return;
       try { await fetch("/api/providers/" + encodeURIComponent(pid), { method: "DELETE" }); viewCache.clear(); await render(true); }
       catch (e) { toast((e as Error).message, true); }
+      return;
+    }
+    if (id === "models-refresh") {
+      const r = await post<any>("/api/models/refresh");
+      const box = document.getElementById("provider-out");
+      if (box) { box.hidden = false; box.textContent = JSON.stringify(r.providers ?? r, null, 2); }
+      toast(tf("模型列表已刷新", "Model lists refreshed"));
+      return;
+    }
+    if (id === "pv-test") {
+      const pid = el.dataset.id || "default";
+      const r = await post<any>("/api/providers/" + encodeURIComponent(pid) + "/probe");
+      toast(r.ok ? tf(`${pid} 可用 · ${r.model_count} 个模型`, `${pid} OK · ${r.model_count} models`) : tf(`不可用：${r.error}`, `Unavailable: ${r.error}`), !r.ok);
       return;
     }
     if (id === "pv-models") {

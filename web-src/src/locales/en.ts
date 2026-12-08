@@ -7,6 +7,7 @@
 export const EN: Record<string, string> = {
   "概览": "Overview",
   "群聊": "Chats",
+  "会话": "Chats",
   "机器人": "Bot",
   "设置": "Settings",
   "说明": "Guide",

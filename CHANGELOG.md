@@ -15,6 +15,37 @@ Multi-provider routing, vision hooks, model discovery and terminal parity.
 ...
 # Changelog
 
+## v0.5.0 — 2026-12-09
+
+破坏性重构：存储从「群」升级为「会话」，并补齐控制台闭环。
+
+### 破坏性变更
+
+- 数据目录改为 `data/bots/<bot_id>/sessions/<session_id>/`。
+  旧 `groups/` 目录在启动时自动迁移为 `sessions/`。
+- 会话区分 `kind=group` 与 `kind=private`；OneBot v11 单聊会创建 `dm_<user_id>` 会话。
+- WebUI「群聊」改为「会话」：先选机器人，再选会话。
+
+### 新增
+
+- 多供应商：内置 `default` 永远存在，可另加供应商并单独测试连接。
+- 模型列表共享：`/api/models?provider=all` 聚合所有供应商，设置页模型字段带自动补全。
+- 一键刷新全部模型：`POST /api/models/refresh`，结果按供应商缓存。
+- 设置端到端校验：`POST /api/settings/validate`。
+- 配置审计：`GET /api/settings/audit`。
+- 配置导出：`GET /api/config/export`，密钥脱敏。
+- 运维：`GET /api/ops/services`、`POST /api/ops/restart`、`GET /api/diagnostics`。
+- WebUI：群备注、单轮详情、手动封禁、备忘已读、重启服务、一键体检、变更历史、导出配置。
+- 终端：写操作要求编辑口令；新增 providers / memory / ops / reset 菜单。
+
+### 修复
+
+- `WRITABLE` 与 `FIELDS` 不一致，provider / vision 字段保存被静默丢弃。
+- 字符串字段（模型名等）被误判为格式错误。
+- CLI providers 调用参数不匹配。
+- CLI 提示词路径缺少 `.txt`。
+- `cmd_reset` 调用了不存在的方法。
+
 ## v0.4.4 — 2026-12-08
 
 记忆层的数据安全与语义准确性。

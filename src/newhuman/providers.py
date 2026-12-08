@@ -113,3 +113,98 @@ def detect_capabilities(model_id: str) -> dict[str, bool]:
         "embedding": any(k in m for k in ("embed", "bge", "e5", "text-embedding")),
         "reasoning": any(k in m for k in ("reasoning", "r1", "o1", "o3", "thinking", "hy4")),
     }
+
+def refresh_models(data_root: str | Path, settings=None, timeout: float = 15.0) -> dict[str, Any]:
+    """Fetch /models for each registered provider. Never prints secrets."""
+    import httpx
+
+    result: dict[str, Any] = {}
+    for item in load_providers(data_root):
+        pid = str(item.get("id") or "")
+        base = str(item.get("base_url") or (getattr(settings, "openai_base_url", "") if settings else "") or "").rstrip("/")
+        key = str(item.get("api_key") or "")
+        env_name = str(item.get("api_key_env") or "").strip()
+        if not key and env_name:
+            key = os.getenv(env_name, "")
+        if not base:
+            result[pid] = {"error": "没有配置接口地址"}
+            continue
+        try:
+            resp = httpx.get(base + "/models",
+                             headers={"Authorization": f"Bearer {key or 'EMPTY'}"},
+                             timeout=timeout)
+            data = resp.json()
+            ids = [m.get("id") for m in (data.get("data") or []) if isinstance(m, dict)]
+            result[pid] = {"model_count": len(ids), "models": ids[:20],
+                           "capabilities": {m: detect_capabilities(m) for m in ids[:5]}}
+        except Exception as exc:
+            result[pid] = {"error": str(exc)[:120]}
+    return {"providers": result}
+
+MODELS_CACHE_FILE = "models_cache.json"
+
+
+def models_cache_path(data_root: str | Path) -> Path:
+    return Path(data_root) / MODELS_CACHE_FILE
+
+
+def cache_models(data_root: str | Path, provider_id: str, models: list[str]) -> None:
+    """Remember the last successful model list for a provider."""
+    path = models_cache_path(data_root)
+    try:
+        data = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
+    except Exception:
+        data = {}
+    data.setdefault("schema", 1)
+    data.setdefault("providers", {})[provider_id] = {
+        "models": sorted({m for m in models if m}),
+        "updated_at": int(__import__("time").time()),
+    }
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(path.suffix + ".tmp")
+    tmp.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    os.replace(tmp, path)
+
+
+def cached_models(data_root: str | Path) -> dict[str, Any]:
+    path = models_cache_path(data_root)
+    if not path.exists():
+        return {}
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except Exception:
+        return {}
+    return data.get("providers") or {}
+
+
+def refresh_all_models(data_root: str | Path, settings, timeout: float = 15.0) -> dict[str, Any]:
+    """Fetch every provider (including the built-in endpoint) and cache results."""
+    out: dict[str, Any] = {}
+    targets = [{"id": "default", "base_url": getattr(settings, "openai_base_url", ""),
+                "api_key": getattr(settings, "openai_api_key", ""), "api_key_env": "OPENAI_API_KEY"}]
+    targets += load_providers(data_root)
+    import httpx
+    for item in targets:
+        pid = str(item.get("id") or "")
+        if not pid:
+            continue
+        base = str(item.get("base_url") or "").rstrip("/")
+        key = str(item.get("api_key") or "")
+        env_name = str(item.get("api_key_env") or "").strip()
+        if not key and env_name:
+            key = os.getenv(env_name, "")
+        if not base:
+            out[pid] = {"error": "没有配置接口地址"}
+            continue
+        try:
+            resp = httpx.get(base + "/models",
+                             headers={"Authorization": f"Bearer {key or 'EMPTY'}"},
+                             timeout=timeout)
+            ids = [m.get("id") for m in (resp.json().get("data") or []) if isinstance(m, dict)]
+            ids = [m for m in ids if m]
+            cache_models(data_root, pid, ids)
+            out[pid] = {"model_count": len(ids), "models": ids[:40],
+                        "capabilities": {m: detect_capabilities(m) for m in ids[:8]}}
+        except Exception as exc:
+            out[pid] = {"error": str(exc)[:120]}
+    return {"providers": out}
