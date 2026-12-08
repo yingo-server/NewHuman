@@ -24,6 +24,9 @@ from newhuman.providers import (
     resolve_provider,
     upsert_provider,
 )
+from newhuman.web.state import (
+    apps, get_app, notify, require_edit_password, settings, subscribers,
+)
 from newhuman.store.repo import (
     all_pending_memos,
     iter_bot_repos,
@@ -36,33 +39,7 @@ import os
 import time as _time
 
 log = logging.getLogger(__name__)
-settings = Settings.from_env()
 _PROCESS_START = _time.time()
-apps: dict[str, App] = {}
-
-
-def get_app(bot_id: str) -> App:
-    """One App per bot, created on first use."""
-    if bot_id not in apps:
-        apps[bot_id] = App(settings, bot_id=bot_id)
-    return apps[bot_id]
-
-
-_subscribers: set[asyncio.Queue] = set()
-
-
-def notify(group_id: str) -> None:
-    """Push a change notice to every connected browser.
-
-    Callers that triggered the change themselves should not call this: the
-    browser already knows, and a push would drop its cache for nothing.
-    """
-    for q in list(_subscribers):
-        try:
-            q.put_nowait(group_id)
-        except Exception:
-            _subscribers.discard(q)
-
 
 @asynccontextmanager
 async def lifespan(_: FastAPI):
@@ -170,7 +147,7 @@ async def ws(socket: WebSocket):
     """Change notifications. The browser keeps this open and reacts to pushes."""
     await socket.accept()
     queue: asyncio.Queue = asyncio.Queue(maxsize=64)
-    _subscribers.add(queue)
+    subscribers().add(queue)
     try:
         while True:
             try:
@@ -185,7 +162,7 @@ async def ws(socket: WebSocket):
     except Exception:
         pass
     finally:
-        _subscribers.discard(queue)
+        subscribers().discard(queue)
 
 
 # ---------- overview ----------
@@ -845,14 +822,6 @@ async def update_settings(request: Request):
         "restart_required": sorted(set(written) & RESTART_REQUIRED),
     }
 
-
-def require_edit_password(request: Request) -> None:
-    """Guard console writes that can change bot behaviour."""
-    if not settings.edit_password:
-        return  # nothing configured; editing is open by design
-    provided = (request.headers.get("x-edit-password") or "").strip()
-    if not hmac.compare_digest(provided, settings.edit_password):
-        raise HTTPException(403, "编辑口令不对。")
 
 
 @app.post("/api/settings/password")

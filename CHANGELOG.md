@@ -15,6 +15,16 @@ Multi-provider routing, vision hooks, model discovery and terminal parity.
 ...
 # Changelog
 
+## v0.5.2 — 2026-12-09
+
+可维护性重构，第一步。
+
+### 变更
+
+- 抽出 `newhuman/web/state.py`：`settings`、每机器人 `App` 缓存、变更订阅、编辑口令校验集中在这里。
+- `web_server.py` 不再自己创建全局状态，路由与状态解耦，为后续拆分路由包做准备。
+- 安全修复保持：读取鉴权、路径穿越防护、日志白名单、CSP、暴力破解限流。
+
 ## v0.5.1 — 2026-12-09
 
 安全修复。
