@@ -1,3 +1,14 @@
+
+## v0.4.6 — 2026-12-08
+
+Multi-provider routing, vision hooks, model discovery and terminal parity.
+
+- Added provider registry and per-route provider selection (main/post/edit/embed).
+- Added vision model and vision mode fields; image messages route to a dedicated
+  vision-capable model when configured.
+- Added model discovery, capability inference, and QQ official capability probe.
+- Added WebUI provider panel and terminal menus for providers, memory, ops and reset.
+- Consolidated edit-mode authentication across chat, prompts and settings writes.
 ## v0.4.5 — 2026-12-08
 
 完善设置页与控制台能力。

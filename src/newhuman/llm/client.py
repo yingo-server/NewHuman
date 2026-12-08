@@ -49,10 +49,15 @@ def thinking_kwargs(effort: str) -> dict:
 
 
 class LLMClient:
-    def __init__(self, settings: Settings):
+    def __init__(self, settings: Settings, provider: dict | None = None):
         self.settings = settings
-        self.client = AsyncOpenAI(base_url=settings.openai_base_url,
-                                  api_key=settings.openai_api_key or "EMPTY")
+        self.provider = provider or {
+            "id": "default",
+            "base_url": settings.openai_base_url,
+            "api_key": settings.openai_api_key or "EMPTY",
+        }
+        self.client = AsyncOpenAI(base_url=self.provider["base_url"],
+                                  api_key=self.provider["api_key"] or "EMPTY")
 
     def _chain(self, model: str) -> list[str]:
         chain = [model]
@@ -74,11 +79,15 @@ class LLMClient:
             return None
 
     async def chat(self, model: str, system: str, user: str, temperature: float = 0.8,
-                   thinking: str = "off", max_tokens: int = 600) -> dict:
+                   thinking: str = "off", max_tokens: int = 600, provider: str = "") -> dict:
         last: Exception | None = None
+        client = self
+        if provider and provider != (self.provider.get("id") or "default"):
+            from newhuman.providers import resolve_provider
+            client = LLMClient(self.settings, resolve_provider(provider, self.settings.data_root, self.settings))
         for name in self._chain(model):
             try:
-                resp = await self.client.chat.completions.create(
+                resp = await client.client.chat.completions.create(
                     model=name,
                     temperature=temperature,
                     max_tokens=max_tokens,
@@ -92,7 +101,7 @@ class LLMClient:
                              or getattr(msg, "reasoning", None) or "")
                 if not content:
                     # reasoning-only response: ask once more, explicitly
-                    resp2 = await self.client.chat.completions.create(
+                    resp2 = await client.client.chat.completions.create(
                         model=name,
                         temperature=temperature,
                         max_tokens=max_tokens,
@@ -127,12 +136,17 @@ class LLMClient:
         ) from last
 
     async def stream(self, model: str, system: str, user: str, temperature: float = 0.8,
-                     thinking: str = "off", max_tokens: int = 900, on_delta=None) -> dict:
+                     thinking: str = "off", max_tokens: int = 900, on_delta=None,
+                     provider: str = "") -> dict:
         """Stream deltas through on_delta, return the same shape as chat()."""
         last: Exception | None = None
+        client = self
+        if provider and provider != (self.provider.get("id") or "default"):
+            from newhuman.providers import resolve_provider
+            client = LLMClient(self.settings, resolve_provider(provider, self.settings.data_root, self.settings))
         for name in self._chain(model):
             try:
-                stream = await self.client.chat.completions.create(
+                stream = await client.client.chat.completions.create(
                     model=name,
                     temperature=temperature,
                     max_tokens=max_tokens,
@@ -166,7 +180,7 @@ class LLMClient:
                             await on_delta(text)
                 content = strip_reasoning("".join(parts))
                 if not content:
-                    retry = await self.chat(
+                    retry = await client.chat(
                         model=name, system=system,
                         user=user + "\n\n上一次你只输出了思考过程。这次直接给出最终结果，不要任何解释。",
                         temperature=temperature, thinking="off", max_tokens=max_tokens,

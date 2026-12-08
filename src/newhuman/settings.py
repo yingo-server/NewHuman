@@ -43,6 +43,11 @@ FIELDS = {
     "rate_group_minute": {"label": "单群每分钟", "type": "int", "unit": "条", "min": 1, "max": 100000, "group": "chat", "restart": True},
     "embed_model": {"label": "Embedding model", "type": "str", "group": "memory", "help": "留空则不启用向量检索。"},
     "memory_mode": {"label": "Memory mode", "type": "enum", "enum": ["auto","vector","window"], "group": "memory", "help": "auto：有向量模型就检索旧对话，失败退回最近消息。"},
+    "main_provider": {"label": "主对话供应商", "type": "str", "group": "models", "help": "default 表示主接口；也可填「供应商」页里的 ID。"},
+    "post_provider": {"label": "后处理供应商", "type": "str", "group": "models", "help": "default 表示主接口；也可填「供应商」页里的 ID。"},
+    "edit_provider": {"label": "改人格供应商", "type": "str", "group": "models", "help": "default 表示主接口；也可填「供应商」页里的 ID。"},
+    "vision_model": {"label": "视觉模型", "type": "str", "group": "models", "help": "主模型没有视觉能力时，用这个模型识别图片；留空表示按主模型能力处理。"},
+    "vision_enabled": {"label": "视觉能力", "type": "enum", "enum": ["auto","on","off"], "group": "models", "help": "auto=按模型能力；on=始终走视觉模型；off=关闭图片输入。"},
 }
 RESTART_REQUIRED = {k for k, v in FIELDS.items() if v.get("restart")}
 
@@ -94,6 +99,11 @@ class Settings(BaseModel):
     prompt_dir: str = "data/prompts"
     embed_model: str = "bge-m3"
     memory_mode: str = "auto"
+    main_provider: str = "default"
+    post_provider: str = "default"
+    edit_provider: str = "default"
+    vision_model: str = ""
+    vision_enabled: str = "auto"
     debounce_seconds: float = 3.0
 
     rate_user_window: int = 10
@@ -196,6 +206,11 @@ class Settings(BaseModel):
             prompt_dir=envc("NEWHUMAN_PROMPT_DIR", "data/prompts"),
             embed_model=envc("NEWHUMAN_EMBED_MODEL", "bge-m3"),
             memory_mode=envc("NEWHUMAN_MEMORY_MODE", "auto"),
+            main_provider=envc("NEWHUMAN_MAIN_PROVIDER", "default"),
+            post_provider=envc("NEWHUMAN_POST_PROVIDER", "default"),
+            edit_provider=envc("NEWHUMAN_EDIT_PROVIDER", "default"),
+            vision_model=envc("NEWHUMAN_VISION_MODEL", ""),
+            vision_enabled=envc("NEWHUMAN_VISION_ENABLED", "auto"),
             debounce_seconds=float(envc("NEWHUMAN_DEBOUNCE", "3")),
             web_port=int(envc("NEWHUMAN_WEB_PORT", "3005")),
         )

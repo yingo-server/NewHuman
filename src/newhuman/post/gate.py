@@ -107,6 +107,7 @@ class PostGate:
     async def audit(self, raw_out: str, context: str) -> PostResult:
         data = await self.client.chat(
             model=self.settings.post_model,
+            provider=getattr(self.settings, "post_provider", ""),
             system=self._system(),
             user=context,
             temperature=0.2,
@@ -117,6 +118,7 @@ class PostGate:
         if result.category == "not_speakable" and result.reason.startswith(("unparsable", "invalid json")):
             retry = await self.client.chat(
                 model=self.settings.post_model,
+                provider=getattr(self.settings, "post_provider", ""),
                 system=self._system() + "\n\n你上一次的输出不是 JSON。这次只输出一个 JSON 对象，不要任何解释。",
                 user=context,
                 temperature=0.0,

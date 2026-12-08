@@ -15,6 +15,14 @@ from fastapi.responses import FileResponse, StreamingResponse
 
 from newhuman.app import App
 from newhuman.settings import Settings
+from newhuman.providers import (
+    detect_capabilities,
+    load_providers,
+    public_provider,
+    remove_provider,
+    resolve_provider,
+    upsert_provider,
+)
 from newhuman.store.repo import (
     all_pending_memos,
     iter_bot_repos,
@@ -280,6 +288,70 @@ def health():
     return {"ok": checks["model_configured"] and checks["bots"] > 0,
             "checks": checks, "process": _proc_stats()}
 
+
+@app.get("/api/providers")
+def providers_list():
+    return {"providers": [public_provider(x) for x in load_providers(settings.data_root)]}
+
+@app.post("/api/providers")
+async def providers_save(request: Request):
+    body = await request.json()
+    if not isinstance(body, dict) or not str(body.get("id") or "").strip():
+        raise HTTPException(400, "请填 Provider ID。")
+    pid = str(body["id"]).strip()
+    if not all(ch.isalnum() or ch in "-_" for ch in pid):
+        raise HTTPException(400, "Provider ID 只能用字母、数字和 - _。")
+    key = str(body.get("api_key") or "").strip()
+    existing = {x.get("id"): x for x in load_providers(settings.data_root)}
+    if not key and pid in existing:
+        key = str(existing[pid].get("api_key") or "")
+    item = {
+        "id": pid,
+        "name": str(body.get("name") or pid),
+        "base_url": str(body.get("base_url") or "").strip(),
+        "api_key": key,
+        "api_key_env": str(body.get("api_key_env") or "").strip(),
+        "enabled": bool(body.get("enabled", True)),
+    }
+    upsert_provider(settings.data_root, item)
+    return {"ok": True, "provider": public_provider(item)}
+
+@app.delete("/api/providers/{provider_id}")
+def providers_delete(provider_id: str):
+    if not remove_provider(settings.data_root, provider_id):
+        raise HTTPException(404, "找不到这个 Provider。")
+    return {"ok": True}
+
+@app.get("/api/models")
+async def models_list(provider: str = "default"):
+    p = resolve_provider(provider, settings.data_root, settings)
+    if not p["base_url"]:
+        raise HTTPException(400, "这个 Provider 没有配置接口地址。")
+    from openai import AsyncOpenAI
+    client = AsyncOpenAI(base_url=p["base_url"], api_key=p["api_key"])
+    try:
+        resp = await client.models.list()
+        ids = sorted({m.id for m in resp.data if getattr(m, "id", None)})
+    except Exception as exc:
+        raise HTTPException(400, f"没能获取模型列表：{str(exc)[:160]}")
+    return {"provider": p["id"], "models": [
+        {"id": mid, "capabilities": detect_capabilities(mid)} for mid in ids
+    ]}
+
+@app.get("/api/qq/capabilities")
+async def qq_capabilities():
+    """Report what the QQ official SDK can receive.
+
+    The SDK exposes group AT message create events; there is no public group
+    message create event for ordinary (non-@) group messages in this runtime.
+    """
+    return {
+        "protocol": "qq_official",
+        "group_at_messages": True,
+        "all_group_messages": False,
+        "note": "QQ 官方机器人只能收到群内 @ 机器人的消息；未 @ 的普通群消息不会下发。",
+        "sdk_events": ["GROUP_AT_MESSAGE_CREATE"],
+    }
 
 @app.post("/api/health/probe")
 async def health_probe():

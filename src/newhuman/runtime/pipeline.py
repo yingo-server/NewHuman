@@ -137,6 +137,7 @@ class Pipeline:
                 thinking=self.settings.thinking_main,
                 max_tokens=self.settings.max_tokens_main,
                 on_delta=on_delta,
+                provider=self.settings.main_provider,
             )
         except Exception as e:  # noqa: BLE001
             self.repo.add_security_event(gid, {"kind": "llm_error", "action": "drop",
@@ -275,6 +276,7 @@ class Pipeline:
 
         data = await self.client.stream(
             model=self.settings.edit_model,
+            provider=getattr(self.settings, "edit_provider", ""),
             system=EDIT_SYSTEM,
             user=context,
             temperature=0.7,

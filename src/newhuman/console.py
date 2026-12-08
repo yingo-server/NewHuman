@@ -32,7 +32,11 @@ MENU = [
     ("9", "params", "runtime parameters"),
     ("10", "talk", "append one line to persona"),
     ("11", "logs", "recent system log"),
-    ("12", "restart", "restart both units"),
+    ("12", "providers", "list providers and models"),
+    ("13", "memory", "probe / rebuild vector memory"),
+    ("14", "ops", "version / health / settings"),
+    ("15", "reset", "clear one/all overrides"),
+    ("16", "restart", "restart both units"),
     ("0", "quit", ""),
 ]
 
@@ -332,7 +336,70 @@ HANDLERS = {
     "9": cmd_params,
     "10": cmd_talk,
     "11": cmd_logs,
+    "12": cmd_providers,
+    "13": cmd_memory,
+    "14": cmd_ops,
+    "15": cmd_reset,
 }
+
+
+
+def cmd_providers(app: App) -> None:
+    from newhuman.providers import load_providers
+    ps = load_providers(app.settings.data_root, app.settings)
+    print("  configured providers:")
+    for p in ps:
+        print(f"    {p.get('id',''):<12} {p.get('name',''):<16} {p.get('base_url','')}")
+    print("  active routes:")
+    for k in ("main_provider","post_provider","edit_provider","embed_provider"):
+        print(f"    {k:<18}{getattr(app.settings,k,'')}")
+    if _ask("refresh model list now? [y/N]") in {"y","yes"}:
+        from newhuman.providers import refresh_models
+        r = refresh_models(app.settings.data_root, app.settings)
+        print(f"  refreshed: {r}")
+
+
+def cmd_memory(app: App) -> None:
+    print("  memory is a rolling window; vector recall is an optional supplement")
+    print(f"    mode: {app.settings.memory_mode}  embed: {app.settings.embed_model}")
+    action = _ask("action: probe / rebuild / blank = skip", "probe")
+    if action == "probe":
+        from newhuman.llm.client import LLMClient
+        from newhuman.store.repo import iter_bot_repos
+        from newhuman.store.vectors import VectorStore
+        vec = asyncio.run(LLMClient(app.settings).embed("ping"))
+        print(f"    embed: {'ok' if vec else 'unavailable'} ({app.settings.embed_model})")
+        if vec:
+            for _bid, repo in iter_bot_repos(app.settings.data_root):
+                for g in repo.groups():
+                    gid = g.get("group_id", "")
+                    st = VectorStore(repo.gdir(gid), gid)
+                    print(f"    {gid}: {st.count()} vectors")
+    elif action == "rebuild":
+        print("    use web console /api/memory/rebuild for a full rebuild")
+
+
+def cmd_ops(app: App) -> None:
+    from newhuman.version import VERSION_DISPLAY, COPYRIGHT
+    print(f"  {VERSION_DISPLAY}")
+    print(f"  {COPYRIGHT}")
+    print(f"  api base: {app.settings.openai_base_url}")
+    print(f"  data root: {app.settings.data_root}")
+    print(f"  prompt dir: {app.settings.prompt_dir}")
+    if _ask("run health check? [y/N]") in {"y","yes"}:
+        print(f"    model: {app.settings.main_model}")
+        print(f"    edit password: {'set' if app.settings.edit_password else 'not set'}")
+        print(f"    bots: {len(load_bots(app.settings.data_root))}")
+
+
+def cmd_reset(app: App) -> None:
+    key = _ask("key to clear (blank = all)")
+    if key:
+        print(f"  cleared: {app.settings.clear_overrides([key])}")
+    elif _ask("clear ALL overrides? type yes") == "yes":
+        print(f"  cleared: {app.settings.clear_all_overrides()}")
+    else:
+        print("  nothing changed")
 
 
 def main() -> None:
@@ -352,8 +419,16 @@ def main() -> None:
         if choice in {"q", "quit", "exit", "0"}:
             print("  bye")
             return
-        if choice == "12":
+        if choice == "16":
             cmd_restart()
+        elif choice == "12":
+            cmd_providers(app)
+        elif choice == "13":
+            cmd_memory(app)
+        elif choice == "14":
+            cmd_ops(app)
+        elif choice == "15":
+            cmd_reset(app)
         elif choice in HANDLERS:
             try:
                 HANDLERS[choice](app)

@@ -8,10 +8,10 @@
 import { applyI18n, lang, langPref, setLangPref, tf } from "./i18n";
 
 type Json = Record<string, any>;
-type ViewName = "run" | "groups" | "bots" | "rules" | "docs";
+type ViewName = "run" | "groups" | "bots" | "providers" | "rules" | "docs";
 
 const VIEWS: Array<[ViewName, string]> = [
-  ["run", "概览"], ["groups", "群聊"], ["bots", "机器人"], ["rules", "设置"], ["docs", "说明"],
+  ["run", "概览"], ["groups", "群聊"], ["bots", "机器人"], ["providers", "供应商"], ["rules", "设置"], ["docs", "说明"],
 ];
 
 let view: ViewName = "run";
@@ -321,6 +321,30 @@ function botFormHtml(): string {
 
 // ---------- 规则 ----------
 
+async function renderProviders(): Promise<string> {
+  const data = await req<{ providers: any[] }>("/api/providers");
+  const rows = (data.providers || []).length ? data.providers.map(p => `
+    <div class="row">
+      <div class="row-main">
+        <b>${esc(p.name || p.id)}</b>
+        <div class="row-meta">${esc(p.id)} · ${esc(p.base_url || "默认接口")} · ${p.has_api_key ? "已配置密钥" : "未配置密钥"}</div>
+      </div>
+      <button data-act="pv-models" data-id="${esc(p.id)}">模型列表</button>
+      <button data-act="pv-del" data-id="${esc(p.id)}" class="danger">删除</button>
+    </div>`).join("") : `<div class="notice">${tf("还没有供应商。用下面的表单添加第一个。", "No providers yet. Add the first one below.")}</div>`;
+  return card(tf("AI 供应商", "AI providers"), `
+    ${rows}
+    <div class="form-grid mt12">
+      <label class="field"><span>Provider ID</span><input id="pv-id" placeholder="deepseek"></label>
+      <label class="field"><span>${tf("显示名", "Name")}</span><input id="pv-name" placeholder="DeepSeek"></label>
+      <label class="field"><span>Base URL</span><input id="pv-base" placeholder="https://api.example.com/v1"></label>
+      <label class="field"><span>API Key</span><input id="pv-key" type="password" placeholder="${tf("留空则读取环境变量", "Leave blank to use env")}"></label>
+      <label class="field"><span>Key 环境变量名</span><input id="pv-env" placeholder="PROVIDER_API_KEY"></label>
+    </div>
+    <div class="toolbar"><button id="pv-save" class="primary">${tf("保存供应商", "Save provider")}</button><button data-act="qq-cap">${tf("QQ 官方能力", "QQ official capabilities")}</button></div>
+    <pre id="provider-out"></pre>`);
+}
+
 async function renderRules(): Promise<string> {
   const [settings, memos] = await Promise.all([
     req<any>("/api/settings"),
@@ -414,7 +438,7 @@ function renderDocs(): string {
 // ---------- 路由 ----------
 
 const NAV_LABEL: Record<ViewName, [string, string]> = {
-  run: ["概览", "Overview"], groups: ["群聊", "Chats"], bots: ["机器人", "Bots"],
+  run: ["概览", "Overview"], groups: ["群聊", "Chats"], bots: ["机器人", "Bots"], providers: ["供应商", "Providers"],
   rules: ["设置", "Settings"], docs: ["说明", "Guide"],
 };
 
@@ -457,6 +481,7 @@ async function buildViewFor(target: ViewName): Promise<string> {
   if (target === "run") { await loadOverview(); return renderRun(ov); }
   if (target === "groups") { await loadOverview(); return renderGroups(); }
   if (target === "bots") return renderBots();
+  if (target === "providers") return renderProviders();
   if (target === "rules") return renderRules();
   return renderDocs();
 }
@@ -784,6 +809,41 @@ $("view").addEventListener("click", async (e) => {
       const r = await req<any>(`/api/prompts/${name}`);
       ($("prompt-text") as HTMLTextAreaElement).value = r.text ?? "";
       loadedPrompt = name;
+      return;
+    }
+    if (id === "pv-save") {
+      const body = {
+        id: ($("pv-id") as HTMLInputElement).value.trim(),
+        name: ($("pv-name") as HTMLInputElement).value.trim(),
+        base_url: ($("pv-base") as HTMLInputElement).value.trim(),
+        api_key: ($("pv-key") as HTMLInputElement).value.trim(),
+        api_key_env: ($("pv-env") as HTMLInputElement).value.trim(),
+      };
+      try { await post("/api/providers", body); toast(tf("供应商已保存", "Provider saved")); viewCache.clear(); await render(true); }
+      catch (e) { toast((e as Error).message, true); }
+      return;
+    }
+    if (id === "pv-del") {
+      const pid = t!.dataset.id || "";
+      if (!window.confirm(tf("删除供应商 " + pid + "？", "Delete provider " + pid + "?"))) return;
+      try { await fetch("/api/providers/" + encodeURIComponent(pid), { method: "DELETE" }); viewCache.clear(); await render(true); }
+      catch (e) { toast((e as Error).message, true); }
+      return;
+    }
+    if (id === "pv-models") {
+      const pid = t!.dataset.id || "default";
+      const out = $("provider-out");
+      out.textContent = tf("正在读取模型…", "Loading models…");
+      try {
+        const data = await req<{ models: any[] }>("/api/models?provider=" + encodeURIComponent(pid));
+        out.textContent = data.models.map(m => m.id + "  chat=" + m.capabilities.chat + " vision=" + m.capabilities.vision + " embed=" + m.capabilities.embedding + " reasoning=" + m.capabilities.reasoning).join("\n");
+      } catch (e) { out.textContent = (e as Error).message; }
+      return;
+    }
+    if (id === "qq-cap") {
+      const out = $("provider-out");
+      try { const d = await req<any>("/api/qq/capabilities"); out.textContent = JSON.stringify(d, null, 2); }
+      catch (e) { out.textContent = (e as Error).message; }
       return;
     }
     if (id === "prompt-save") {
