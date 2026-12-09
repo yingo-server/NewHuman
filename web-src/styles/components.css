@@ -98,6 +98,9 @@ pre {
 #toast .toast.bad { border-color: var(--danger); color: #ffd8dc; box-shadow: 0 0 18px rgba(255, 95, 109, .18); }
 
 .dialog {
+  position: fixed;
+  inset: 0;
+  margin: auto;
   display: flex;
   flex-direction: column;
   border: 1px solid var(--primary);

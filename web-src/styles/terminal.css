@@ -3,7 +3,7 @@
 @keyframes pulse { 0%, 100% { opacity: .3; } 50% { opacity: 1; } }
 @keyframes shimmer { 0% { background-position: 100% 0; } 100% { background-position: 0 0; } }
 @keyframes toast-in { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
-@keyframes boot-in { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: none; } }
+@keyframes boot-in { from { opacity: 0; } to { opacity: 1; } }
 
 main > #view > .card { animation: boot-in .18s steps(3) both; }
 .card:nth-child(2) { animation-delay: .04s; }

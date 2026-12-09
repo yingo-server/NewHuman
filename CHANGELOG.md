@@ -1,5 +1,11 @@
 # Changelog
 
+## v0.7.1 — 2026-12-10
+
+修复供应商弹窗被卡片动画裁切。
+
+- 卡片入场动画不再使用 `transform`，避免为 `position: fixed` 的 `<dialog>` 创建包含块。
+- 弹窗显式 `position: fixed; inset: 0; margin: auto`，移动端居中且保存/取消按钮始终可见。
 ## v0.7.0 — 2026-12-09
 
 前端整体重构与终端荧光主题。
