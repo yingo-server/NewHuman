@@ -567,9 +567,9 @@ let renderGen = 0;
 const viewCache = new Map<ViewName, { html: string; t: number }>();
 
 function lockCard(): string {
-  return card("需要编辑口令", `<p class="muted">这个控制台会读写机器人的人格、提示词和会话记录。输入服务器上配置的编辑口令后继续。</p>
-    <label class="field"><span>编辑口令</span><input id="unlock-pw" type="password" autocomplete="current-password" placeholder="NEWHUMAN_EDIT_PASSWORD"></label>
-    <div class="toolbar"><button id="unlock" class="primary">进入控制台</button></div>
+  return card(tf("需要编辑口令", "Edit password required"), `<p class="muted">${tf("这个控制台会读写机器人的人格、提示词和会话记录。输入服务器上配置的编辑口令后继续。", "This console reads and writes personas, prompts and chat history. Enter the edit password configured on the server to continue.")}</p>
+    <label class="field"><span>${tf("编辑口令", "Edit password")}</span><input id="unlock-pw" type="password" autocomplete="current-password" placeholder="NEWHUMAN_EDIT_PASSWORD"></label>
+    <div class="toolbar"><button id="unlock" class="primary">${tf("进入控制台", "Enter console")}</button></div>
     <div id="unlock-msg" class="notice bad" hidden></div>`);
 }
 

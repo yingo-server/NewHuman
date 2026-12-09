@@ -103,7 +103,8 @@ h3 { font-size: 13px; margin: 0 0 6px; color: var(--muted); font-weight: 600; }
 /* 竖屏：单列化、内边距收紧、触摸目标放大 */
 @media (max-width: 760px) {
   header { height: auto; flex-direction: column; align-items: flex-start; gap: 8px; padding: 10px 12px; }
-  nav { width: 100%; }
+  nav { width: 100%; gap: 2px; }
+  nav button { padding: 6px 6px; font-size: 13px; }
   main { padding: 12px; }
   .card { padding: 12px; }
 
