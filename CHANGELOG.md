@@ -1,19 +1,28 @@
-
-## v0.4.6 — 2026-12-08
-
-Multi-provider routing, vision hooks, model discovery and terminal parity.
-
-- Added provider registry and per-route provider selection (main/post/edit/embed).
-- Added vision model and vision mode fields; image messages route to a dedicated
-  vision-capable model when configured.
-- Added model discovery, capability inference, and QQ official capability probe.
-- Added WebUI provider panel and terminal menus for providers, memory, ops and reset.
-- Consolidated edit-mode authentication across chat, prompts and settings writes.
-## v0.4.5 — 2026-12-08
-
-完善设置页与控制台能力。
-...
 # Changelog
+
+## v0.6.2 — 2026-12-09
+
+WebUI 细节精修：自动刷新、输入清空、输出覆盖与移动端布局。
+
+### 新增
+
+- 概览指标每 10 秒自动刷新，会话消息每 6 秒自动刷新，无需手动点刷新。
+- 会话页记住当前子标签（对话/人格/安全/统计），重渲后不跳回。
+- 编辑模式发送后立即清空输入框；失败时恢复原文，方便重试。
+- 按钮重复点击先清空旧输出再显示新结果，不再叠加历史内容。
+- 设置页模型探测、供应商测试/模型列表、诊断、日志均改为覆盖式输出。
+- 未登录时显示解锁页，不再一进页面就弹原生口令框。
+- 供应商添加表单改为弹窗，供应商页更紧凑。
+- 移动端工具栏按钮按内容自适应，390px 下不再每行一个大按钮。
+
+### 修复
+
+- 修复设置页「测试模型连接」按钮无响应。
+- 修复供应商「删除」「模型列表」「QQ 官方能力」按钮无响应。
+- 修复深链接恢复时 `providers` 页被忽略。
+- 修复切换页面后继承上一页滚动位置。
+- 修复编辑/演练模式切换后发送按钮文案不同步。
+
 
 ## v0.6.1 — 2026-12-09
 

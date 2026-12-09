@@ -21,6 +21,9 @@ let mode: "chat" | "edit" = "chat";
 let order: "asc" | "desc" = "asc";
 let loadedPrompt: string | null = null;
 let ov: any = null;
+let subpane: "transcript" | "persona" | "security" | "stats" = "transcript";
+let sending = false;
+let liveBusy = false;
 const cache = new Map<string, { t: number; v: any }>();
 
 // ---------- helpers ----------
@@ -119,6 +122,50 @@ const kv = (rows: Array<[string, string]>): string =>
   `<div class="kv">${rows.map(([k, v]) =>
     `<div><span>${esc(k)}</span><b>${v}</b></div>`).join("")}</div>`;
 
+function nearBottom(): boolean {
+  const se = document.scrollingElement || document.documentElement;
+  return se.scrollHeight - se.scrollTop - se.clientHeight < 180;
+}
+
+function scrollBottom(): void {
+  const se = document.scrollingElement || document.documentElement;
+  se.scrollTop = se.scrollHeight;
+}
+
+function capTags(c: any): string {
+  if (!c) return "";
+  return [
+    c.chat ? "chat" : "", c.vision ? "vision" : "",
+    c.embedding ? "embed" : "", c.reasoning ? "reasoning" : "",
+  ].filter(Boolean).map((x) => `<span class="cap">${esc(x)}</span>`).join(" ");
+}
+
+function modelListHtml(models: any[]): string {
+  return (models ?? []).map((m: any) =>
+    `<div class="row"><div class="row-main"><div class="row-name mono" data-raw>${esc(m.id)}</div>
+      <div class="row-meta">${capTags(m.capabilities) || "—"}</div></div></div>`).join("")
+    || `<div class="notice">没有模型。</div>`;
+}
+
+function refreshModelsHtml(data: any): string {
+  const providers = data?.providers ?? {};
+  const rows = Object.entries(providers).map(([pid, v]: [string, any]) => {
+    if (v?.error) return `<div class="row"><div class="row-main"><b>${esc(pid)}</b><div class="row-meta bad">${esc(v.error)}</div></div></div>`;
+    return `<div class="row"><div class="row-main"><b>${esc(pid)}</b>
+      <div class="row-meta">${num(v?.model_count ?? 0)} 个模型</div>
+      <div class="row-meta mono" data-raw>${esc((v?.models ?? []).slice(0, 12).join(" · "))}${(v?.models ?? []).length > 12 ? " …" : ""}</div>
+    </div></div>`;
+  }).join("");
+  return rows || `<div class="notice">没有返回供应商。</div>`;
+}
+
+function diagnosticsHtml(r: any): string {
+  const checks = Object.entries(r.checks ?? {}).map(([k, v]) =>
+    `<div class="kv-row"><span class="${v ? "ok" : "bad"}">${v ? "✓" : "✗"}</span>${esc(k)}</div>`).join("");
+  const models = Object.entries(r.models ?? {}).map(([k, v]) => [k, String(v ?? "—")] as [string, string]);
+  return `<div class="kv">${checks}</div>${kv(models)}`;
+}
+
 // ---------- 运行 ----------
 
 function renderRun(data: any): string {
@@ -134,19 +181,19 @@ function renderRun(data: any): string {
 
   return card("运行状态", `
     <div class="stats">
-      <div class="stat">今日输入 Token<b>${num(us.input_tokens)}</b></div>
-      <div class="stat">今日输出 Token<b>${num(us.output_tokens)}</b></div>
-      <div class="stat">今日收到<b>${num(st.in_count)}</b></div>
-      <div class="stat">今日发出<b>${num(st.out_count)}</b></div>
+      <div class="stat">今日输入 Token<b data-ov="input_tokens">${num(us.input_tokens)}</b></div>
+      <div class="stat">今日输出 Token<b data-ov="output_tokens">${num(us.output_tokens)}</b></div>
+      <div class="stat">今日收到<b data-ov="in_count">${num(st.in_count)}</b></div>
+      <div class="stat">今日发出<b data-ov="out_count">${num(st.out_count)}</b></div>
     </div>
     ${kv([
       ["本次运行时长", `<span data-rt="uptime">${sec(rt.uptime_seconds)}</span>`],
       ["首次启动", clock(rt.first_run_at)],
       ["自首次启动", `<span data-rt="age">${sec(rt.age_seconds)}</span>`],
-      ["启动次数", num(rt.starts)],
-      ["接入群", tf(`${(data.groups ?? []).length} 个`, String((data.groups ?? []).length))],
-      ["机器人", tf(`${num(data.bots)} 个`, num(data.bots))],
-      ["待处理备忘", num(data.memos)],
+      ["启动次数", `<span data-ov="starts">${num(rt.starts)}</span>`],
+      ["接入群", `<span data-ov="groups">${tf(`${(data.groups ?? []).length} 个`, String((data.groups ?? []).length))}</span>`],
+      ["机器人", `<span data-ov="bots">${tf(`${num(data.bots)} 个`, num(data.bots))}</span>`],
+      ["待处理备忘", `<span data-ov="memos">${num(data.memos)}</span>`],
     ])}
     <div class="toolbar">
       <button data-act="refresh">刷新</button>
@@ -206,6 +253,12 @@ function bubble(m: any): string {
   </div>`;
 }
 
+function threadHtml(records: any[]): string {
+  const recs = [...(records ?? [])];
+  if (order === "desc") recs.reverse();
+  return recs.map(bubble).join("") || `<div class="notice">这个群还没有消息。把机器人拉进群并 @ 它一次，对话就会出现在这里。</div>`;
+}
+
 async function renderGroups(): Promise<string> {
   const [allGroups, botList] = await Promise.all([
     req<any>("/api/groups").catch(() => ({ groups: [] })),
@@ -214,10 +267,10 @@ async function renderGroups(): Promise<string> {
   const gs = allGroups.groups ?? [];
   const bs = botList.bots ?? [];
   if (!bs.length) return card("会话", `${picker(bs, gs)}`);
-  if (!bot) bot = bs[0].id;
-  if (!group) {
-    const first = gs.find((g: any) => (g.bot_id || "default") === bot);
-    if (first) group = first.session_id || first.group_id;
+  if (!bs.some((b: any) => b.id === bot)) bot = bs[0].id;
+  const mine = gs.filter((g: any) => (g.bot_id || "default") === bot);
+  if (!mine.some((g: any) => (g.session_id || g.group_id) === group)) {
+    group = mine[0] ? (mine[0].session_id || mine[0].group_id) : "";
   }
   if (!group) return card("会话", `${picker(bs, gs)}`);
   const B = encodeURIComponent(bot), G = encodeURIComponent(group);
@@ -228,9 +281,7 @@ async function renderGroups(): Promise<string> {
     req<any>(`/api/analytics/${B}/${G}`).catch(() => ({})),
   ]);
 
-  const recs = [...(msgs.records ?? [])];
-  if (order === "desc") recs.reverse();
-  const transcript = recs.map(bubble).join("") || `<div class="notice">这个群还没有消息。把机器人拉进群并 @ 它一次，对话就会出现在这里。</div>`;
+  const transcript = threadHtml(msgs.records ?? []);
 
   const persona = (dlg.entries ?? []).map((e: any) =>
     `<div class="msg ${e.role === "operator" ? "in" : "out"}">
@@ -266,19 +317,19 @@ async function renderGroups(): Promise<string> {
 
   return card("会话", `${picker(bs, gs)}
     <div class="seg" style="margin-top:12px">
-      <button data-sub="transcript" class="on">对话</button>
-      <button data-sub="persona">人格</button>
-      <button data-sub="security">安全</button>
-      <button data-sub="stats">统计</button>
+      <button data-sub="transcript" class="${subpane === "transcript" ? "on" : ""}">对话</button>
+      <button data-sub="persona" class="${subpane === "persona" ? "on" : ""}">人格</button>
+      <button data-sub="security" class="${subpane === "security" ? "on" : ""}">安全</button>
+      <button data-sub="stats" class="${subpane === "stats" ? "on" : ""}">统计</button>
     </div>
-    <div data-pane="transcript">
+    <div data-pane="transcript"${subpane === "transcript" ? "" : " hidden"}>
       <div class="toolbar">
         <button data-act="jump-latest">跳到最新</button>
         <button data-act="toggle-order">${order === "asc" ? "切换为倒序" : "切换为正序"}</button>
       </div>
-      <div id="thread">${transcript}</div>
+      <div id="thread" data-live="thread">${transcript}</div>
     </div>
-    <div data-pane="persona" hidden>
+    <div data-pane="persona"${subpane === "persona" ? "" : " hidden"}>
       ${persona}
       <div class="toolbar" style="margin-top:14px">
         <button data-mode="edit" class="${mode === "edit" ? "primary" : ""}">改人格</button>
@@ -286,10 +337,10 @@ async function renderGroups(): Promise<string> {
       </div>
       <label class="field"><span>${mode === "edit" ? "人格描述" : "模拟群友发言"}</span>
         <textarea id="turn-text" rows="3" placeholder="${mode === "edit" ? "例如：说话简短、爱吐槽、不说教" : "例如：今天上班好累"}"></textarea></label>
-      <div class="toolbar"><button id="turn-send" class="primary">${mode === "edit" ? "写入人格" : "发送演练"}</button><span class="muted">${mode === "edit" ? "写入人格，不发布" : "演练，不发布"}</span></div>
-      <pre id="turn-out"></pre>
+      <div class="toolbar"><button id="turn-send" class="primary">${mode === "edit" ? "写入人格" : "发送演练"}</button><span class="muted" id="turn-hint">${mode === "edit" ? "写入人格，不发布" : "演练，不发布"}</span></div>
+      <pre id="turn-out" class="turn-out"></pre>
     </div>
-    <div data-pane="security" hidden>
+    <div data-pane="security"${subpane === "security" ? "" : " hidden"}>
       <h3>手动封禁</h3>
       <label class="field"><span>群友 ID</span><input id="block-id" placeholder="sender_id"></label>
       <label class="field"><span>时长</span><select id="block-level">
@@ -297,7 +348,7 @@ async function renderGroups(): Promise<string> {
         <option value="24">24 小时</option><option value="0">永久</option></select></label>
       <div class="toolbar"><button data-act="block" class="danger">${tf("封禁", "Block")}</button></div>
       <h3>受限账号</h3>${blocked}<h3 style="margin-top:14px">最近事件</h3>${events}</div>
-    <div data-pane="stats" hidden>${statsHtml}</div>`);
+    <div data-pane="stats"${subpane === "stats" ? "" : " hidden"}>${statsHtml}</div>`);
 }
 
 // ---------- 机器人 ----------
@@ -370,17 +421,22 @@ async function renderProviders(): Promise<string> {
       ${p.builtin ? "" : `<button data-act="pv-del" data-id="${esc(p.id)}" class="danger">删除</button>`}
     </div>`).join("") : `<div class="notice">${tf("还没有供应商。用下面的表单添加第一个。", "No providers yet. Add the first one below.")}</div>`;
   return card(tf("AI 供应商", "AI providers"), `
+    <div class="toolbar"><button id="pv-new">${tf("添加供应商", "Add provider")}</button></div>
     ${rows}
     <div class="toolbar"><button data-act="models-refresh">${tf("刷新全部模型列表", "Refresh all model lists")}</button></div>
-    <div class="form-grid mt12">
-      <label class="field"><span>Provider ID</span><input id="pv-id" placeholder="deepseek"></label>
-      <label class="field"><span>${tf("显示名", "Name")}</span><input id="pv-name" placeholder="DeepSeek"></label>
-      <label class="field"><span>Base URL</span><input id="pv-base" placeholder="https://api.example.com/v1"></label>
-      <label class="field"><span>API Key</span><input id="pv-key" type="password" placeholder="${tf("留空则读取环境变量", "Leave blank to use env")}"></label>
-      <label class="field"><span>Key 环境变量名</span><input id="pv-env" placeholder="PROVIDER_API_KEY"></label>
-    </div>
-    <div class="toolbar"><button id="pv-save" class="primary">${tf("保存供应商", "Save provider")}</button><button data-act="qq-cap">${tf("QQ 官方能力", "QQ official capabilities")}</button></div>
-    <pre id="provider-out"></pre>`);
+    <div class="toolbar"><button data-act="qq-cap">${tf("QQ 官方能力", "QQ official capabilities")}</button></div>
+    <div id="provider-out" class="output"></div>
+    <dialog id="provider-dialog" class="dialog">
+      <h2>${tf("添加供应商", "Add provider")}<button class="dialog-close" data-act="provider-dialog-close" aria-label="${tf("关闭", "Close")}">×</button></h2>
+      <div class="dialog-body"><div class="form-grid">
+        <label class="field"><span>Provider ID</span><input id="pv-id" placeholder="deepseek"></label>
+        <label class="field"><span>${tf("显示名", "Name")}</span><input id="pv-name" placeholder="DeepSeek"></label>
+        <label class="field"><span>Base URL</span><input id="pv-base" placeholder="https://api.example.com/v1"></label>
+        <label class="field"><span>API Key</span><input id="pv-key" type="password" placeholder="${tf("留空则读取环境变量", "Leave blank to use env")}"></label>
+        <label class="field"><span>Key 环境变量名</span><input id="pv-env" placeholder="PROVIDER_API_KEY"></label>
+      </div>
+      <div class="toolbar"><button id="pv-save" class="primary">${tf("保存供应商", "Save provider")}</button><button data-act="provider-dialog-close">${tf("取消", "Cancel")}</button></div></div>
+    </dialog>`);
 }
 
 async function renderRules(): Promise<string> {
@@ -452,12 +508,12 @@ async function renderRules(): Promise<string> {
       <textarea id="prompt-text" rows="12"></textarea></label>
       <div class="toolbar"><button id="prompt-load">读取提示词</button><button id="prompt-save" class="primary">保存提示词</button><button id="prompt-reset" class="danger">恢复默认提示词</button></div>`)
     + groupCard("模型与接口", "models",
-        `<div class="toolbar"><button id="settings-save" class="primary">保存参数</button><button data-act="probe-model">测试模型连接</button></div>`)
+        `<div class="toolbar"><button id="settings-save" class="primary">保存参数</button><button data-act="probe-model">测试模型连接</button></div><div id="settings-probe" class="output" hidden></div>`)
     + groupCard("记忆（滚动窗口）", "memory", `
         <p class="muted">每轮都会带上最近若干条对话，这是记忆的底座。开启向量检索后，还会额外找出更早的相似对话。</p>
         <div class="toolbar"><button data-act="memprobe">测试向量模型</button><button data-act="memrebuild">重建历史索引</button></div>`)
     + groupCard("会话行为", "chat",
-        `<div class="toolbar"><button id="settings-save-2" class="primary">保存参数</button></div>`)
+        `<div class="toolbar"><button id="settings-save-2">保存参数</button></div>`)
     + passwordCard
     + card("运维", `<div id="ops-body" class="kv"><div><span>状态</span><b>点「加载运维信息」</b></div></div>
         <div class="toolbar"><button data-act="ops-load">加载运维信息</button><button data-act="logs-peek">查看最近日志</button>
@@ -465,7 +521,7 @@ async function renderRules(): Promise<string> {
           <button data-act="config-export">导出配置</button></div>
         <div class="toolbar"><button data-act="restart-web" class="danger">重启 Web 服务</button>
           <button data-act="restart-qq" class="danger">重启 QQ 服务</button></div>
-        <pre id="ops-log" hidden></pre><pre id="ops-extra" hidden></pre>`)
+        <pre id="ops-log" hidden></pre><div id="ops-extra" class="output" hidden></div>`)
     + card("待处理备忘", memoRows)
     + card("危险操作", `<div class="toolbar"><button class="danger" data-act="settings-reset-all">清除所有界面覆盖（回到环境变量）</button></div>`) + datalist;
 }
@@ -503,12 +559,19 @@ async function loadOverview(force = false): Promise<void> {
   ov = await cached("overview", () => req<any>("/api/overview"));
   if (!group && ov.groups?.[0]) {
     bot = ov.groups[0].bot_id || "default";
-    group = ov.groups[0].group_id;
+    group = ov.groups[0].session_id || ov.groups[0].group_id;
   }
 }
 
 let renderGen = 0;
 const viewCache = new Map<ViewName, { html: string; t: number }>();
+
+function lockCard(): string {
+  return card("需要编辑口令", `<p class="muted">这个控制台会读写机器人的人格、提示词和会话记录。输入服务器上配置的编辑口令后继续。</p>
+    <label class="field"><span>编辑口令</span><input id="unlock-pw" type="password" autocomplete="current-password" placeholder="NEWHUMAN_EDIT_PASSWORD"></label>
+    <div class="toolbar"><button id="unlock" class="primary">进入控制台</button></div>
+    <div id="unlock-msg" class="notice bad" hidden></div>`);
+}
 
 function skeleton(): string {
   return `<section class="card"><h2>加载中</h2>
@@ -541,6 +604,15 @@ async function render(force = false): Promise<void> {
   const gen = ++renderGen;
   nav();
   const host = $("view");
+  const se = document.scrollingElement || document.documentElement;
+  const keepY = se.scrollTop;
+  const keepBottom = view === "groups" && subpane === "transcript" && nearBottom();
+  if (!editPw()) {
+    host.innerHTML = lockCard();
+    applyI18n(document.body);
+    setLoading(false);
+    return;
+  }
 
   // 1) 立即绘制：有缓存就显示上次内容，否则显示骨架
   const cached = viewCache.get(view);
@@ -557,6 +629,8 @@ async function render(force = false): Promise<void> {
     if (gen !== renderGen || view !== target) return; // 已切走：只存缓存，不覆盖屏幕
     host.innerHTML = html;
     applyI18n(document.body);
+    if (keepBottom) scrollBottom();
+    else if (keepY > 0) se.scrollTop = Math.min(keepY, se.scrollHeight);
   } catch (err) {
     if (gen !== renderGen) return;
     if (!cached) {
@@ -570,13 +644,57 @@ async function render(force = false): Promise<void> {
   }
 }
 
-async function streamTurn(text: string): Promise<void> {
+function overviewNumber(key: string, value: string): void {
+  const el = document.querySelector(`[data-ov="${key}"]`);
+  if (el) el.textContent = value;
+}
+
+async function refreshOverviewLive(): Promise<void> {
+  if (view !== "run" || document.hidden || !ov || !editPw() || liveBusy) return;
+  liveBusy = true;
+  try {
+    const data = await req<any>("/api/overview");
+    ov = data;
+    cache.set("overview", { t: Date.now(), v: data });
+    const st = data.stats ?? {}, us = st.usage ?? {}, rt = data.runtime ?? {};
+    (rt as any)._clientAt = Date.now();
+    overviewNumber("input_tokens", num(us.input_tokens));
+    overviewNumber("output_tokens", num(us.output_tokens));
+    overviewNumber("in_count", num(st.in_count));
+    overviewNumber("out_count", num(st.out_count));
+    overviewNumber("starts", num(rt.starts));
+    overviewNumber("groups", tf(`${(data.groups ?? []).length} 个`, String((data.groups ?? []).length)));
+    overviewNumber("bots", tf(`${num(data.bots)} 个`, num(data.bots)));
+    overviewNumber("memos", num(data.memos));
+  } catch { /* 静默：保留上一屏 */ }
+  finally { liveBusy = false; }
+}
+
+async function refreshThreadLive(force = false): Promise<void> {
+  if (view !== "groups" || subpane !== "transcript" || !bot || !group || (sending && !force) || document.hidden || liveBusy) return;
+  liveBusy = true;
+  try {
+    const msgs = await req<any>(`/api/groups/${encodeURIComponent(bot)}/${encodeURIComponent(group)}/messages?limit=200`);
+    const box = document.getElementById("thread");
+    if (!box) return;
+    const html = threadHtml(msgs.records ?? []);
+    if (box.innerHTML === html) return;
+    const stick = nearBottom();
+    box.innerHTML = html;
+    if (stick) scrollBottom();
+  } catch { /* 静默：下一轮再试 */ }
+  finally { liveBusy = false; }
+}
+
+async function streamTurn(text: string, turnMode: "chat" | "edit"): Promise<boolean> {
   const out = $("turn-out");
-  out.textContent = "…";
-  const res = await fetch(`/api/groups/${encodeURIComponent(bot)}/${encodeURIComponent(group)}/chat`, {
+  out.hidden = false;
+  out.textContent = "";
+  const b = encodeURIComponent(bot), g = encodeURIComponent(group);
+  const res = await fetch(`/api/groups/${b}/${g}/chat`, {
     method: "POST",
     headers: authHeaders({ "Content-Type": "application/json" }),
-    body: JSON.stringify({ text, mode }),
+    body: JSON.stringify({ text, mode: turnMode }),
   });
   if (!res.ok || !res.body) {
     let msg = tf(`服务没有正常响应（HTTP ${res.status}）。`, `Service did not respond (HTTP ${res.status}).`);
@@ -584,18 +702,19 @@ async function streamTurn(text: string): Promise<void> {
       const body = JSON.parse(await res.text());
       const d = body?.detail ?? body;
       if (typeof d === "string") msg = d;
+      else if (body?.error?.message) msg = String(body.error.message);
     } catch { /* keep generic */ }
     if (res.status === 403) {
       const pw = window.prompt(tf("这一步需要编辑口令。请输入：", "This action needs the edit password:"));
-      if (pw) { rememberPw(pw); toast(tf("已记住口令，请再点一次发送。", "Password saved — press send again.")); }
+      if (pw) { rememberPw(pw); toast(tf("已记住口令，请再试一次。", "Password saved — try again.")); }
     }
     out.textContent = msg;
-    return;
+    return false;
   }
   const reader = res.body.getReader();
   const dec = new TextDecoder();
   let buf = "";
-  out.textContent = "";
+  let sawFinal = false;
   for (;;) {
     const { value, done } = await reader.read();
     if (done) break;
@@ -609,12 +728,14 @@ async function streamTurn(text: string): Promise<void> {
         const ev = JSON.parse(line.slice(6));
         if (ev.type === "delta") out.textContent += ev.text ?? "";
         else if (ev.type === "final") {
+          sawFinal = true;
           const tag = ev.decision ? `[${ev.decision}] ` : "";
           out.textContent += `\n\n${tag}${ev.final_text || ev.reason || ""}`;
         }
       } catch { /* partial line */ }
     }
   }
+  return sawFinal || out.textContent.trim().length > 0;
 }
 
 // ---------- 事件 ----------
@@ -635,6 +756,7 @@ function mountLangPicker(): void {
 }
 
 function prefetch(): void {
+  if (!editPw()) return; // 未登录时不后台预取，避免一进页面就弹口令
   const rest: ViewName[] = [];
   for (const [id] of VIEWS) if (id !== view) rest.push(id);
   let i = 0;
@@ -696,6 +818,7 @@ $("view").addEventListener("click", async (e) => {
 
   // 子标签切换
   if (t?.dataset.sub) {
+    subpane = (t.dataset.sub as typeof subpane) ?? "transcript";
     const host = $("view");
     host.querySelectorAll("[data-pane]").forEach((p) => {
       (p as HTMLElement).hidden = p.getAttribute("data-pane") !== t.dataset.sub;
@@ -712,7 +835,16 @@ $("view").addEventListener("click", async (e) => {
       b.classList.toggle("primary", (b as HTMLElement).dataset.mode === mode);
     });
     const ta = document.getElementById("turn-text") as HTMLTextAreaElement | null;
-    if (ta) ta.placeholder = mode === "edit" ? tf("描述想要的机器人人格", "Describe the persona you want") : tf("贴一句群友会说的话", "Paste a message a member might send");
+    if (ta) {
+      ta.placeholder = mode === "edit" ? tf("描述想要的机器人人格", "Describe the persona you want") : tf("贴一句群友会说的话", "Paste a message a member might send");
+      ta.focus();
+    }
+    const send = document.getElementById("turn-send");
+    if (send) send.textContent = mode === "edit" ? tf("写入人格", "Save persona") : tf("发送演练", "Run rehearsal");
+    const hint = document.getElementById("turn-hint");
+    if (hint) hint.textContent = mode === "edit" ? tf("写入人格，不发布", "Saves persona, does not publish") : tf("演练，不发布", "Rehearsal, does not publish");
+    const out = document.getElementById("turn-out");
+    if (out) out.textContent = "";
     return;
   }
 
@@ -722,8 +854,8 @@ $("view").addEventListener("click", async (e) => {
       const act = t.dataset.act;
       if (act === "refresh") { viewCache.delete(view); await render(true); return; }
       if (act === "jump-latest") {
-        const se = document.scrollingElement || document.documentElement;
-        se.scrollTop = se.scrollHeight;
+        const thread = document.getElementById("thread");
+        if (thread) thread.scrollIntoView({ block: order === "desc" ? "start" : "end" });
         return;
       }
       if (act === "toggle-order") {
@@ -736,13 +868,26 @@ $("view").addEventListener("click", async (e) => {
         t.textContent = order === "asc" ? tf("切换为倒序", "Newest first") : tf("切换为正序", "Oldest first");
         return;
       }
-      if (act === "probe") {
+      if (act === "probe-model") {
+        const box = document.getElementById("settings-probe");
+        if (box) { box.hidden = false; box.textContent = tf("正在探测模型…", "Probing model…"); }
         const r = await post<any>("/api/health/probe");
-        const box = $("run-probe"); box.hidden = false;
+        const msg = r.ok
+          ? tf(`模型可用 · ${r.model ?? ""} · 回复：${(r.reply ?? "").slice(0, 60)}`, `Model OK · ${r.model ?? ""} · reply: ${(r.reply ?? "").slice(0, 60)}`)
+          : tf(`模型没有响应：${r.error ?? "未知原因"}`, `Model did not respond: ${r.error ?? "unknown reason"}`);
+        if (box) box.innerHTML = `<div class="notice ${r.ok ? "ok" : "bad"}">${esc(msg)}</div>`;
+        else toast(msg, !r.ok);
+        return;
+      }
+      if (act === "probe") {
+        const box = $("run-probe");
+        box.hidden = false; box.textContent = tf("正在探测模型…", "Probing model…");
+        const r = await post<any>("/api/health/probe");
         box.textContent = r.ok ? tf(`模型可用 · ${r.model ?? ""} · 回复：${(r.reply ?? "").slice(0, 40)}`, `Model OK · ${r.model ?? ""} · reply: ${(r.reply ?? "").slice(0, 40)}`) : tf(`模型没有响应：${r.error ?? "未知原因"}。检查模型名和 API 地址后重试。`, `Model did not respond: ${r.error ?? "unknown reason"}. Check the model name and API base URL, then retry.`);
         return;
       }
       if (act === "health") {
+        $("run-health").innerHTML = `<div class="notice">检查中…</div>`;
         const r = await req<any>("/api/health");
         const LABEL: Record<string, string> = { model_configured: "模型配置", edit_password: "编辑口令", bots: "机器人接入", api_key: "API 密钥" };
         const checks = Object.entries(r.checks ?? {}).map(([k, v]) =>
@@ -776,9 +921,10 @@ $("view").addEventListener("click", async (e) => {
         return;
       }
       if (act === "diagnostics") {
-        const r = await req<any>("/api/diagnostics");
         const box = $("ops-extra"); box.hidden = false;
-        box.textContent = JSON.stringify(r, null, 2);
+        box.textContent = "正在体检…"; box.className = "output";
+        const r = await req<any>("/api/diagnostics");
+        box.innerHTML = diagnosticsHtml(r);
         return;
       }
       if (act === "audit") {
@@ -810,16 +956,49 @@ $("view").addEventListener("click", async (e) => {
         toast(tf("已标为已读", "Marked as read")); viewCache.delete(view); await render(true); return;
       }
       if (act === "models-refresh") {
-        const r = await post<any>("/api/models/refresh");
         const box = document.getElementById("provider-out");
-        if (box) { box.hidden = false; box.textContent = JSON.stringify(r.providers ?? r, null, 2); }
+        if (box) { box.hidden = false; box.innerHTML = `<div class="notice">正在刷新所有模型列表…</div>`; }
+        const r = await post<any>("/api/models/refresh");
+        if (box) box.innerHTML = refreshModelsHtml(r);
         toast(tf("模型列表已刷新", "Model lists refreshed"));
         return;
       }
       if (act === "pv-test") {
         const pid = t.dataset.id || "default";
+        const box = document.getElementById("provider-out");
+        if (box) { box.hidden = false; box.innerHTML = `<div class="notice">正在测试 ${esc(pid)}…</div>`; }
         const r = await post<any>("/api/providers/" + encodeURIComponent(pid) + "/probe");
-        toast(r.ok ? tf(`${pid} 可用 · ${r.model_count} 个模型`, `${pid} OK · ${r.model_count} models`) : tf(`不可用：${r.error}`, `Unavailable: ${r.error}`), !r.ok);
+        if (box) box.innerHTML = r.ok
+          ? `<div class="notice ok">${esc(pid)} 可用 · ${num(r.model_count ?? 0)} 个模型</div>`
+          : `<div class="notice bad">${esc(pid)} 不可用：${esc(r.error || "未知原因")}</div>`;
+        return;
+      }
+      if (act === "pv-del") {
+        const pid = t.dataset.id || "";
+        if (!pid || !window.confirm(tf("删除供应商 " + pid + "？", "Delete provider " + pid + "?"))) return;
+        await req(`/api/providers/${encodeURIComponent(pid)}`, { method: "DELETE" });
+        toast(tf("供应商已删除", "Provider deleted"));
+        viewCache.delete("providers"); await render(true); return;
+      }
+      if (act === "pv-models") {
+        const pid = t.dataset.id || "default";
+        const box = document.getElementById("provider-out");
+        if (box) { box.hidden = false; box.innerHTML = `<div class="notice">正在读取模型…</div>`; }
+        try {
+          const data = await req<{ models: any[] }>("/api/models?provider=" + encodeURIComponent(pid));
+          if (box) box.innerHTML = modelListHtml(data.models);
+        } catch (e) { if (box) box.innerHTML = `<div class="notice bad">${esc((e as Error).message)}</div>`; }
+        return;
+      }
+      if (act === "qq-cap") {
+        const box = document.getElementById("provider-out");
+        if (box) { box.hidden = false; box.innerHTML = `<div class="notice">读取中…</div>`; }
+        const d = await req<any>("/api/qq/capabilities");
+        if (box) box.innerHTML = kv([
+          ["协议", esc(d.protocol)],
+          ["群内 @ 消息", d.group_at_messages ? "支持" : "不支持"],
+          ["普通群消息", d.all_group_messages ? "支持" : "不支持"],
+        ]) + `<div class="notice" style="margin-top:8px">${esc(d.note)}</div>`;
         return;
       }
       if (act === "unblock") {
@@ -845,11 +1024,13 @@ $("view").addEventListener("click", async (e) => {
         toast(r.ok ? tf("已删除机器人", "Bot deleted") : tf("删除失败", "Delete failed"), !r.ok);
         viewCache.delete("bots"); await render(true); return;
       }
+      if (act === "provider-dialog-close") { (document.getElementById("provider-dialog") as HTMLDialogElement | null)?.close(); return; }
       if (act === "dialog-close") { (document.getElementById("app-dialog") as HTMLDialogElement | null)?.close(); return; }
       if (act === "bot-cancel") { (document.getElementById("app-dialog") as HTMLDialogElement | null)?.close(); return; }
       if (act === "bot-test") {
+        const box = $("bot-out");
+        box.hidden = false; box.textContent = tf("正在测试连接…", "Testing connection…");
         const r = await post<any>(`/api/bots/${encodeURIComponent(t.dataset.id || "")}/test`);
-        const box = $("bot-out"); box.hidden = false;
         box.textContent = r.ok ? tf(`凭据有效 · Token 有效期 ${r.expires_in ?? "?"} 秒`, `Credentials OK · token valid for ${r.expires_in ?? "?"}s`) : tf(`凭据没通过：${r.message || r.error || "未知原因"}。检查 App ID 和 Secret，并确认服务器能访问 QQ 开放平台。`, `Credentials rejected: ${r.message || r.error || "unknown reason"}. Check App ID and Secret, and that the server can reach the QQ open platform.`);
         return;
       }
@@ -888,12 +1069,15 @@ $("view").addEventListener("click", async (e) => {
         return;
       }
       if (act === "ops-load") {
+        const box = document.getElementById("ops-body");
+        if (box) box.innerHTML = `<div><span>状态</span><b>加载中…</b></div>`;
+        const extra = document.getElementById("ops-extra");
+        if (extra) { extra.hidden = true; extra.textContent = ""; }
         const [v, h, c] = await Promise.all([
           req<any>("/api/ops"), req<any>("/api/health"), req<any>("/api/crashes").catch(() => null),
         ]);
         const crash = c ? Object.entries(c).map(([u, s]: any) => `${u}: 崩溃 ${s.crashes} / 启动 ${s.starts}`).join("<br>") : "—";
         const checks = Object.entries(h.checks ?? {}).map(([k, ok]) => `${k}: ${ok ? "通过" : "未通过"}`).join("<br>");
-        const box = document.getElementById("ops-body");
         if (box) box.innerHTML = [
           `<div><span>版本</span><b>${esc(v.display)}</b></div>`,
           `<div><span>许可</span><b>${esc(v.license)}</b></div>`,
@@ -903,9 +1087,10 @@ $("view").addEventListener("click", async (e) => {
         return;
       }
       if (act === "logs-peek") {
-        const r = await req<any>("/api/logs?unit=newhuman-web&lines=40&level=all");
         const pre = document.getElementById("ops-log");
-        if (pre) { pre.hidden = false; pre.textContent = (r.lines ?? []).join("\n") || "（没有日志）"; }
+        if (pre) { pre.hidden = false; pre.textContent = "读取中…"; }
+        const r = await req<any>("/api/logs?unit=newhuman-web&lines=40&level=all");
+        if (pre) pre.textContent = (r.lines ?? []).join("\n") || "（没有日志）";
         return;
       }
       if (act === "memprobe") {
@@ -921,11 +1106,59 @@ $("view").addEventListener("click", async (e) => {
 
     // ---- 按 id 的按钮 ----
     const id = el.id;
+    if (id === "unlock") {
+      const input = document.getElementById("unlock-pw") as HTMLInputElement | null;
+      const msg = document.getElementById("unlock-msg");
+      const pw = input?.value.trim() ?? "";
+      if (!pw) { if (msg) { msg.hidden = false; msg.textContent = "请输入口令。"; } return; }
+      rememberPw(pw);
+      try {
+        await req("/api/health");
+        toast(tf("已进入控制台", "Console unlocked"));
+        viewCache.clear();
+        await render(true);
+      } catch (e) {
+        rememberPw("");
+        if (msg) { msg.hidden = false; msg.textContent = (e as Error).message; }
+      }
+      return;
+    }
+    if (id === "pv-new") {
+      (document.getElementById("provider-dialog") as HTMLDialogElement | null)?.showModal();
+      return;
+    }
     if (id === "turn-send") {
+      if (sending) return;
       const ta = document.getElementById("turn-text") as HTMLTextAreaElement | null;
+      const btn = document.getElementById("turn-send") as HTMLButtonElement | null;
       const text = ta?.value.trim();
       if (!text) { toast(tf("先写一句要发送的内容", "Type a message first"), true); return; }
-      await streamTurn(text); return;
+      const turnMode = mode;
+      sending = true;
+      if (ta) ta.value = "";
+      const out = document.getElementById("turn-out");
+      if (out) { out.hidden = false; out.textContent = ""; }
+      const label = btn?.textContent ?? "";
+      if (btn) { btn.disabled = true; btn.textContent = tf("处理中…", "Working…"); }
+      try {
+        const ok = await streamTurn(text, turnMode);
+        if (!ok) {
+          if (ta) ta.value = text;
+        } else if (turnMode === "edit") {
+          viewCache.delete("groups");
+          await render(true);
+        } else {
+          await refreshThreadLive(true);
+        }
+      } catch (err) {
+        if (ta) ta.value = text;
+        toast((err as Error).message, true);
+      } finally {
+        sending = false;
+        const again = document.getElementById("turn-send") as HTMLButtonElement | null;
+        if (again) { again.disabled = false; again.textContent = label || (turnMode === "edit" ? "写入人格" : "发送演练"); }
+      }
+      return;
     }
     if (id === "prompt-load") {
       const name = ($("prompt-name") as HTMLSelectElement).value;
@@ -942,7 +1175,7 @@ $("view").addEventListener("click", async (e) => {
         api_key: ($("pv-key") as HTMLInputElement).value.trim(),
         api_key_env: ($("pv-env") as HTMLInputElement).value.trim(),
       };
-      try { await post("/api/providers", body); toast(tf("供应商已保存", "Provider saved")); viewCache.clear(); await render(true); }
+      try { await post("/api/providers", body); toast(tf("供应商已保存", "Provider saved")); (document.getElementById("provider-dialog") as HTMLDialogElement | null)?.close(); viewCache.clear(); await render(true); }
       catch (e) { toast((e as Error).message, true); }
       return;
     }
@@ -1003,6 +1236,9 @@ $("view").addEventListener("click", async (e) => {
       toast(tf("已恢复默认提示词", "Reset to default prompt")); return;
     }
     if (id === "settings-save" || id === "settings-save-2") {
+      const saveBtns = document.querySelectorAll<HTMLButtonElement>("#settings-save, #settings-save-2");
+      const oldLabels = Array.from(saveBtns).map((b) => b.textContent ?? "");
+      saveBtns.forEach((b) => { b.disabled = true; b.textContent = tf("保存中…", "Saving…"); });
       const payload: Record<string, unknown> = {};
       document.querySelectorAll<HTMLInputElement | HTMLSelectElement>("[data-key]").forEach((el) => {
         const raw = el.value.trim();
@@ -1016,6 +1252,7 @@ $("view").addEventListener("click", async (e) => {
       toast(r.restart_required && r.restart_required.length
         ? tf("已保存。以下参数要重启服务才生效：systemctl restart newhuman-web", "Saved. These apply after a restart: systemctl restart newhuman-web")
         : tf("参数已保存", "Settings saved"));
+      saveBtns.forEach((b, i) => { b.disabled = false; b.textContent = oldLabels[i] || "保存参数"; });
       viewCache.delete("rules"); await render(true); return;
     }
     if (id === "bot-add") {
@@ -1034,18 +1271,48 @@ $("view").addEventListener("click", async (e) => {
   }
 });
 
+$("view").addEventListener("keydown", (e) => {
+  const el = e.target as HTMLElement;
+  if (el.id === "unlock-pw" && e.key === "Enter") {
+    e.preventDefault();
+    (document.getElementById("unlock") as HTMLButtonElement | null)?.click();
+    return;
+  }
+  if (el.id === "turn-text" && e.key === "Enter" && (e.ctrlKey || e.metaKey)) {
+    e.preventDefault();
+    (document.getElementById("turn-send") as HTMLButtonElement | null)?.click();
+  }
+});
+
 // ---------- 启动 ----------
+
+window.addEventListener("hashchange", () => {
+  const m = /^#\/([a-z]+)/.exec(location.hash);
+  const valid: ViewName[] = ["run", "groups", "bots", "providers", "rules", "docs"];
+  if (m && valid.includes(m[1] as ViewName) && m[1] !== view) {
+    view = m[1] as ViewName;
+    void render();
+  }
+});
 
 mountLangPicker();
 // 深链接：刷新 / 收藏 / 分享后停留在同一页
 (function restoreViewFromHash() {
   const m = /^#\/([a-z]+)/.exec(location.hash);
-  const valid = ["run", "groups", "bots", "rules", "docs"];
+  const valid = ["run", "groups", "bots", "providers", "rules", "docs"];
   if (m && valid.includes(m[1] ?? "")) view = m[1] as ViewName;
 })();
 void render();
 window.addEventListener("load", () => setTimeout(prefetch, 800));
 // Keep runtime counters live without hitting the server.
+window.setInterval(() => {
+  if (view !== "groups" || document.hidden) return;
+  void refreshThreadLive();
+}, 6000);
+window.setInterval(() => {
+  if (view !== "run" || document.hidden) return;
+  void refreshOverviewLive();
+}, 10000);
 window.setInterval(() => {
   if (view !== "run") return;
   const rt = ov?.runtime;

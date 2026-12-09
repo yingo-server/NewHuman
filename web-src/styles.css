@@ -129,15 +129,18 @@ h3 { font-size: 13px; margin: 0 0 6px; color: var(--muted); font-weight: 600; }
   .seg button { flex: 1 1 0; min-height: 44px; }
   .toolbar { gap: 6px; }
   .toolbar > button, .toolbar > select, .toolbar > a {
-    flex: 1 1 calc(50% - 3px); min-width: 0; min-height: 44px;
+    flex: 1 1 auto; min-width: 0; min-height: 44px;
   }
+  .lang-select { position: absolute; top: 8px; right: 12px; width: auto; margin: 0; }
   h2 { font-size: 16px; }
   nav button, .lang-select { min-height: 40px; }
 }
 
 @media (max-width: 420px) {
+  .stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 360px) {
   .stats { grid-template-columns: 1fr; }
-  .toolbar > button, .toolbar > select, .toolbar > a { flex: 1 1 100%; }
 }
 
 
@@ -158,3 +161,14 @@ button.link:hover { background: transparent; }
 .dialog-body { flex: 1 1 auto; overflow: auto; }
 .dialog-close { border: 0; background: transparent; font-size: 18px; line-height: 1;
                 width: 44px; height: 44px; margin: -8px -10px -8px 0; color: var(--muted); }
+
+/* 输出区域：按钮重复点击时覆盖，不叠加旧内容 */
+.output { margin: 12px 0 0; padding: 10px; background: #f8fafc; border: 1px solid var(--line); border-radius: 6px; min-height: 0; }
+.output:empty { display: none; }
+.output .row:first-child { border-top: 0; }
+.output .row { padding: 7px 0; }
+.cap { display: inline-block; font-size: 11px; padding: 1px 6px; border-radius: 999px; background: #eef2f6; color: #4a5560; margin-right: 4px; }
+.loading-block { color: var(--muted); }
+.turn-out:empty { display: none; }
+#ops-extra { max-height: 320px; overflow: auto; }
+#provider-out { max-height: 320px; overflow: auto; }
