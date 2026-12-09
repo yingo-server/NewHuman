@@ -1,0 +1,21 @@
+:root {
+  --bg: #010402;
+  --bg-soft: #020906;
+  --panel: #030b07;
+  --panel-2: #04130c;
+  --text: #a8ffc4;
+  --text-bright: #e2ffeb;
+  --muted: #4e946a;
+  --dim: #255d3d;
+  --line: #0d3a23;
+  --line-2: #1c6b3f;
+  --primary: #39ff88;
+  --primary-ink: #00220f;
+  --danger: #ff5f6d;
+  --ok: #42ff9a;
+  --warn: #ffd166;
+  --radius: 2px;
+  --font: ui-monospace, "SFMono-Regular", "Cascadia Code", "JetBrains Mono", "IBM Plex Mono", "Fira Code", Menlo, Consolas, monospace;
+  --glow: 0 0 8px rgba(57, 255, 136, .22);
+  --sidebar: 232px;
+}

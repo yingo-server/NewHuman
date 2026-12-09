@@ -1,5 +1,24 @@
 # Changelog
 
+## v0.7.0 — 2026-12-09
+
+前端整体重构与终端荧光主题。
+
+### 架构
+
+- `src/main.ts` 只保留应用控制器：路由、渲染调度、实时刷新、启动。
+- 新增 `core/`：`api`、`state`、`dom`、`sound`、`live`。
+- 新增 `views/`：overview、chats、bots、providers、settings、guide、lock。
+- 新增 `actions/`：统一委托动作层，页面渲染不再混入事件处理。
+- 新增 `ui/outputs.ts`：模型列表、刷新结果、诊断等输出组件。
+- 新增 `styles/`：tokens、base、layout、components、terminal，由 esbuild 打包。
+
+### 终端主题
+
+- 黑底荧光绿、CRT 扫描线、暗角、边框角标、等宽字体。
+- 桌面端为左侧栏布局；≤860px 切换为顶部粘性导航，双布局系统。
+- 新增 WebAudio 合成音效：点击、发送、成功、错误、开关；右上角 `SND:ON/OFF` 可关闭。
+- 设置来源徽标、提示词、消息、表格、弹窗全部改为终端视觉。
 ## v0.6.5 — 2026-12-09
 
 WebUI 布局精修。

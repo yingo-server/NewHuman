@@ -1,0 +1,6 @@
+/* CSS entry: order matters. Build with esbuild; do not link the partials directly. */
+@import "./tokens.css";
+@import "./base.css";
+@import "./layout.css";
+@import "./components.css";
+@import "./terminal.css";

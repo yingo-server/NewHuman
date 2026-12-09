@@ -19,6 +19,12 @@ await build({
   logLevel: "info",
 });
 
-await copyFile(join(here, "styles.css"), join(out, "styles.css"));
+await build({
+  entryPoints: [join(here, "styles", "index.css")],
+  bundle: true,
+  minify: true,
+  outfile: join(out, "styles.css"),
+  logLevel: "info",
+});
 await copyFile(join(here, "index.html"), join(out, "index.html"));
 console.log("web build -> dist/");

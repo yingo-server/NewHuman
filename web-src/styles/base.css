@@ -1,0 +1,147 @@
+* { box-sizing: border-box; }
+html { min-height: 100%; background: var(--bg); }
+body {
+  margin: 0;
+  min-height: 100vh;
+  color: var(--text);
+  background:
+    radial-gradient(1000px 620px at 60% -10%, rgba(20, 90, 48, .18), transparent 70%),
+    radial-gradient(700px 500px at 100% 100%, rgba(10, 60, 32, .12), transparent 70%),
+    var(--bg);
+  font: 14px/1.6 var(--font);
+  letter-spacing: .01em;
+  text-shadow: 0 0 6px rgba(57, 255, 136, .08);
+  -webkit-font-smoothing: antialiased;
+}
+
+/* CRT scanlines + vignette, purely decorative */
+body::before,
+body::after {
+  content: "";
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 90;
+}
+body::before {
+  background: repeating-linear-gradient(0deg, rgba(0, 0, 0, .22) 0 1px, transparent 1px 3px);
+  mix-blend-mode: multiply;
+  opacity: .55;
+}
+body::after {
+  background: radial-gradient(ellipse at center, transparent 55%, rgba(0, 0, 0, .45) 100%);
+}
+
+::selection { background: var(--primary); color: var(--primary-ink); }
+::-webkit-scrollbar { width: 8px; height: 8px; }
+::-webkit-scrollbar-track { background: #010704; }
+::-webkit-scrollbar-thumb { background: var(--line-2); border-radius: 0; }
+::-webkit-scrollbar-thumb:hover { background: var(--primary); }
+
+header {
+  position: fixed;
+  inset: 0 auto 0 0;
+  width: var(--sidebar);
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  padding: 18px 14px;
+  background: linear-gradient(180deg, #020b06, #010503);
+  border-right: 1px solid var(--line);
+  z-index: 40;
+}
+.brand { display: grid; gap: 2px; padding: 2px 4px 12px; border-bottom: 1px dashed var(--line); }
+.brand b {
+  color: var(--text-bright);
+  font-size: 17px;
+  letter-spacing: .16em;
+  text-transform: uppercase;
+}
+.brand small { color: var(--dim); font-size: 10px; letter-spacing: .14em; }
+.cursor {
+  display: inline-block;
+  width: .55em;
+  margin-left: 2px;
+  color: var(--primary);
+  animation: blink 1.1s steps(1) infinite;
+}
+header nav { display: flex; flex-direction: column; gap: 2px; }
+header nav button {
+  justify-content: flex-start;
+  border: 0;
+  border-left: 2px solid transparent;
+  background: transparent;
+  color: var(--muted);
+  text-align: left;
+  padding: 8px 10px;
+  letter-spacing: .08em;
+}
+header nav button::before { content: "./"; color: var(--dim); margin-right: 2px; }
+header nav button:hover { color: var(--text); background: rgba(57, 255, 136, .04); }
+header nav button.on {
+  color: var(--primary);
+  border-left-color: var(--primary);
+  background: linear-gradient(90deg, rgba(57, 255, 136, .12), transparent);
+  text-shadow: var(--glow);
+}
+.header-tools {
+  margin-top: auto;
+  display: grid;
+  gap: 8px;
+  padding-top: 12px;
+  border-top: 1px dashed var(--line);
+}
+.header-tools select,
+.header-tools button { width: 100%; min-height: 34px; font-size: 12px; }
+
+main {
+  margin-left: var(--sidebar);
+  padding: 22px 26px 60px;
+  max-width: calc(1180px + var(--sidebar));
+  min-height: 100vh;
+}
+#view { max-width: 1180px; margin: 0 auto; }
+
+@media (max-width: 860px) {
+  header {
+    position: sticky;
+    inset: auto;
+    width: auto;
+    display: grid;
+    grid-template-columns: 1fr auto;
+    gap: 4px 10px;
+    padding: 8px 12px;
+    border-right: 0;
+    border-bottom: 1px solid var(--line);
+    background: rgba(1, 8, 4, .96);
+    backdrop-filter: blur(8px);
+  }
+  .brand { border: 0; padding: 0; }
+  .brand b { font-size: 14px; }
+  .brand small { display: none; }
+  .header-tools {
+    grid-row: 1;
+    grid-column: 2;
+    justify-self: end;
+    margin: 0;
+    padding: 0;
+    border: 0;
+    display: flex;
+    gap: 6px;
+    align-items: center;
+  }
+  .header-tools select,
+  .header-tools button { width: auto; min-height: 30px; padding: 2px 8px; }
+  header nav {
+    grid-column: 1 / -1;
+    flex-direction: row;
+    gap: 2px;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+  header nav::-webkit-scrollbar { display: none; }
+  header nav button { border-left: 0; border-bottom: 2px solid transparent; padding: 5px 5px; white-space: nowrap; font-size: 11px; letter-spacing: .02em; }
+  header nav button::before { content: ""; margin: 0; }
+  header nav button.on { border-left-color: transparent; border-bottom-color: var(--primary); }
+  main { margin-left: 0; padding: 14px 12px 48px; max-width: none; }
+}

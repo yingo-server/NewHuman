@@ -1,0 +1,102 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Copyright (c) 2026 NewHuman
+
+import { t, type MsgKey } from "../i18n";
+import { req } from "../core/api";
+import { state } from "../core/state";
+import { card, esc } from "../core/dom";
+
+export async function renderSettings(): Promise<string> {
+  const [settings, memos, modelData, initialPrompt] = await Promise.all([
+    req<any>("/api/settings"),
+    req<any>("/api/memos").catch(() => ({ memos: [] })),
+    req<any>("/api/models?provider=all").catch(() => ({ providers: [] })),
+    req<any>("/api/prompts/main").catch(() => ({ text: "" })),
+  ]);
+  state.loadedPrompt = "main";
+  const modelIds: string[] = [];
+  for (const pv of (modelData.providers ?? [])) {
+    for (const m of (pv.models ?? [])) {
+      if (m.id && !modelIds.includes(m.id)) modelIds.push(m.id);
+    }
+  }
+  const datalist = `<datalist id="model-options">${modelIds.map((m) => `<option value="${esc(m)}"></option>`).join("")}</datalist>`;
+  const memoRows = (memos.memos ?? []).map((m: any) =>
+    `<div class="row"><div class="row-main">
+      <div class="row-name" data-raw>${esc(m.reason || m.category || m.memo_id)}</div>
+      <div class="row-meta mono" data-raw>${esc(m.group_id)} · ${esc(m.suggested || "")}</div>
+    </div>
+    <button data-act="memo-approve" data-memo="${esc(m.memo_id || m.id)}" data-bot="${esc(m.bot_id || "default")}" data-group="${esc(m.group_id)}" data-suggested="${esc(m.suggested || "")}">${t("settings.memo_approve")}</button>
+    <button data-act="memo-reject" data-memo="${esc(m.memo_id || m.id)}" data-bot="${esc(m.bot_id || "default")}" data-group="${esc(m.group_id)}">${t("settings.memo_reject")}</button>
+    <button data-act="memo-read" data-memo="${esc(m.memo_id || m.id)}" data-bot="${esc(m.bot_id || "default")}" data-group="${esc(m.group_id)}">${t("settings.memo_read")}</button>
+    </div>`).join("") || `<div class="notice">${t("settings.no_memos")}</div>`;
+
+  const fields: any[] = settings.fields ?? [];
+  const byGroup = (g: string) => fields.filter((x) => x.group === g);
+
+  const SOURCE: Record<string, string> = {
+    override: t("settings.source_override"),
+    env: t("settings.source_env"),
+    default: t("settings.source_default"),
+  };
+
+  const fieldRow = (x: any): string => {
+    const badge = `<span class="src src-${x.source}">${SOURCE[x.source] ?? x.source}</span>`;
+    const restart = x.restart ? `<span class="src src-restart">${t("settings.restart_badge")}</span>` : "";
+    const unitText = x.unit_key ? t(x.unit_key as MsgKey) : x.unit;
+    const unit = unitText ? `<span class="unit">${esc(unitText)}</span>` : "";
+    const reset = x.source === "override"
+      ? `<button class="link" data-act="field-reset" data-key="${esc(x.key)}">${t("settings.reset_default")}</button>` : "";
+    const input = x.type === "select"
+      ? `<select data-key="${esc(x.key)}">${(x.options ?? []).map((o: any) => {
+          const val = typeof o === "string" ? o : o.value;
+          const label = typeof o === "string" ? o : (o.label ?? o.value);
+          return `<option value="${esc(val)}"${String(val) === String(x.value) ? " selected" : ""}>${esc(label)}</option>`;
+        }).join("")}</select>`
+      : `<input data-key="${esc(x.key)}" value="${esc(x.value ?? "")}" type="${x.secret ? "password" : "text"}">`;
+    const label = x.label_key ? t(x.label_key as MsgKey) : (x.label ?? x.key);
+    const help = x.help_key ? t(x.help_key as MsgKey) : x.help;
+    return `<label class="field"><span>${esc(label)} ${badge} ${restart}</span>
+      <div class="with-unit">${input}${unit}</div>
+      ${help ? `<small>${esc(help)}</small>` : ""}${reset}</label>`;
+  };
+
+  const groupCard = (title: string, g: string, extra = ""): string => {
+    const rows = byGroup(g);
+    if (!rows.length && !extra) return "";
+    return card(title, `<div class="form-grid">${rows.map(fieldRow).join("")}</div>${extra}`);
+  };
+
+  const passwordCard = card(t("settings.security"), `
+    <div class="kv">
+      <div><span>${t("lock.password")}</span><b>${settings.has_password ? t("settings.pw_set") : t("settings.pw_unset")}</b></div>
+      <div><span>API Key</span><b>${settings.has_api_key ? t("settings.key_set") : t("settings.key_unset")}</b></div>
+    </div>
+    ${settings.has_password ? "" : `<div class="notice warn" style="margin-top:10px">${t("settings.no_pw_warning")}</div>`}`);
+
+  return card(t("settings.prompts"), `
+      <label class="field"><span>${t("settings.choose_prompt")}</span><select id="prompt-name">
+        <option value="main">${t("settings.prompt_main")}</option><option value="post">${t("settings.prompt_post")}</option><option value="edit">${t("settings.prompt_edit")}</option>
+      </select></label>
+      <p class="muted">${t("settings.prompt_help")}</p>
+      <label class="field"><span>${t("settings.prompt_content")}</span>
+      <textarea id="prompt-text" rows="10">${esc(initialPrompt.text ?? "")}</textarea></label>
+      <div class="toolbar"><button id="prompt-load">${t("settings.load_prompt")}</button><button id="prompt-save" class="primary">${t("settings.save_prompt")}</button><button id="prompt-reset" class="danger">${t("settings.reset_prompt")}</button></div>`)
+    + groupCard(t("settings.models_api"), "models",
+        `<div class="toolbar"><button id="settings-save" class="primary">${t("settings.save_params")}</button><button data-act="probe-model">${t("settings.test_model")}</button></div><div id="settings-probe" class="output" hidden></div>`)
+    + groupCard(t("settings.memory"), "memory", `
+        <p class="muted">${t("settings.memory_help")}</p>
+        <div class="toolbar"><button data-act="memprobe">${t("settings.test_embedding")}</button><button data-act="memrebuild">${t("settings.rebuild_index")}</button></div>`)
+    + groupCard(t("settings.chat_behavior"), "chat",
+        `<div class="toolbar"><button id="settings-save-2">${t("settings.save_params")}</button></div>`)
+    + passwordCard
+    + card(t("settings.ops"), `<div id="ops-body" class="kv"><div><span>${t("settings.status")}</span><b>${t("settings.ops_click")}</b></div></div>
+        <div class="toolbar"><button data-act="ops-load">${t("settings.load_ops")}</button><button data-act="logs-peek">${t("settings.logs")}</button>
+          <button data-act="diagnostics">${t("settings.diagnostics")}</button><button data-act="audit">${t("settings.audit")}</button>
+          <button data-act="config-export">${t("settings.export")}</button></div>
+        <div class="toolbar"><button data-act="restart-web" class="danger">${t("settings.restart_web")}</button>
+          <button data-act="restart-qq" class="danger">${t("settings.restart_qq")}</button></div>
+        <pre id="ops-log" hidden></pre><div id="ops-extra" class="output" hidden></div>`)
+    + card(t("settings.pending_memos"), memoRows)
+    + card(t("settings.danger"), `<div class="toolbar"><button class="danger" data-act="settings-reset-all">${t("settings.clear_overrides")}</button></div>`) + datalist;
+}
