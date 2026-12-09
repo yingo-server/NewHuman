@@ -267,3 +267,18 @@ src/newhuman/
 - 路由模块只从 `web.state` 取共享对象，不 import `web_server`。
 - `web_server.py` 不再新增业务函数；新端点一律进 `web/routes/`。
 - 所有写路由由鉴权中间件统一保护，路由自身不重复判断口令。
+
+## WebUI 国际化（v0.6.4 起）
+
+```
+web-src/src/i18n.ts            语言状态、t(key, vars)、applyI18n
+web-src/src/locales/zh.ts      中文语义词典
+web-src/src/locales/en.ts      英文语义词典（键必须与 zh.ts 完全一致）
+```
+
+约束：
+
+- 组件只使用 `t("section.key")`，不得把中文原文当字典键，也不得在模板里写 `tf("中文","English")`。
+- 动态句使用占位符，例如 `t("providers.test_ok", { id, n })`。
+- 后端可返回 `label_key` / `help_key` / `name_key`，由前端翻译。
+- 新增文案必须同时补 `zh.ts` 和 `en.ts`，TypeScript 会在编译期检查键一致性。

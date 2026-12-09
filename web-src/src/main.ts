@@ -5,14 +5,12 @@
 // Minimal WebUI. One file, no framework.
 // Every panel reads a real endpoint and renders it as readable rows, never raw JSON.
 
-import { applyI18n, lang, langPref, setLangPref, tf } from "./i18n";
+import { applyI18n, lang, langPref, setLangPref, t, type MsgKey } from "./i18n";
 
 type Json = Record<string, any>;
 type ViewName = "run" | "groups" | "bots" | "providers" | "rules" | "docs";
 
-const VIEWS: Array<[ViewName, string]> = [
-  ["run", "概览"], ["groups", "会话"], ["bots", "机器人"], ["providers", "供应商"], ["rules", "设置"], ["docs", "说明"],
-];
+const VIEWS: ViewName[] = ["run", "groups", "bots", "providers", "rules", "docs"];
 
 let view: ViewName = "run";
 let bot = "default";
@@ -41,11 +39,10 @@ const esc = (v: unknown): string =>
 const num = (n: unknown): string => Number(n ?? 0).toLocaleString(lang() === "en" ? "en-US" : "zh-CN");
 const sec = (s: unknown): string => {
   const v = Math.floor(Number(s ?? 0));
-  const en = lang() === "en";
-  if (v < 60) return en ? `${v}s` : `${v} 秒`;
-  if (v < 3600) return en ? `${Math.floor(v / 60)}m ${v % 60}s` : `${Math.floor(v / 60)} 分 ${v % 60} 秒`;
-  if (v < 86400) return en ? `${Math.floor(v / 3600)}h ${Math.floor((v % 3600) / 60)}m` : `${Math.floor(v / 3600)} 小时 ${Math.floor((v % 3600) / 60)} 分`;
-  return en ? `${Math.floor(v / 86400)}d ${Math.floor((v % 86400) / 3600)}h` : `${Math.floor(v / 86400)} 天 ${Math.floor((v % 86400) / 3600)} 小时`;
+  if (v < 60) return t("time.seconds", { n: v });
+  if (v < 3600) return t("time.minutes", { m: Math.floor(v / 60), s: v % 60 });
+  if (v < 86400) return t("time.hours", { h: Math.floor(v / 3600), m: Math.floor((v % 3600) / 60) });
+  return t("time.days", { d: Math.floor(v / 86400), h: Math.floor((v % 86400) / 3600) });
 };
 const clock = (ts: number): string => ts ? new Date(ts * 1000).toLocaleString(lang() === "en" ? "en-GB" : "zh-CN", { hour12: false }) : "—";
 
@@ -64,7 +61,7 @@ let pwInflight: Promise<string> | null = null;
 function askPasswordOnce(): Promise<string> {
   if (pwInflight) return pwInflight;
   pwInflight = new Promise<string>((resolve) => {
-    const pw = window.prompt(tf("这一步需要编辑口令。请输入：", "This action needs the edit password:"));
+    const pw = window.prompt(t("error.need_password"));
     if (pw) rememberPw(pw);
     resolve(pw ?? "");
     pwInflight = null;
@@ -84,13 +81,20 @@ async function req<T = Json>(path: string, init?: RequestInit): Promise<T> {
   }
   const text = await res.text();
   if (!res.ok) {
-    let msg = `服务没有正常响应（HTTP ${res.status}）。稍后重试；还不行就看 newhuman-web 的日志。`;
+    let msg = t("error.http", { status: res.status });
     try {
       const body = JSON.parse(text);
-      const detail = body?.detail ?? body;
-      if (typeof detail === "string") msg = detail;
-      else if (detail?.errors) msg = Object.values(detail.errors).join("；");
-      else if (detail?.detail) msg = String(detail.detail);
+      const code = body?.error?.code as string | undefined;
+      const codeKey = code === "forbidden" || code === "unauthorized" ? "error.forbidden"
+        : code === "too_many_requests" ? "error.too_many"
+        : code === "not_found" ? "error.not_found" : null;
+      if (codeKey) msg = t(codeKey);
+      else {
+        const detail = body?.detail ?? body;
+        if (typeof detail === "string") msg = detail;
+        else if (detail?.errors) msg = Object.values(detail.errors).join("；");
+        else if (detail?.detail) msg = String(detail.detail);
+      }
     } catch { /* keep generic message */ }
     throw new Error(msg);
   }
@@ -118,6 +122,13 @@ function toast(msg: string, bad = false): void {
 const card = (title: string, body: string): string =>
   `<section class="card"><h2>${esc(title)}</h2>${body}</section>`;
 
+function promptLabel(name: string): string {
+  if (name === "main") return t("settings.prompt_main");
+  if (name === "post") return t("settings.prompt_post");
+  if (name === "edit") return t("settings.prompt_edit");
+  return name;
+}
+
 const kv = (rows: Array<[string, string]>): string =>
   `<div class="kv">${rows.map(([k, v]) =>
     `<div><span>${esc(k)}</span><b>${v}</b></div>`).join("")}</div>`;
@@ -144,7 +155,7 @@ function modelListHtml(models: any[]): string {
   return (models ?? []).map((m: any) =>
     `<div class="row"><div class="row-main"><div class="row-name mono" data-raw>${esc(m.id)}</div>
       <div class="row-meta">${capTags(m.capabilities) || "—"}</div></div></div>`).join("")
-    || `<div class="notice">没有模型。</div>`;
+    || `<div class="notice">${t("providers.no_models")}</div>`;
 }
 
 function refreshModelsHtml(data: any): string {
@@ -152,11 +163,11 @@ function refreshModelsHtml(data: any): string {
   const rows = Object.entries(providers).map(([pid, v]: [string, any]) => {
     if (v?.error) return `<div class="row"><div class="row-main"><b>${esc(pid)}</b><div class="row-meta bad">${esc(v.error)}</div></div></div>`;
     return `<div class="row"><div class="row-main"><b>${esc(pid)}</b>
-      <div class="row-meta">${num(v?.model_count ?? 0)} 个模型</div>
+      <div class="row-meta">${t("providers.model_count", { n: num(v?.model_count ?? 0) })}</div>
       <div class="row-meta mono" data-raw>${esc((v?.models ?? []).slice(0, 12).join(" · "))}${(v?.models ?? []).length > 12 ? " …" : ""}</div>
     </div></div>`;
   }).join("");
-  return rows || `<div class="notice">没有返回供应商。</div>`;
+  return rows || `<div class="notice">${t("providers.no_returned")}</div>`;
 }
 
 function diagnosticsHtml(r: any): string {
@@ -177,57 +188,57 @@ function renderRun(data: any): string {
   const healthRows = Object.keys(healthy).length
     ? Object.entries(healthy).map(([k, v]) =>
         `<div class="kv-row"><span class="${v ? "ok" : "bad"}">${v ? "✓" : "✗"}</span>${esc(k)}</div>`).join("")
-    : `<div class="notice">还没有运行过检查</div>`;
+    : `<div class="notice">${t("run.health_none")}</div>`;
 
-  return card("运行状态", `
+  return card(t("run.title"), `
     <div class="stats">
-      <div class="stat">今日输入 Token<b data-ov="input_tokens">${num(us.input_tokens)}</b></div>
-      <div class="stat">今日输出 Token<b data-ov="output_tokens">${num(us.output_tokens)}</b></div>
-      <div class="stat">今日收到<b data-ov="in_count">${num(st.in_count)}</b></div>
-      <div class="stat">今日发出<b data-ov="out_count">${num(st.out_count)}</b></div>
+      <div class="stat">${t("run.input_tokens")}<b data-ov="input_tokens">${num(us.input_tokens)}</b></div>
+      <div class="stat">${t("run.output_tokens")}<b data-ov="output_tokens">${num(us.output_tokens)}</b></div>
+      <div class="stat">${t("run.in_count")}<b data-ov="in_count">${num(st.in_count)}</b></div>
+      <div class="stat">${t("run.out_count")}<b data-ov="out_count">${num(st.out_count)}</b></div>
     </div>
     ${kv([
-      ["本次运行时长", `<span data-rt="uptime">${sec(rt.uptime_seconds)}</span>`],
-      ["首次启动", clock(rt.first_run_at)],
-      ["自首次启动", `<span data-rt="age">${sec(rt.age_seconds)}</span>`],
-      ["启动次数", `<span data-ov="starts">${num(rt.starts)}</span>`],
-      ["接入群", `<span data-ov="groups">${tf(`${(data.groups ?? []).length} 个`, String((data.groups ?? []).length))}</span>`],
-      ["机器人", `<span data-ov="bots">${tf(`${num(data.bots)} 个`, num(data.bots))}</span>`],
-      ["待处理备忘", `<span data-ov="memos">${num(data.memos)}</span>`],
+      [t("run.uptime"), `<span data-rt="uptime">${sec(rt.uptime_seconds)}</span>`],
+      [t("run.first_start"), clock(rt.first_run_at)],
+      [t("run.since_first"), `<span data-rt="age">${sec(rt.age_seconds)}</span>`],
+      [t("run.starts"), `<span data-ov="starts">${num(rt.starts)}</span>`],
+      [t("run.groups"), `<span data-ov="groups">${num((data.groups ?? []).length)}</span>`],
+      [t("run.bots"), `<span data-ov="bots">${num(data.bots)}</span>`],
+      [t("run.memos"), `<span data-ov="memos">${num(data.memos)}</span>`],
     ])}
     <div class="toolbar">
-      <button data-act="refresh">刷新</button>
-      <button data-act="probe">探测模型</button>
-      <button data-act="health">健康检查</button>
+      <button data-act="refresh">${t("common.refresh")}</button>
+      <button data-act="probe">${t("run.probe")}</button>
+      <button data-act="health">${t("run.health")}</button>
     </div>
     <div id="run-health">${healthRows}</div>
     <pre id="run-probe" hidden></pre>
   `);
 }
-
 // ---------- 群聊 ----------
 
 function picker(bots: any[] = [], groups: any[] = []): string {
-  if (!bots.length) return `<div class="notice warn">还没有机器人。先去「机器人」页添加一个。</div>`;
+  if (!bots.length) return `<div class="notice warn">${t("chats.no_bots")}</div>`;
   const mine = groups.filter((g: any) => (g.bot_id || "default") === bot);
-  if (!mine.length) return `<div class="notice warn">这个机器人还没有会话。把它拉进 QQ 群并 @ 它一次。</div>`;
+  if (!mine.length) return `<div class="notice warn">${t("chats.no_sessions")}</div>`;
   return `<div class="toolbar" style="margin:0;gap:8px">
-    <label class="field" style="margin:0;flex:0 0 150px"><span>机器人</span>
+    <label class="field" style="margin:0;flex:0 0 150px"><span>${t("chats.bot")}</span>
       <select id="bot-select">${bots.map((b: any) => `<option value="${esc(b.id)}"${b.id === bot ? " selected" : ""}>${esc(b.name || b.id)}</option>`).join("")}</select></label>
-    <label class="field" style="margin:0;flex:1 1 auto"><span>会话</span>
+    <label class="field" style="margin:0;flex:1 1 auto"><span>${t("chats.session")}</span>
       <select id="group-select" style="width:100%">${mine.map((g: any) => {
         const v = g.session_id || g.group_id;
-        const label = (g.note ? `${g.note} · ` : "") + (g.kind === "private" ? "单聊 " : "群聊 ") + String(g.group_id).slice(-6);
+        const kind = g.kind === "private" ? t("chats.private") : t("chats.group");
+        const label = (g.note ? `${g.note} · ` : "") + kind + " " + String(g.group_id).slice(-6);
         return `<option value="${esc(v)}"${v === group ? " selected" : ""} data-raw>${esc(label)}</option>`;
       }).join("")}</select></label>
-    <button data-act="group-note">${tf("改备注", "Rename")}</button>
+    <button data-act="group-note">${t("chats.rename")}</button>
   </div>`;
 }
 
 function bubble(m: any): string {
   const out = m.dir === "out";
   if (!out) {
-    const who = m.sender_name || m.sender_id || "群友";
+    const who = m.sender_name || m.sender_id || t("chats.member");
     const last4 = m.sender_id ? String(m.sender_id).slice(-4) : "";
     const tail = last4 && who !== last4 ? last4 : "";
     return `<div class="msg in">
@@ -237,28 +248,27 @@ function bubble(m: any): string {
   }
   if (m.status === "refused") {
     return `<div class="msg out refused">
-      <div class="msg-head"><b>已拦截</b><span>${clock(m.ts)}</span></div>
-      <div class="msg-text" data-raw>${esc(m.reason || tf("后处理拒绝", "Rejected by post-check"))}</div>
-      <details><summary>原始输出</summary><pre>${esc(m.raw_text || "")}</pre></details>
+      <div class="msg-head"><b>${t("chats.blocked")}</b><span>${clock(m.ts)}</span></div>
+      <div class="msg-text" data-raw>${esc(m.reason || t("chats.blocked"))}</div>
+      <details><summary>${t("chats.raw")}</summary><pre>${esc(m.raw_text || "")}</pre></details>
     </div>`;
   }
   return `<div class="msg out">
-    <div class="msg-head"><b>机器人</b><span>${clock(m.ts)}</span></div>
+    <div class="msg-head"><b>${t("chats.bot")}</b><span>${clock(m.ts)}</span></div>
     <div class="msg-text" data-raw>${esc(m.post_text || m.raw_text)}</div>
-    <details><summary>原始输出与后处理结果</summary>
-      <div class="muted">原始输出</div><pre>${esc(m.raw_text || "")}</pre>
-      <div class="muted">后处理结果</div><pre>${esc(m.post_text || "")}</pre>
+    <details><summary>${t("chats.raw_and_post")}</summary>
+      <div class="muted">${t("chats.raw")}</div><pre>${esc(m.raw_text || "")}</pre>
+      <div class="muted">${t("chats.post_result")}</div><pre>${esc(m.post_text || "")}</pre>
     </details>
-    ${m.turn_id ? `<div class="toolbar" style="margin-top:6px"><button data-act="turn-detail" data-turn="${esc(m.turn_id)}">${tf("查看这一轮", "View this turn")}</button></div>` : ""}
+    ${m.turn_id ? `<div class="toolbar" style="margin-top:6px"><button data-act="turn-detail" data-turn="${esc(m.turn_id)}">${t("chats.view_turn")}</button></div>` : ""}
   </div>`;
 }
 
 function threadHtml(records: any[]): string {
   const recs = [...(records ?? [])];
   if (order === "desc") recs.reverse();
-  return recs.map(bubble).join("") || `<div class="notice">这个群还没有消息。把机器人拉进群并 @ 它一次，对话就会出现在这里。</div>`;
+  return recs.map(bubble).join("") || `<div class="notice">${t("chats.no_messages")}</div>`;
 }
-
 async function renderGroups(): Promise<string> {
   const [allGroups, botList] = await Promise.all([
     req<any>("/api/groups").catch(() => ({ groups: [] })),
@@ -266,13 +276,13 @@ async function renderGroups(): Promise<string> {
   ]);
   const gs = allGroups.groups ?? [];
   const bs = botList.bots ?? [];
-  if (!bs.length) return card("会话", `${picker(bs, gs)}`);
+  if (!bs.length) return card(t("chats.title"), `${picker(bs, gs)}`);
   if (!bs.some((b: any) => b.id === bot)) bot = bs[0].id;
   const mine = gs.filter((g: any) => (g.bot_id || "default") === bot);
   if (!mine.some((g: any) => (g.session_id || g.group_id) === group)) {
     group = mine[0] ? (mine[0].session_id || mine[0].group_id) : "";
   }
-  if (!group) return card("会话", `${picker(bs, gs)}`);
+  if (!group) return card(t("chats.title"), `${picker(bs, gs)}`);
   const B = encodeURIComponent(bot), G = encodeURIComponent(group);
   const [msgs, dlg, sc, an] = await Promise.all([
     req<any>(`/api/groups/${B}/${G}/messages?limit=200`).catch(() => ({ records: [] })),
@@ -285,78 +295,77 @@ async function renderGroups(): Promise<string> {
 
   const persona = (dlg.entries ?? []).map((e: any) =>
     `<div class="msg ${e.role === "operator" ? "in" : "out"}">
-      <div class="msg-head"><b>${esc(e.role === "operator" ? "你" : "机器人")}</b><span>${clock(e.ts)}</span></div>
+      <div class="msg-head"><b>${e.role === "operator" ? t("chats.member") : t("chats.bot")}</b><span>${clock(e.ts)}</span></div>
       <div class="msg-text" data-raw>${esc(e.text)}</div>
-    </div>`).join("") || `<div class="notice">还没有人格。切到「改人格」，用一句话描述你想要的人设。</div>`;
+    </div>`).join("") || `<div class="notice">${t("chats.no_persona")}</div>`;
 
   const blocked = (sc.filtered ?? []).map((f: any) =>
     `<div class="row"><div class="row-main">
       <div class="row-name mono" data-raw>${esc(f.sender_id)}</div>
-      <div class="row-meta">${esc(f.level)} · ${f.until ? clock(f.until) : "永久"}</div>
-    </div><button data-act="unblock" data-user="${esc(f.sender_id)}">解除限制</button></div>`).join("")
-    || `<div class="notice">没有被拦截的群友。</div>`;
+      <div class="row-meta">${esc(f.level)} · ${f.until ? clock(f.until) : t("common.permanent")}</div>
+    </div><button data-act="unblock" data-user="${esc(f.sender_id)}">${t("chats.unblock")}</button></div>`).join("")
+    || `<div class="notice">${t("chats.no_blocked")}</div>`;
   const events = (sc.events ?? []).slice(-20).reverse().map((e: any) =>
     `<div class="row"><div class="row-main">
       <div class="row-name">${esc(e.kind)}</div>
       <div class="row-meta mono">${esc(e.sender_id || "")} ${esc(e.action || "")} ${esc(e.note || "")}</div>
-    </div></div>`).join("") || `<div class="notice">最近没有安全事件。</div>`;
+    </div></div>`).join("") || `<div class="notice">${t("chats.no_events")}</div>`;
 
   const per = an || {};
   const statsHtml = kv([
-    ["总轮次", num(per.turns)],
-    ["通过", num(per.outcome?.pass)],
-    ["改写", num(per.outcome?.replace)],
-    ["拦截", num(per.outcome?.refuse)],
-    ["通过率", per.pass_rate != null ? `${(per.pass_rate * 100).toFixed(1)}%` : "—"],
-    ["拦截率", per.refuse_rate != null ? `${(per.refuse_rate * 100).toFixed(1)}%` : "—"],
-    ["平均延迟", per.latency_ms?.avg ? `${per.latency_ms.avg} ms` : "—"],
-    ["P95 延迟", per.latency_ms?.p95 ? `${per.latency_ms.p95} ms` : "—"],
+    [t("chats.turns"), num(per.turns)],
+    [t("chats.pass"), num(per.outcome?.pass)],
+    [t("chats.replace"), num(per.outcome?.replace)],
+    [t("chats.refuse"), num(per.outcome?.refuse)],
+    [t("chats.pass_rate"), per.pass_rate != null ? `${(per.pass_rate * 100).toFixed(1)}%` : t("common.none")],
+    [t("chats.refuse_rate"), per.refuse_rate != null ? `${(per.refuse_rate * 100).toFixed(1)}%` : t("common.none")],
+    [t("chats.avg_latency"), per.latency_ms?.avg ? `${per.latency_ms.avg} ms` : t("common.none")],
+    [t("chats.p95_latency"), per.latency_ms?.p95 ? `${per.latency_ms.p95} ms` : t("common.none")],
   ]) + (per.by_model && Object.keys(per.by_model).length
-    ? `<div class="muted" style="margin-top:10px">按模型</div>` + kv(Object.entries(per.by_model).map(([k, v]) => [k, num(v)]))
+    ? `<div class="muted" style="margin-top:10px">${t("chats.by_model")}</div>` + kv(Object.entries(per.by_model).map(([k, v]) => [k, num(v)]))
     : "");
 
-  return card("会话", `${picker(bs, gs)}
+  return card(t("chats.title"), `${picker(bs, gs)}
     <div class="seg" style="margin-top:12px">
-      <button data-sub="transcript" class="${subpane === "transcript" ? "on" : ""}">对话</button>
-      <button data-sub="persona" class="${subpane === "persona" ? "on" : ""}">人格</button>
-      <button data-sub="security" class="${subpane === "security" ? "on" : ""}">安全</button>
-      <button data-sub="stats" class="${subpane === "stats" ? "on" : ""}">统计</button>
+      <button data-sub="transcript" class="${subpane === "transcript" ? "on" : ""}">${t("chats.tab_transcript")}</button>
+      <button data-sub="persona" class="${subpane === "persona" ? "on" : ""}">${t("chats.tab_persona")}</button>
+      <button data-sub="security" class="${subpane === "security" ? "on" : ""}">${t("chats.tab_security")}</button>
+      <button data-sub="stats" class="${subpane === "stats" ? "on" : ""}">${t("chats.tab_stats")}</button>
     </div>
     <div data-pane="transcript"${subpane === "transcript" ? "" : " hidden"}>
       <div class="toolbar">
-        <button data-act="jump-latest">跳到最新</button>
-        <button data-act="toggle-order">${order === "asc" ? "切换为倒序" : "切换为正序"}</button>
+        <button data-act="jump-latest">${t("chats.jump_latest")}</button>
+        <button data-act="toggle-order">${order === "asc" ? t("chats.newest_first") : t("chats.oldest_first")}</button>
       </div>
       <div id="thread" data-live="thread">${transcript}</div>
     </div>
     <div data-pane="persona"${subpane === "persona" ? "" : " hidden"}>
       ${persona}
       <div class="toolbar" style="margin-top:14px">
-        <button data-mode="edit" class="${mode === "edit" ? "primary" : ""}">改人格</button>
-        <button data-mode="chat" class="${mode === "chat" ? "primary" : ""}">演练对话</button>
+        <button data-mode="edit" class="${mode === "edit" ? "primary" : ""}">${t("chats.edit_persona")}</button>
+        <button data-mode="chat" class="${mode === "chat" ? "primary" : ""}">${t("chats.test_reply")}</button>
       </div>
-      <label class="field"><span>${mode === "edit" ? "人格描述" : "模拟群友发言"}</span>
-        <textarea id="turn-text" rows="3" placeholder="${mode === "edit" ? "例如：说话简短、爱吐槽、不说教" : "例如：今天上班好累"}"></textarea></label>
-      <div class="toolbar"><button id="turn-send" class="primary">${mode === "edit" ? "写入人格" : "发送演练"}</button><span class="muted" id="turn-hint">${mode === "edit" ? "写入人格，不发布" : "演练，不发布"}</span></div>
+      <label class="field"><span>${mode === "edit" ? t("chats.persona_desc") : t("chats.simulate")}</span>
+        <textarea id="turn-text" rows="3" placeholder="${mode === "edit" ? t("chats.persona_ph") : t("chats.simulate_ph")}"></textarea></label>
+      <div class="toolbar"><button id="turn-send" class="primary">${mode === "edit" ? t("chats.save_persona") : t("chats.send_test")}</button><span class="muted" id="turn-hint">${mode === "edit" ? t("chats.persona_hint") : t("chats.test_hint")}</span></div>
       <pre id="turn-out" class="turn-out"></pre>
     </div>
     <div data-pane="security"${subpane === "security" ? "" : " hidden"}>
-      <h3>手动封禁</h3>
-      <label class="field"><span>群友 ID</span><input id="block-id" placeholder="sender_id"></label>
-      <label class="field"><span>时长</span><select id="block-level">
-        <option value="1">1 小时</option><option value="6">6 小时</option>
-        <option value="24">24 小时</option><option value="0">永久</option></select></label>
-      <div class="toolbar"><button data-act="block" class="danger">${tf("封禁", "Block")}</button></div>
-      <h3>受限账号</h3>${blocked}<h3 style="margin-top:14px">最近事件</h3>${events}</div>
+      <h3>${t("chats.manual_block")}</h3>
+      <label class="field"><span>${t("chats.member_id")}</span><input id="block-id" placeholder="sender_id"></label>
+      <label class="field"><span>${t("chats.duration")}</span><select id="block-level">
+        <option value="1">${t("chats.hour1")}</option><option value="6">${t("chats.hour6")}</option>
+        <option value="24">${t("chats.hour24")}</option><option value="0">${t("common.permanent")}</option></select></label>
+      <div class="toolbar"><button data-act="block" class="danger">${t("chats.block")}</button></div>
+      <h3>${t("chats.blocked_accounts")}</h3>${blocked}<h3 style="margin-top:14px">${t("chats.recent_events")}</h3>${events}</div>
     <div data-pane="stats"${subpane === "stats" ? "" : " hidden"}>${statsHtml}</div>`);
 }
-
 // ---------- 机器人 ----------
 
 function openDialog(title: string, body: string): void {
   const dlg = document.createElement("dialog");
   dlg.className = "dialog";
-  dlg.innerHTML = `<h2>${title}<button class="dialog-close" data-act="dialog-close" aria-label="${tf("关闭", "Close")}">×</button></h2><div class="dialog-body">${body}</div>`;
+  dlg.innerHTML = `<h2>${title}<button class="dialog-close" data-act="dialog-close" aria-label="${t("common.close")}">×</button></h2><div class="dialog-body">${body}</div>`;
   document.body.appendChild(dlg);
   dlg.addEventListener("close", () => dlg.remove());
   dlg.addEventListener("click", (e) => {
@@ -371,21 +380,20 @@ async function renderBots(): Promise<string> {
   const data = await req<any>("/api/bots");
   const rows = (data.bots ?? []).map((b: any) =>
     `<div class="row"><div class="row-main">
-      <div class="row-name"><span data-raw>${esc(b.name || b.id)}</span> ${b.enabled ? "" : '<span class="bad">（已停用）</span>'}</div>
-      <div class="row-meta mono" data-raw>${esc(b.protocol)} · ${esc(b.app_id || "no app_id")} · ${b.active_message ? "主动消息开" : "仅被动"}</div>
+      <div class="row-name"><span data-raw>${esc(b.name || b.id)}</span> ${b.enabled ? "" : `<span class="bad">${t("bots.disabled")}</span>`}</div>
+      <div class="row-meta mono" data-raw>${esc(b.protocol)} · ${esc(b.app_id || "no app_id")} · ${b.active_message ? t("bots.active_on") : t("bots.passive_only")}</div>
     </div>
-    <button data-act="bot-test" data-id="${esc(b.id)}" aria-label="测试机器人 ${esc(b.name || b.id)} 的连接">测试连接</button>
-    <button data-act="bot-active" data-id="${esc(b.id)}" data-value="${b.active_message ? "0" : "1"}">${b.active_message ? "关闭主动消息" : "开启主动消息"}</button>
-    <button data-act="bot-enabled" data-id="${esc(b.id)}" data-value="${b.enabled ? "0" : "1"}" aria-label="${b.enabled ? "停用机器人" : "启用机器人"} ${esc(b.name || b.id)}">${b.enabled ? "停用机器人" : "启用机器人"}</button>
-    <button data-act="bot-edit" data-id="${esc(b.id)}" data-name="${esc(b.name || "")}" data-appid="${esc(b.app_id || "")}" data-env="${esc(b.secret_env || "")}" aria-label="编辑机器人 ${esc(b.name || b.id)}">编辑</button>
-    <button class="danger" data-act="bot-delete" data-id="${esc(b.id)}" aria-label="删除机器人 ${esc(b.name || b.id)}">删除</button>
-    </div>`).join("") || `<div class="notice">还没有机器人。用上面的「添加机器人」开始。</div>`;
+    <button data-act="bot-test" data-id="${esc(b.id)}" aria-label="${t("bots.test")} ${esc(b.name || b.id)}">${t("bots.test")}</button>
+    <button data-act="bot-active" data-id="${esc(b.id)}" data-value="${b.active_message ? "0" : "1"}">${b.active_message ? t("bots.disable_active") : t("bots.enable_active")}</button>
+    <button data-act="bot-enabled" data-id="${esc(b.id)}" data-value="${b.enabled ? "0" : "1"}" aria-label="${b.enabled ? t("bots.disable") : t("bots.enable")} ${esc(b.name || b.id)}">${b.enabled ? t("bots.disable") : t("bots.enable")}</button>
+    <button data-act="bot-edit" data-id="${esc(b.id)}" data-name="${esc(b.name || "")}" data-appid="${esc(b.app_id || "")}" data-env="${esc(b.secret_env || "")}" aria-label="${t("common.edit")} ${esc(b.name || b.id)}">${t("common.edit")}</button>
+    <button class="danger" data-act="bot-delete" data-id="${esc(b.id)}" aria-label="${t("common.delete")} ${esc(b.name || b.id)}">${t("common.delete")}</button>
+    </div>`).join("") || `<div class="notice">${t("bots.no_bots")}</div>`;
 
-  const listCard = card("已接入的机器人", `
-    <div class="toolbar"><button data-act="bot-new" class="primary">添加机器人</button></div>
+  return card(t("bots.connected"), `
+    <div class="toolbar"><button data-act="bot-new" class="primary">${t("bots.add")}</button></div>
     ${rows}
     <div id="bot-out" class="notice" hidden style="margin-top:10px"></div>`);
-  return listCard;
 }
 let editingBot: any = null;
 
@@ -393,19 +401,18 @@ function botFormHtml(): string {
   const e = editingBot ?? {};
   const ro = editingBot ? " readonly" : "";
   return `<div class="form-grid">
-      <label class="field"><span>机器人 ID</span><input id="nb-id" value="${esc(e.id ?? "")}" placeholder="bot_1"${ro}><small>只用小写字母、数字和 - _${editingBot ? "，创建后不能改" : ""}</small></label>
-      <label class="field"><span>显示名</span><input id="nb-name" value="${esc(e.name ?? "")}" placeholder="群里显示的名字，如 小助手"></label>
-      <label class="field"><span>协议</span><select id="nb-protocol">
-        <option value="qq_official"${(e.protocol ?? "qq_official") === "qq_official" ? " selected" : ""}>QQ 官方</option>
+      <label class="field"><span>${t("bots.id")}</span><input id="nb-id" value="${esc(e.id ?? "")}" placeholder="bot_1"${ro}><small>${t("bots.id_hint")}</small></label>
+      <label class="field"><span>${t("bots.name")}</span><input id="nb-name" value="${esc(e.name ?? "")}" placeholder="${t("bots.name_ph")}"></label>
+      <label class="field"><span>${t("bots.protocol")}</span><select id="nb-protocol">
+        <option value="qq_official"${(e.protocol ?? "qq_official") === "qq_official" ? " selected" : ""}>${t("bots.qq_official")}</option>
         <option value="onebot_v11"${e.protocol === "onebot_v11" ? " selected" : ""}>OneBot v11</option>
       </select></label>
-      <label class="field"><span>App ID</span><input id="nb-appid" value="${esc(e.app_id ?? "")}"><small>QQ 开放平台的机器人 AppID</small></label>
-      <label class="field"><span>App Secret</span><input id="nb-secret" type="password" placeholder="${editingBot ? "留空则不改" : ""}"><small>留空则从下面填的环境变量读取</small></label>
-      <label class="field"><span>环境变量名</span><input id="nb-env" value="${esc(e.secret_env ?? "")}" placeholder="QQ_APP_SECRET_BOT_1"><small>服务器上存 Secret 的变量名</small></label>
+      <label class="field"><span>${t("bots.app_id")}</span><input id="nb-appid" value="${esc(e.app_id ?? "")}"><small>${t("bots.appid_hint")}</small></label>
+      <label class="field"><span>${t("bots.app_secret")}</span><input id="nb-secret" type="password" placeholder="${editingBot ? t("bots.secret_keep") : ""}"><small>${t("bots.secret_hint")}</small></label>
+      <label class="field"><span>${t("bots.env")}</span><input id="nb-env" value="${esc(e.secret_env ?? "")}" placeholder="QQ_APP_SECRET_BOT_1"><small>${t("bots.env_hint")}</small></label>
     </div>
-    <div class="toolbar"><button id="bot-add" class="primary">${editingBot ? "保存修改" : "添加"}</button><button data-act="bot-cancel">取消</button></div>`;
+    <div class="toolbar"><button id="bot-add" class="primary">${editingBot ? t("bots.save_changes") : t("common.add")}</button><button data-act="bot-cancel">${t("common.cancel")}</button></div>`;
 }
-
 // ---------- 规则 ----------
 
 async function renderProviders(): Promise<string> {
@@ -413,32 +420,31 @@ async function renderProviders(): Promise<string> {
   const rows = (data.providers || []).length ? data.providers.map(p => `
     <div class="row">
       <div class="row-main">
-        <b>${esc(p.name || p.id)}</b>
-        <div class="row-meta">${esc(p.id)} · ${esc(p.base_url || "默认接口")} · ${p.has_api_key ? "已配置密钥" : "未配置密钥"}${p.builtin ? " · 内置" : ""}</div>
+        <b>${esc(p.name_key ? t(p.name_key as MsgKey) : (p.name || p.id))}</b>
+        <div class="row-meta">${esc(p.id)} · ${esc(p.base_url || t("providers.default_base"))} · ${p.has_api_key ? t("providers.key_set") : t("providers.key_unset")}${p.builtin ? " · " + t("providers.builtin") : ""}</div>
       </div>
-      <button data-act="pv-test" data-id="${esc(p.id)}">测试连接</button>
-      <button data-act="pv-models" data-id="${esc(p.id)}">模型列表</button>
-      ${p.builtin ? "" : `<button data-act="pv-del" data-id="${esc(p.id)}" class="danger">删除</button>`}
-    </div>`).join("") : `<div class="notice">${tf("还没有供应商。用下面的表单添加第一个。", "No providers yet. Add the first one below.")}</div>`;
-  return card(tf("AI 供应商", "AI providers"), `
-    <div class="toolbar"><button id="pv-new">${tf("添加供应商", "Add provider")}</button></div>
+      <button data-act="pv-test" data-id="${esc(p.id)}">${t("bots.test")}</button>
+      <button data-act="pv-models" data-id="${esc(p.id)}">${t("providers.models")}</button>
+      ${p.builtin ? "" : `<button data-act="pv-del" data-id="${esc(p.id)}" class="danger">${t("common.delete")}</button>`}
+    </div>`).join("") : `<div class="notice">${t("providers.no_providers")}</div>`;
+  return card(t("providers.title"), `
+    <div class="toolbar"><button id="pv-new">${t("providers.add")}</button></div>
     ${rows}
-    <div class="toolbar"><button data-act="models-refresh">${tf("刷新全部模型列表", "Refresh all model lists")}</button></div>
-    <div class="toolbar"><button data-act="qq-cap">${tf("QQ 官方能力", "QQ official capabilities")}</button></div>
+    <div class="toolbar"><button data-act="models-refresh">${t("providers.refresh_all")}</button></div>
+    <div class="toolbar"><button data-act="qq-cap">${t("providers.qq_cap")}</button></div>
     <div id="provider-out" class="output"></div>
     <dialog id="provider-dialog" class="dialog">
-      <h2>${tf("添加供应商", "Add provider")}<button class="dialog-close" data-act="provider-dialog-close" aria-label="${tf("关闭", "Close")}">×</button></h2>
+      <h2>${t("providers.add")}<button class="dialog-close" data-act="provider-dialog-close" aria-label="${t("common.close")}">×</button></h2>
       <div class="dialog-body"><div class="form-grid">
-        <label class="field"><span>Provider ID</span><input id="pv-id" placeholder="deepseek"></label>
-        <label class="field"><span>${tf("显示名", "Name")}</span><input id="pv-name" placeholder="DeepSeek"></label>
+        <label class="field"><span>${t("providers.id")}</span><input id="pv-id" placeholder="deepseek"></label>
+        <label class="field"><span>${t("providers.name")}</span><input id="pv-name" placeholder="DeepSeek"></label>
         <label class="field"><span>Base URL</span><input id="pv-base" placeholder="https://api.example.com/v1"></label>
-        <label class="field"><span>API Key</span><input id="pv-key" type="password" placeholder="${tf("留空则读取环境变量", "Leave blank to use env")}"></label>
-        <label class="field"><span>Key 环境变量名</span><input id="pv-env" placeholder="PROVIDER_API_KEY"></label>
+        <label class="field"><span>API Key</span><input id="pv-key" type="password" placeholder="${t("providers.key_ph")}"></label>
+        <label class="field"><span>${t("providers.key_env")}</span><input id="pv-env" placeholder="PROVIDER_API_KEY"></label>
       </div>
-      <div class="toolbar"><button id="pv-save" class="primary">${tf("保存供应商", "Save provider")}</button><button data-act="provider-dialog-close">${tf("取消", "Cancel")}</button></div></div>
+      <div class="toolbar"><button id="pv-save" class="primary">${t("providers.save")}</button><button data-act="provider-dialog-close">${t("common.cancel")}</button></div></div>
     </dialog>`);
 }
-
 async function renderRules(): Promise<string> {
   const [settings, memos, modelData] = await Promise.all([
     req<any>("/api/settings"),
@@ -457,33 +463,39 @@ async function renderRules(): Promise<string> {
       <div class="row-name" data-raw>${esc(m.reason || m.category || m.memo_id)}</div>
       <div class="row-meta mono" data-raw>${esc(m.group_id)} · ${esc(m.suggested || "")}</div>
     </div>
-    <button data-act="memo-approve" data-memo="${esc(m.memo_id || m.id)}" data-bot="${esc(m.bot_id || "default")}" data-group="${esc(m.group_id)}" data-suggested="${esc(m.suggested || "")}">写入人格</button>
-    <button data-act="memo-reject" data-memo="${esc(m.memo_id || m.id)}" data-bot="${esc(m.bot_id || "default")}" data-group="${esc(m.group_id)}">驳回备忘</button>
-    <button data-act="memo-read" data-memo="${esc(m.memo_id || m.id)}" data-bot="${esc(m.bot_id || "default")}" data-group="${esc(m.group_id)}">标为已读</button>
-    </div>`).join("") || `<div class="notice">没有待处理的备忘。后处理发现某个问题会反复出现时，会在这里等你决定。</div>`;
+    <button data-act="memo-approve" data-memo="${esc(m.memo_id || m.id)}" data-bot="${esc(m.bot_id || "default")}" data-group="${esc(m.group_id)}" data-suggested="${esc(m.suggested || "")}">${t("settings.memo_approve")}</button>
+    <button data-act="memo-reject" data-memo="${esc(m.memo_id || m.id)}" data-bot="${esc(m.bot_id || "default")}" data-group="${esc(m.group_id)}">${t("settings.memo_reject")}</button>
+    <button data-act="memo-read" data-memo="${esc(m.memo_id || m.id)}" data-bot="${esc(m.bot_id || "default")}" data-group="${esc(m.group_id)}">${t("settings.memo_read")}</button>
+    </div>`).join("") || `<div class="notice">${t("settings.no_memos")}</div>`;
 
   const fields: any[] = settings.fields ?? [];
   const byGroup = (g: string) => fields.filter((x) => x.group === g);
 
   const SOURCE: Record<string, string> = {
-    override: "界面覆盖", env: "环境变量", default: "默认值",
+    override: t("settings.source_override"),
+    env: t("settings.source_env"),
+    default: t("settings.source_default"),
   };
 
   const fieldRow = (x: any): string => {
     const badge = `<span class="src src-${x.source}">${SOURCE[x.source] ?? x.source}</span>`;
-    const restart = x.restart ? `<span class="src src-restart">需重启</span>` : "";
-    const unit = x.unit ? `<span class="unit">${esc(x.unit)}</span>` : "";
+    const restart = x.restart ? `<span class="src src-restart">${t("settings.restart_badge")}</span>` : "";
+    const unitText = x.unit_key ? t(x.unit_key as MsgKey) : x.unit;
+    const unit = unitText ? `<span class="unit">${esc(unitText)}</span>` : "";
     const reset = x.source === "override"
-      ? `<button class="link" data-act="field-reset" data-key="${esc(x.key)}">恢复默认</button>` : "";
-    const control = x.enum
-      ? `<select data-key="${esc(x.key)}">${x.enum.map((v: string) =>
-          `<option value="${esc(v)}"${String(x.value) === v ? " selected" : ""}>${esc(v)}</option>`).join("")}</select>`
-      : `<input data-key="${esc(x.key)}" value="${esc(x.value ?? "")}"${/model|vision/.test(x.key) ? ' list="model-options"' : ""}>`;
-    return `<label class="field" data-field="${esc(x.key)}">
-      <span>${esc(x.label)} ${badge}${restart}${reset}</span>
-      <div class="with-unit">${control}${unit}</div>
-      ${x.help ? `<small>${esc(x.help)}</small>` : ""}
-    </label>`;
+      ? `<button class="link" data-act="field-reset" data-key="${esc(x.key)}">${t("settings.reset_default")}</button>` : "";
+    const input = x.type === "select"
+      ? `<select data-key="${esc(x.key)}">${(x.options ?? []).map((o: any) => {
+          const val = typeof o === "string" ? o : o.value;
+          const label = typeof o === "string" ? o : (o.label ?? o.value);
+          return `<option value="${esc(val)}"${String(val) === String(x.value) ? " selected" : ""}>${esc(label)}</option>`;
+        }).join("")}</select>`
+      : `<input data-key="${esc(x.key)}" value="${esc(x.value ?? "")}" type="${x.secret ? "password" : "text"}">`;
+    const label = x.label_key ? t(x.label_key as MsgKey) : (x.label ?? x.key);
+    const help = x.help_key ? t(x.help_key as MsgKey) : x.help;
+    return `<label class="field"><span>${esc(label)} ${badge} ${restart}</span>
+      <div class="with-unit">${input}${unit}</div>
+      ${help ? `<small>${esc(help)}</small>` : ""}${reset}</label>`;
   };
 
   const groupCard = (title: string, g: string, extra = ""): string => {
@@ -492,66 +504,60 @@ async function renderRules(): Promise<string> {
     return card(title, `<div class="form-grid">${rows.map(fieldRow).join("")}</div>${extra}`);
   };
 
-  const passwordCard = card("安全与权限", `
+  const passwordCard = card(t("settings.security"), `
     <div class="kv">
-      <div><span>编辑口令</span><b>${settings.has_password ? "已设置" : "未设置"}</b></div>
-      <div><span>接口密钥</span><b>${settings.has_api_key ? "已配置" : "未配置"}</b></div>
+      <div><span>${t("lock.password")}</span><b>${settings.has_password ? t("settings.pw_set") : t("settings.pw_unset")}</b></div>
+      <div><span>API Key</span><b>${settings.has_api_key ? t("settings.key_set") : t("settings.key_unset")}</b></div>
     </div>
-    ${settings.has_password ? "" : `<div class="notice warn" style="margin-top:10px">还没有设置编辑口令：任何能打开这个页面的人都可以改人格、改提示词。在服务器的环境变量 <span class="mono">NEWHUMAN_EDIT_PASSWORD</span> 里设置后重启服务。</div>`}`);
+    ${settings.has_password ? "" : `<div class="notice warn" style="margin-top:10px">${t("settings.no_pw_warning")}</div>`}`);
 
-  return card("提示词", `
-      <label class="field"><span>选择提示词</span><select id="prompt-name">
-        <option value="main">主对话</option><option value="post">后处理</option><option value="edit">改人格</option>
+  return card(t("settings.prompts"), `
+      <label class="field"><span>${t("settings.choose_prompt")}</span><select id="prompt-name">
+        <option value="main">${t("settings.prompt_main")}</option><option value="post">${t("settings.prompt_post")}</option><option value="edit">${t("settings.prompt_edit")}</option>
       </select></label>
-      <p class="muted">点「读取提示词」载入当前内容；保存会覆盖服务器上的版本。改这里的提示词不会改变机器人的人格。</p>
-      <label class="field"><span>提示词内容</span>
+      <p class="muted">${t("settings.prompt_help")}</p>
+      <label class="field"><span>${t("settings.prompt_content")}</span>
       <textarea id="prompt-text" rows="12"></textarea></label>
-      <div class="toolbar"><button id="prompt-load">读取提示词</button><button id="prompt-save" class="primary">保存提示词</button><button id="prompt-reset" class="danger">恢复默认提示词</button></div>`)
-    + groupCard("模型与接口", "models",
-        `<div class="toolbar"><button id="settings-save" class="primary">保存参数</button><button data-act="probe-model">测试模型连接</button></div><div id="settings-probe" class="output" hidden></div>`)
-    + groupCard("记忆（滚动窗口）", "memory", `
-        <p class="muted">每轮都会带上最近若干条对话，这是记忆的底座。开启向量检索后，还会额外找出更早的相似对话。</p>
-        <div class="toolbar"><button data-act="memprobe">测试向量模型</button><button data-act="memrebuild">重建历史索引</button></div>`)
-    + groupCard("会话行为", "chat",
-        `<div class="toolbar"><button id="settings-save-2">保存参数</button></div>`)
+      <div class="toolbar"><button id="prompt-load">${t("settings.load_prompt")}</button><button id="prompt-save" class="primary">${t("settings.save_prompt")}</button><button id="prompt-reset" class="danger">${t("settings.reset_prompt")}</button></div>`)
+    + groupCard(t("settings.models_api"), "models",
+        `<div class="toolbar"><button id="settings-save" class="primary">${t("settings.save_params")}</button><button data-act="probe-model">${t("settings.test_model")}</button></div><div id="settings-probe" class="output" hidden></div>`)
+    + groupCard(t("settings.memory"), "memory", `
+        <p class="muted">${t("settings.memory_help")}</p>
+        <div class="toolbar"><button data-act="memprobe">${t("settings.test_embedding")}</button><button data-act="memrebuild">${t("settings.rebuild_index")}</button></div>`)
+    + groupCard(t("settings.chat_behavior"), "chat",
+        `<div class="toolbar"><button id="settings-save-2">${t("settings.save_params")}</button></div>`)
     + passwordCard
-    + card("运维", `<div id="ops-body" class="kv"><div><span>状态</span><b>点「加载运维信息」</b></div></div>
-        <div class="toolbar"><button data-act="ops-load">加载运维信息</button><button data-act="logs-peek">查看最近日志</button>
-          <button data-act="diagnostics">一键体检</button><button data-act="audit">变更历史</button>
-          <button data-act="config-export">导出配置</button></div>
-        <div class="toolbar"><button data-act="restart-web" class="danger">重启 Web 服务</button>
-          <button data-act="restart-qq" class="danger">重启 QQ 服务</button></div>
+    + card(t("settings.ops"), `<div id="ops-body" class="kv"><div><span>${t("settings.status")}</span><b>${t("settings.ops_click")}</b></div></div>
+        <div class="toolbar"><button data-act="ops-load">${t("settings.load_ops")}</button><button data-act="logs-peek">${t("settings.logs")}</button>
+          <button data-act="diagnostics">${t("settings.diagnostics")}</button><button data-act="audit">${t("settings.audit")}</button>
+          <button data-act="config-export">${t("settings.export")}</button></div>
+        <div class="toolbar"><button data-act="restart-web" class="danger">${t("settings.restart_web")}</button>
+          <button data-act="restart-qq" class="danger">${t("settings.restart_qq")}</button></div>
         <pre id="ops-log" hidden></pre><div id="ops-extra" class="output" hidden></div>`)
-    + card("待处理备忘", memoRows)
-    + card("危险操作", `<div class="toolbar"><button class="danger" data-act="settings-reset-all">清除所有界面覆盖（回到环境变量）</button></div>`) + datalist;
+    + card(t("settings.pending_memos"), memoRows)
+    + card(t("settings.danger"), `<div class="toolbar"><button class="danger" data-act="settings-reset-all">${t("settings.clear_overrides")}</button></div>`) + datalist;
 }
-
 // ---------- 说明 ----------
 
 function renderDocs(): string {
-  return card("说明", `<div class="doc">
-    <p><b>主对话</b>：生成要发的话，并把这一轮写进人格。</p>
-    <p><b>后处理</b>：审查候选，决定「通过」（原样发）、「改写」（改了再发）、「拦截」（不发）。</p>
-    <p><b>演练对话</b>：走一遍完整流程，结果不发布。</p>
-    <p><b>改人格</b>：修改人格，写进主对话，不经过后处理。</p>
-    <p><b>被动 / 主动消息</b>：被动回复需要被 @，同一条消息只能回固定次数，过了时限就不再回；开通主动消息后不受限。</p>
-    <p><b>防抖</b>：连续消息合并为一轮，避免逐句狂回。</p>
-    <p><b>限流</b>：超频消息仍入库并进入上下文，只是不触发回复。</p>
-    <p><b>拦截名单</b>：被拦截的人 30 分钟内不会被回复，再犯会锁定；可在「群聊 → 安全」里解除。</p>
-    <p>群里的消息只会走演练流程，不会改动人格。发 <b>/help</b> 会先被拦截处理，不进对话。</p>
+  return card(t("guide.title"), `<div class="doc">
+    <p><b>${t("settings.prompt_main")}</b>${t("common.colon")}${t("guide.p1")}</p>
+    <p><b>${t("settings.prompt_post")}</b>${t("common.colon")}${t("guide.p2")}</p>
+    <p><b>${t("chats.test_reply")}</b>${t("common.colon")}${t("guide.p3")}</p>
+    <p><b>${t("chats.edit_persona")}</b>${t("common.colon")}${t("guide.p4")}</p>
+    <p>${t("guide.p5")}</p><p>${t("guide.p6")}</p><p>${t("guide.p7")}</p><p>${t("guide.p8")}</p><p>${t("guide.p9")}</p>
   </div>`);
 }
-
 // ---------- 路由 ----------
 
-const NAV_LABEL: Record<ViewName, [string, string]> = {
-  run: ["概览", "Overview"], groups: ["会话", "Chats"], bots: ["机器人", "Bots"], providers: ["供应商", "Providers"],
-  rules: ["设置", "Settings"], docs: ["说明", "Guide"],
+const NAV_LABEL: Record<ViewName, "nav.overview" | "nav.chats" | "nav.bots" | "nav.providers" | "nav.settings" | "nav.guide"> = {
+  run: "nav.overview", groups: "nav.chats", bots: "nav.bots", providers: "nav.providers",
+  rules: "nav.settings", docs: "nav.guide",
 };
 
 function nav(): void {
-  $("nav").innerHTML = VIEWS.map(([id]) =>
-    `<button data-nav="${id}" class="${id === view ? "on" : ""}">${tf(NAV_LABEL[id][0], NAV_LABEL[id][1])}</button>`).join("");
+  $("nav").innerHTML = VIEWS.map((id) =>
+    `<button data-nav="${id}" class="${id === view ? "on" : ""}">${t(NAV_LABEL[id])}</button>`).join("");
 }
 
 async function loadOverview(force = false): Promise<void> {
@@ -567,14 +573,13 @@ let renderGen = 0;
 const viewCache = new Map<ViewName, { html: string; t: number }>();
 
 function lockCard(): string {
-  return card(tf("需要编辑口令", "Edit password required"), `<p class="muted">${tf("这个控制台会读写机器人的人格、提示词和会话记录。输入服务器上配置的编辑口令后继续。", "This console reads and writes personas, prompts and chat history. Enter the edit password configured on the server to continue.")}</p>
-    <label class="field"><span>${tf("编辑口令", "Edit password")}</span><input id="unlock-pw" type="password" autocomplete="current-password" placeholder="NEWHUMAN_EDIT_PASSWORD"></label>
-    <div class="toolbar"><button id="unlock" class="primary">${tf("进入控制台", "Enter console")}</button></div>
+  return card(t("lock.title"), `<p class="muted">${t("lock.desc")}</p>
+    <label class="field"><span>${t("lock.password")}</span><input id="unlock-pw" type="password" autocomplete="current-password" placeholder="NEWHUMAN_EDIT_PASSWORD"></label>
+    <div class="toolbar"><button id="unlock" class="primary">${t("lock.enter")}</button></div>
     <div id="unlock-msg" class="notice bad" hidden></div>`);
 }
-
 function skeleton(): string {
-  return `<section class="card"><h2>加载中</h2>
+  return `<section class="card"><h2>${t("common.loading")}</h2>
     <div class="stats">${'<div class="stat skel"></div>'.repeat(4)}</div>
     <div class="skel skel-line"></div><div class="skel skel-line"></div><div class="skel skel-line"></div>
   </section>`;
@@ -634,10 +639,10 @@ async function render(force = false): Promise<void> {
   } catch (err) {
     if (gen !== renderGen) return;
     if (!cached) {
-      host.innerHTML = card("没能加载这个页面", `<p>服务没有返回数据。先点「重试」；还是不行就到服务器上看 newhuman-web 的日志。</p>
-        <div class="toolbar"><button data-act="refresh">重试</button></div>`);
+      host.innerHTML = card(t("error.load_title"), `<p>${t("error.load_body")}</p>
+        <div class="toolbar"><button data-act="refresh">${t("common.retry")}</button></div>`);
     } else {
-      toast(tf(`刷新失败：${(err as Error).message}`, `Refresh failed: ${(err as Error).message}`), true);
+      toast(t("error.refresh_failed", { msg: (err as Error).message }), true);
     }
   } finally {
     if (gen === renderGen) setLoading(false);
@@ -663,8 +668,8 @@ async function refreshOverviewLive(): Promise<void> {
     overviewNumber("in_count", num(st.in_count));
     overviewNumber("out_count", num(st.out_count));
     overviewNumber("starts", num(rt.starts));
-    overviewNumber("groups", tf(`${(data.groups ?? []).length} 个`, String((data.groups ?? []).length)));
-    overviewNumber("bots", tf(`${num(data.bots)} 个`, num(data.bots)));
+    overviewNumber("groups", String((data.groups ?? []).length));
+    overviewNumber("bots", num(data.bots));
     overviewNumber("memos", num(data.memos));
   } catch { /* 静默：保留上一屏 */ }
   finally { liveBusy = false; }
@@ -697,7 +702,7 @@ async function streamTurn(text: string, turnMode: "chat" | "edit"): Promise<bool
     body: JSON.stringify({ text, mode: turnMode }),
   });
   if (!res.ok || !res.body) {
-    let msg = tf(`服务没有正常响应（HTTP ${res.status}）。`, `Service did not respond (HTTP ${res.status}).`);
+    let msg = t("error.http", { status: res.status });
     try {
       const body = JSON.parse(await res.text());
       const d = body?.detail ?? body;
@@ -705,8 +710,8 @@ async function streamTurn(text: string, turnMode: "chat" | "edit"): Promise<bool
       else if (body?.error?.message) msg = String(body.error.message);
     } catch { /* keep generic */ }
     if (res.status === 403) {
-      const pw = window.prompt(tf("这一步需要编辑口令。请输入：", "This action needs the edit password:"));
-      if (pw) { rememberPw(pw); toast(tf("已记住口令，请再试一次。", "Password saved — try again.")); }
+      const pw = window.prompt(t("error.need_password"));
+      if (pw) { rememberPw(pw); toast(t("error.password_saved")); }
     }
     out.textContent = msg;
     return false;
@@ -745,7 +750,7 @@ function mountLangPicker(): void {
   const sel = document.createElement("select");
   sel.id = "lang-select";
   sel.className = "lang-select";
-  sel.innerHTML = `<option value="auto">自动</option><option value="zh">中文</option><option value="en">English</option>`;
+  sel.innerHTML = `<option value="auto">${t("lang.auto")}</option><option value="zh">${t("lang.zh")}</option><option value="en">${t("lang.en")}</option>`;
   sel.value = langPref();
   sel.addEventListener("change", () => {
     setLangPref(sel.value as "auto" | "zh" | "en");
@@ -758,7 +763,7 @@ function mountLangPicker(): void {
 function prefetch(): void {
   if (!editPw()) return; // 未登录时不后台预取，避免一进页面就弹口令
   const rest: ViewName[] = [];
-  for (const [id] of VIEWS) if (id !== view) rest.push(id);
+  for (const id of VIEWS) if (id !== view) rest.push(id);
   let i = 0;
   const step = () => {
     if (i >= rest.length) return;
@@ -814,35 +819,35 @@ $("view").addEventListener("change", (e) => {
 
 $("view").addEventListener("click", async (e) => {
   const el = e.target as HTMLElement;
-  const t = el.closest<HTMLElement>("[data-act],[data-sub],[data-mode]");
+  const target = el.closest<HTMLElement>("[data-act],[data-sub],[data-mode]");
 
   // 子标签切换
-  if (t?.dataset.sub) {
-    subpane = (t.dataset.sub as typeof subpane) ?? "transcript";
+  if (target?.dataset.sub) {
+    subpane = (target.dataset.sub as typeof subpane) ?? "transcript";
     const host = $("view");
     host.querySelectorAll("[data-pane]").forEach((p) => {
-      (p as HTMLElement).hidden = p.getAttribute("data-pane") !== t.dataset.sub;
+      (p as HTMLElement).hidden = p.getAttribute("data-pane") !== target.dataset.sub;
     });
-    host.querySelectorAll("[data-sub]").forEach((b) => b.classList.toggle("on", b === t));
+    host.querySelectorAll("[data-sub]").forEach((b) => b.classList.toggle("on", b === target));
     return;
   }
 
   // 模式切换
-  if (t?.dataset.mode) {
-    mode = t.dataset.mode as "chat" | "edit";
+  if (target?.dataset.mode) {
+    mode = target.dataset.mode as "chat" | "edit";
     const host = $("view");
     host.querySelectorAll("[data-mode]").forEach((b) => {
       b.classList.toggle("primary", (b as HTMLElement).dataset.mode === mode);
     });
     const ta = document.getElementById("turn-text") as HTMLTextAreaElement | null;
     if (ta) {
-      ta.placeholder = mode === "edit" ? tf("描述想要的机器人人格", "Describe the persona you want") : tf("贴一句群友会说的话", "Paste a message a member might send");
+      ta.placeholder = mode === "edit" ? t("chats.persona_ph") : t("chats.simulate_ph");
       ta.focus();
     }
     const send = document.getElementById("turn-send");
-    if (send) send.textContent = mode === "edit" ? tf("写入人格", "Save persona") : tf("发送演练", "Run rehearsal");
+    if (send) send.textContent = mode === "edit" ? t("settings.memo_approve") : t("chats.send_test");
     const hint = document.getElementById("turn-hint");
-    if (hint) hint.textContent = mode === "edit" ? tf("写入人格，不发布", "Saves persona, does not publish") : tf("演练，不发布", "Rehearsal, does not publish");
+    if (hint) hint.textContent = mode === "edit" ? t("chats.persona_hint") : t("chats.test_hint");
     const out = document.getElementById("turn-out");
     if (out) out.textContent = "";
     return;
@@ -850,8 +855,8 @@ $("view").addEventListener("click", async (e) => {
 
   try {
     // ---- data-act ----
-    if (t?.dataset.act) {
-      const act = t.dataset.act;
+    if (target?.dataset.act) {
+      const act = target.dataset.act;
       if (act === "refresh") { viewCache.delete(view); await render(true); return; }
       if (act === "jump-latest") {
         const thread = document.getElementById("thread");
@@ -865,72 +870,72 @@ $("view").addEventListener("click", async (e) => {
           kids.reverse().forEach((k) => box.appendChild(k));
         }
         order = order === "asc" ? "desc" : "asc";
-        t.textContent = order === "asc" ? tf("切换为倒序", "Newest first") : tf("切换为正序", "Oldest first");
+        target.textContent = order === "asc" ? t("chats.newest_first") : t("chats.oldest_first");
         return;
       }
       if (act === "probe-model") {
         const box = document.getElementById("settings-probe");
-        if (box) { box.hidden = false; box.textContent = tf("正在探测模型…", "Probing model…"); }
+        if (box) { box.hidden = false; box.textContent = t("run.probe_running"); }
         const r = await post<any>("/api/health/probe");
         const msg = r.ok
-          ? tf(`模型可用 · ${r.model ?? ""} · 回复：${(r.reply ?? "").slice(0, 60)}`, `Model OK · ${r.model ?? ""} · reply: ${(r.reply ?? "").slice(0, 60)}`)
-          : tf(`模型没有响应：${r.error ?? "未知原因"}`, `Model did not respond: ${r.error ?? "unknown reason"}`);
+          ? t("run.probe_ok", { model: r.model ?? "", reply: (r.reply ?? "").slice(0, 60) })
+          : t("run.probe_fail", { error: r.error ?? t("common.unknown_reason") });
         if (box) box.innerHTML = `<div class="notice ${r.ok ? "ok" : "bad"}">${esc(msg)}</div>`;
         else toast(msg, !r.ok);
         return;
       }
       if (act === "probe") {
         const box = $("run-probe");
-        box.hidden = false; box.textContent = tf("正在探测模型…", "Probing model…");
+        box.hidden = false; box.textContent = t("run.probe_running");
         const r = await post<any>("/api/health/probe");
-        box.textContent = r.ok ? tf(`模型可用 · ${r.model ?? ""} · 回复：${(r.reply ?? "").slice(0, 40)}`, `Model OK · ${r.model ?? ""} · reply: ${(r.reply ?? "").slice(0, 40)}`) : tf(`模型没有响应：${r.error ?? "未知原因"}。检查模型名和 API 地址后重试。`, `Model did not respond: ${r.error ?? "unknown reason"}. Check the model name and API base URL, then retry.`);
+        box.textContent = r.ok ? t("run.probe_ok", { model: r.model ?? "", reply: (r.reply ?? "").slice(0, 40) }) : t("run.probe_fail", { error: r.error ?? t("common.unknown_reason") });
         return;
       }
       if (act === "health") {
-        $("run-health").innerHTML = `<div class="notice">检查中…</div>`;
+        $("run-health").innerHTML = `<div class="notice">${t("run.health_checking")}</div>`;
         const r = await req<any>("/api/health");
-        const LABEL: Record<string, string> = { model_configured: "模型配置", edit_password: "编辑口令", bots: "机器人接入", api_key: "API 密钥" };
+        const LABEL: Record<string, string> = { model_configured: t("health.model_configured"), edit_password: t("health.edit_password"), bots: t("health.bots"), api_key: t("health.api_key") };
         const checks = Object.entries(r.checks ?? {}).map(([k, v]) =>
-          `<div class="kv-row"><span class="muted">${esc(LABEL[k] ?? k)}</span><span class="${v ? "ok" : "bad"}">${v ? "通过" : "未通过"}</span></div>`).join("");
+          `<div class="kv-row"><span class="muted">${esc(LABEL[k] ?? k)}</span><span class="${v ? "ok" : "bad"}">${v ? t("health.pass") : t("health.fail")}</span></div>`).join("");
         const pr = r.process ?? {};
         const proc = Object.keys(pr).length ? kv([
-          ["内存", `${pr.memory_mb ?? "—"} MB`], ["线程", num(pr.threads)],
-          ["CPU 时间", `${pr.cpu_seconds ?? "—"} s`], ["磁盘占用", `${pr.disk_used_pct ?? "—"}%`],
-          ["负载", Array.isArray(pr.load) ? pr.load.join(" / ") : "—"],
+          [t("run.memory"), `${pr.memory_mb ?? t("common.none")} MB`], [t("run.threads"), num(pr.threads)],
+          [t("run.cpu"), `${pr.cpu_seconds ?? t("common.none")} s`], [t("run.disk"), `${pr.disk_used_pct ?? t("common.none")}%`],
+          [t("run.load"), Array.isArray(pr.load) ? pr.load.join(" / ") : t("common.none")],
         ]) : "";
-        $("run-health").innerHTML = checks + proc || `<div class="notice">无检查项</div>`;
+        $("run-health").innerHTML = checks + proc || `<div class="notice">${t("run.no_checks")}</div>`;
         return;
       }
       if (act === "group-note") {
-        const note = window.prompt(tf("这个群的备注名", "Note for this group"), "");
+        const note = window.prompt(t("chats.note_prompt"), "");
         if (note === null) return;
         await post(`/api/groups/${encodeURIComponent(bot)}/${encodeURIComponent(group)}/note?note=${encodeURIComponent(note)}`);
-        toast(tf("备注已保存", "Note saved")); viewCache.clear(); await render(true); return;
+        toast(t("toast.note_saved")); viewCache.clear(); await render(true); return;
       }
       if (act === "block") {
         const sid = (document.getElementById("block-id") as HTMLInputElement | null)?.value.trim() || "";
         const hours = Number((document.getElementById("block-level") as HTMLSelectElement | null)?.value ?? "0");
-        if (!sid) { toast(tf("先填群友 ID", "Enter a member ID first"), true); return; }
+        if (!sid) { toast(t("toast.need_member"), true); return; }
         await post(`/api/security/${encodeURIComponent(bot)}/${encodeURIComponent(group)}/block?sender_id=${encodeURIComponent(sid)}&hours=${hours}`);
-        toast(tf(`已封禁 ${sid}`, `Blocked ${sid}`)); viewCache.delete(view); await render(true); return;
+        toast(t("toast.blocked_user", { user: sid })); viewCache.delete(view); await render(true); return;
       }
       if (act === "turn-detail") {
-        const r = await req<any>(`/api/groups/${encodeURIComponent(bot)}/${encodeURIComponent(group)}/turn/${encodeURIComponent(t.dataset.turn || "")}`);
-        openDialog(tf("这一轮的完整过程", "Full trace of this turn"),
+        const r = await req<any>(`/api/groups/${encodeURIComponent(bot)}/${encodeURIComponent(group)}/turn/${encodeURIComponent(target.dataset.turn || "")}`);
+        openDialog(t("chats.trace_title"),
           `<pre style="max-height:60vh;overflow:auto">${esc(JSON.stringify(r.turn ?? r, null, 2))}</pre>`);
         return;
       }
       if (act === "diagnostics") {
         const box = $("ops-extra"); box.hidden = false;
-        box.textContent = "正在体检…"; box.className = "output";
+        box.textContent = t("settings.diag_running"); box.className = "output";
         const r = await req<any>("/api/diagnostics");
         box.innerHTML = diagnosticsHtml(r);
         return;
       }
       if (act === "audit") {
         const r = await req<any>("/api/settings/audit");
-        openDialog(tf("配置变更历史", "Settings change history"),
-          `<pre style="max-height:60vh;overflow:auto">${esc((r.events ?? []).map((e: any) => `${clock(e.ts)}  ${e.action ?? ""}  ${JSON.stringify(e.fields ?? {})}`).join("\n") || "还没有记录")}</pre>`);
+        openDialog(t("settings.audit_title"),
+          `<pre style="max-height:60vh;overflow:auto">${esc((r.events ?? []).map((e: any) => `${clock(e.ts)}  ${e.action ?? ""}  ${JSON.stringify(e.fields ?? {})}`).join("\n") || t("settings.audit_empty"))}</pre>`);
         return;
       }
       if (act === "config-export") {
@@ -941,49 +946,49 @@ $("view").addEventListener("click", async (e) => {
         a.download = "newhuman-config.json";
         a.click();
         URL.revokeObjectURL(a.href);
-        toast(tf("已导出（密钥已脱敏）", "Exported (secrets redacted)"));
+        toast(t("settings.exported"));
         return;
       }
       if (act === "restart-web" || act === "restart-qq") {
         const unit = act === "restart-web" ? "newhuman-web" : "newhuman-qq";
-        if (!window.confirm(tf(`重启 ${unit}？期间服务会短暂中断。`, `Restart ${unit}? The service will blip.`))) return;
+        if (!window.confirm(t("settings.restart_confirm", { unit }))) return;
         const r = await post<any>(`/api/ops/restart?unit=${encodeURIComponent(unit)}`);
-        toast(tf(`${unit} 已重启`, `${unit} restarted`));
+        toast(t("settings.restarted", { unit }));
         return r;
       }
       if (act === "memo-read") {
-        await post(`/api/memos/${encodeURIComponent(t.dataset.bot || "default")}/${encodeURIComponent(t.dataset.group || "")}/${encodeURIComponent(t.dataset.memo || "")}/read`);
-        toast(tf("已标为已读", "Marked as read")); viewCache.delete(view); await render(true); return;
+        await post(`/api/memos/${encodeURIComponent(target.dataset.bot || "default")}/${encodeURIComponent(target.dataset.group || "")}/${encodeURIComponent(target.dataset.memo || "")}/read`);
+        toast(t("toast.memo_read")); viewCache.delete(view); await render(true); return;
       }
       if (act === "models-refresh") {
         const box = document.getElementById("provider-out");
-        if (box) { box.hidden = false; box.innerHTML = `<div class="notice">正在刷新所有模型列表…</div>`; }
+        if (box) { box.hidden = false; box.innerHTML = `<div class="notice">${t("providers.refreshing")}</div>`; }
         const r = await post<any>("/api/models/refresh");
         if (box) box.innerHTML = refreshModelsHtml(r);
-        toast(tf("模型列表已刷新", "Model lists refreshed"));
+        toast(t("toast.models_refreshed"));
         return;
       }
       if (act === "pv-test") {
-        const pid = t.dataset.id || "default";
+        const pid = target.dataset.id || "default";
         const box = document.getElementById("provider-out");
-        if (box) { box.hidden = false; box.innerHTML = `<div class="notice">正在测试 ${esc(pid)}…</div>`; }
+        if (box) { box.hidden = false; box.innerHTML = `<div class="notice">${t("providers.testing", { id: pid })}</div>`; }
         const r = await post<any>("/api/providers/" + encodeURIComponent(pid) + "/probe");
         if (box) box.innerHTML = r.ok
-          ? `<div class="notice ok">${esc(pid)} 可用 · ${num(r.model_count ?? 0)} 个模型</div>`
-          : `<div class="notice bad">${esc(pid)} 不可用：${esc(r.error || "未知原因")}</div>`;
+          ? `<div class="notice ok">${t("providers.test_ok", { id: pid, n: num(r.model_count ?? 0) })}</div>`
+          : `<div class="notice bad">${t("providers.test_fail", { id: pid, error: r.error || t("common.unknown_reason") })}</div>`;
         return;
       }
       if (act === "pv-del") {
-        const pid = t.dataset.id || "";
-        if (!pid || !window.confirm(tf("删除供应商 " + pid + "？", "Delete provider " + pid + "?"))) return;
+        const pid = target.dataset.id || "";
+        if (!pid || !window.confirm(t("providers.delete_confirm", { id: pid }))) return;
         await req(`/api/providers/${encodeURIComponent(pid)}`, { method: "DELETE" });
-        toast(tf("供应商已删除", "Provider deleted"));
+        toast(t("providers.deleted"));
         viewCache.delete("providers"); await render(true); return;
       }
       if (act === "pv-models") {
-        const pid = t.dataset.id || "default";
+        const pid = target.dataset.id || "default";
         const box = document.getElementById("provider-out");
-        if (box) { box.hidden = false; box.innerHTML = `<div class="notice">正在读取模型…</div>`; }
+        if (box) { box.hidden = false; box.innerHTML = `<div class="notice">${t("providers.loading_models")}</div>`; }
         try {
           const data = await req<{ models: any[] }>("/api/models?provider=" + encodeURIComponent(pid));
           if (box) box.innerHTML = modelListHtml(data.models);
@@ -992,36 +997,34 @@ $("view").addEventListener("click", async (e) => {
       }
       if (act === "qq-cap") {
         const box = document.getElementById("provider-out");
-        if (box) { box.hidden = false; box.innerHTML = `<div class="notice">读取中…</div>`; }
+        if (box) { box.hidden = false; box.innerHTML = `<div class="notice">${t("providers.reading")}</div>`; }
         const d = await req<any>("/api/qq/capabilities");
         if (box) box.innerHTML = kv([
-          ["协议", esc(d.protocol)],
-          ["群内 @ 消息", d.group_at_messages ? "支持" : "不支持"],
-          ["普通群消息", d.all_group_messages ? "支持" : "不支持"],
+          [t("providers.qq_protocol"), esc(d.protocol)],
+          [t("providers.qq_group_at"), d.group_at_messages ? t("common.yes") : t("common.no")],
+          [t("providers.qq_all_group"), d.all_group_messages ? t("common.yes") : t("common.no")],
         ]) + `<div class="notice" style="margin-top:8px">${esc(d.note)}</div>`;
         return;
       }
       if (act === "unblock") {
-        await post(`/api/security/${encodeURIComponent(bot)}/${encodeURIComponent(group)}/unblock?sender_id=${encodeURIComponent(t.dataset.user || "")}`);
-        toast(tf(`已解除对 ${t.dataset.user || "该用户"} 的限制，下一轮起恢复回复`, `Unblocked ${t.dataset.user || "this user"}; replies resume next turn`)); viewCache.delete(view); await render(true); return;
+        await post(`/api/security/${encodeURIComponent(bot)}/${encodeURIComponent(group)}/unblock?sender_id=${encodeURIComponent(target.dataset.user || "")}`);
+        toast(t("toast.unblocked", { user: target.dataset.user || t("chats.member") })); viewCache.delete(view); await render(true); return;
       }
       if (act === "bot-new") {
         editingBot = null;
-        openDialog(tf("添加机器人", "Add a bot"), botFormHtml()); return;
+        openDialog(t("bots.add"), botFormHtml()); return;
       }
       if (act === "bot-edit") {
         editingBot = { id: el.dataset.id, name: el.dataset.name,
                        app_id: el.dataset.appid, secret_env: el.dataset.env };
-        openDialog(tf("编辑机器人", "Edit bot"), botFormHtml()); return;
+        openDialog(t("bots.edit_title"), botFormHtml()); return;
       }
       if (act === "bot-delete") {
         const id = el.dataset.id || "";
-        if (!window.confirm(tf(`删除机器人「${id}」？\n\n默认只从列表移除。历史对话和向量索引会保留在磁盘上。`,
-                               `Delete bot "${id}"?\n\nThis only removes it from the list; history and vectors stay on disk.`))) return;
-        const purge = window.confirm(tf("同时删除这个机器人的全部历史数据和向量索引？\n\n此操作不可撤销。",
-                                        "Also delete all of this bot's history and vectors?\n\nThis cannot be undone."));
+        if (!window.confirm(t("bots.delete_confirm", { id }))) return;
+        const purge = window.confirm(t("bots.purge_confirm"));
         const r = await req<any>(`/api/bots/${encodeURIComponent(id)}?purge=${purge ? "true" : "false"}`, { method: "DELETE" });
-        toast(r.ok ? tf("已删除机器人", "Bot deleted") : tf("删除失败", "Delete failed"), !r.ok);
+        toast(r.ok ? t("bots.deleted") : t("bots.delete_failed"), !r.ok);
         viewCache.delete("bots"); await render(true); return;
       }
       if (act === "provider-dialog-close") { (document.getElementById("provider-dialog") as HTMLDialogElement | null)?.close(); return; }
@@ -1029,76 +1032,74 @@ $("view").addEventListener("click", async (e) => {
       if (act === "bot-cancel") { (document.getElementById("app-dialog") as HTMLDialogElement | null)?.close(); return; }
       if (act === "bot-test") {
         const box = $("bot-out");
-        box.hidden = false; box.textContent = tf("正在测试连接…", "Testing connection…");
-        const r = await post<any>(`/api/bots/${encodeURIComponent(t.dataset.id || "")}/test`);
-        box.textContent = r.ok ? tf(`凭据有效 · Token 有效期 ${r.expires_in ?? "?"} 秒`, `Credentials OK · token valid for ${r.expires_in ?? "?"}s`) : tf(`凭据没通过：${r.message || r.error || "未知原因"}。检查 App ID 和 Secret，并确认服务器能访问 QQ 开放平台。`, `Credentials rejected: ${r.message || r.error || "unknown reason"}. Check App ID and Secret, and that the server can reach the QQ open platform.`);
+        box.hidden = false; box.textContent = t("bots.testing");
+        const r = await post<any>(`/api/bots/${encodeURIComponent(target.dataset.id || "")}/test`);
+        box.textContent = r.ok ? t("bots.test_ok", { sec: r.expires_in ?? "?" }) : t("bots.test_fail", { msg: r.message || r.error || t("common.unknown_reason") });
         return;
       }
       if (act === "bot-active" || act === "bot-enabled") {
         const k = act === "bot-active" ? "active" : "enabled";
-        const id = t.dataset.id || "";
-        if (k === "enabled" && t.dataset.value === "0") {
-          if (!window.confirm(`停用机器人「${id}」？\n\n停用后它不再回复任何群消息，配置会保留。`)) return;
+        const id = target.dataset.id || "";
+        if (k === "enabled" && target.dataset.value === "0") {
+          if (!window.confirm(t("bots.disable_confirm", { id }))) return;
         }
-        await post(`/api/bots/${encodeURIComponent(id)}/${k}?enabled=${t.dataset.value}`);
+        await post(`/api/bots/${encodeURIComponent(id)}/${k}?enabled=${target.dataset.value}`);
         await render(); return;
       }
       if (act === "memo-approve" || act === "memo-reject") {
         const tail = act === "memo-approve" ? "approve" : "reject";
-        await post(`/api/memos/${encodeURIComponent(t.dataset.bot || "default")}/${encodeURIComponent(t.dataset.group || "")}/${encodeURIComponent(t.dataset.memo || "")}/${tail}`,
-          tail === "approve" ? { suggested: t.dataset.suggested || "" } : undefined);
-        toast(tail === "approve" ? tf("已写入人格", "Saved to persona") : tf("已驳回备忘", "Memo dismissed")); viewCache.delete(view); await render(true); return;
+        await post(`/api/memos/${encodeURIComponent(target.dataset.bot || "default")}/${encodeURIComponent(target.dataset.group || "")}/${encodeURIComponent(target.dataset.memo || "")}/${tail}`,
+          tail === "approve" ? { suggested: target.dataset.suggested || "" } : undefined);
+        toast(tail === "approve" ? t("toast.memo_approved") : t("toast.memo_rejected")); viewCache.delete(view); await render(true); return;
       }
       if (act === "field-reset") {
         const key = el.dataset.key || "";
         await req(`/api/settings/${encodeURIComponent(key)}`, { method: "DELETE" });
-        toast(tf("已恢复该字段的默认值", "Field reset to default"));
+        toast(t("toast.field_reset"));
         viewCache.delete("rules"); await render(true); return;
       }
       if (act === "settings-reset-all") {
-        if (!window.confirm(tf("清除所有界面覆盖？\n\n所有在界面上改过的参数都会回到环境变量的值，需要重启服务才完全生效。",
-                               "Clear all console overrides? Every value changed here returns to its env value; a restart is needed to fully apply."))) return;
+        if (!window.confirm(t("settings.clear_confirm"))) return;
         await post("/api/settings/reset");
-        toast(tf("已清除全部覆盖，重启后完全生效", "Overrides cleared; restart to apply"));
+        toast(t("settings.cleared"));
         viewCache.delete("rules"); await render(true); return;
       }
       if (act === "memrebuild") {
-        toast(tf("正在重建索引，请稍候…", "Rebuilding index…"));
+        toast(t("settings.mem_rebuilding"));
         const r = await post<any>("/api/memory/rebuild");
-        toast(r.ok ? tf(`已重建 ${r.indexed} 条${r.failed ? `，失败 ${r.failed} 条` : ""}`, `Rebuilt ${r.indexed}${r.failed ? `, ${r.failed} failed` : ""}`) : tf("重建失败", "Rebuild failed"), !r.ok);
+        toast(r.ok ? t("settings.mem_rebuilt", { indexed: r.indexed, extra: r.failed ? t("settings.mem_failed_extra", { n: r.failed }) : "" }) : t("settings.mem_rebuild_failed"), !r.ok);
         return;
       }
       if (act === "ops-load") {
         const box = document.getElementById("ops-body");
-        if (box) box.innerHTML = `<div><span>状态</span><b>加载中…</b></div>`;
+        if (box) box.innerHTML = `<div><span>${t("settings.status")}</span><b>${t("common.loading")}</b></div>`;
         const extra = document.getElementById("ops-extra");
         if (extra) { extra.hidden = true; extra.textContent = ""; }
         const [v, h, c] = await Promise.all([
           req<any>("/api/ops"), req<any>("/api/health"), req<any>("/api/crashes").catch(() => null),
         ]);
-        const crash = c ? Object.entries(c).map(([u, s]: any) => `${u}: 崩溃 ${s.crashes} / 启动 ${s.starts}`).join("<br>") : "—";
-        const checks = Object.entries(h.checks ?? {}).map(([k, ok]) => `${k}: ${ok ? "通过" : "未通过"}`).join("<br>");
+        const crash = c ? Object.entries(c).map(([u, s]: any) => t("settings.crash_line", { unit: u, crashes: s.crashes, starts: s.starts })).join("<br>") : t("common.none");
+        const checks = Object.entries(h.checks ?? {}).map(([k, ok]) => t("settings.check_line", { key: k, ok: ok ? t("health.pass") : t("health.fail") })).join("<br>");
         if (box) box.innerHTML = [
-          `<div><span>版本</span><b>${esc(v.display)}</b></div>`,
-          `<div><span>许可</span><b>${esc(v.license)}</b></div>`,
-          `<div><span>自检</span><b>${checks}</b></div>`,
-          `<div><span>稳定性</span><b>${crash}</b></div>`,
+          `<div><span>${t("settings.version")}</span><b>${esc(v.display)}</b></div>`,
+          `<div><span>${t("settings.license")}</span><b>${esc(v.license)}</b></div>`,
+          `<div><span>${t("settings.self_check")}</span><b>${checks}</b></div>`,
+          `<div><span>${t("settings.stability")}</span><b>${crash}</b></div>`,
         ].join("");
         return;
       }
       if (act === "logs-peek") {
         const pre = document.getElementById("ops-log");
-        if (pre) { pre.hidden = false; pre.textContent = "读取中…"; }
+        if (pre) { pre.hidden = false; pre.textContent = t("settings.logs_reading"); }
         const r = await req<any>("/api/logs?unit=newhuman-web&lines=40&level=all");
-        if (pre) pre.textContent = (r.lines ?? []).join("\n") || "（没有日志）";
+        if (pre) pre.textContent = (r.lines ?? []).join("\n") || t("settings.logs_empty");
         return;
       }
       if (act === "memprobe") {
         const r = await post<any>("/api/memory/probe");
         toast(r.ok
-          ? tf(`记忆检索可用 · ${r.model} · ${r.dim} 维 · 已索引 ${r.indexed ?? 0} 条，可召回 ${r.retrievable ?? 0} 条`,
-               `Memory search OK · ${r.model} · ${r.dim} dims · ${r.indexed ?? 0} indexed, ${r.retrievable ?? 0} retrievable`)
-          : tf(`记忆检索不可用：${r.error || "未知原因"}`, `Memory search unavailable: ${r.error || "unknown reason"}`), !r.ok);
+          ? t("settings.memory_ok", { model: r.model, dim: r.dim, indexed: r.indexed ?? 0, retrievable: r.retrievable ?? 0 })
+          : t("settings.memory_fail", { error: r.error || t("common.unknown_reason") }), !r.ok);
         return;
       }
       return;
@@ -1110,11 +1111,11 @@ $("view").addEventListener("click", async (e) => {
       const input = document.getElementById("unlock-pw") as HTMLInputElement | null;
       const msg = document.getElementById("unlock-msg");
       const pw = input?.value.trim() ?? "";
-      if (!pw) { if (msg) { msg.hidden = false; msg.textContent = "请输入口令。"; } return; }
+      if (!pw) { if (msg) { msg.hidden = false; msg.textContent = t("lock.required"); } return; }
       rememberPw(pw);
       try {
         await req("/api/health");
-        toast(tf("已进入控制台", "Console unlocked"));
+        toast(t("lock.unlocked"));
         viewCache.clear();
         await render(true);
       } catch (e) {
@@ -1132,14 +1133,14 @@ $("view").addEventListener("click", async (e) => {
       const ta = document.getElementById("turn-text") as HTMLTextAreaElement | null;
       const btn = document.getElementById("turn-send") as HTMLButtonElement | null;
       const text = ta?.value.trim();
-      if (!text) { toast(tf("先写一句要发送的内容", "Type a message first"), true); return; }
+      if (!text) { toast(t("toast.type_first"), true); return; }
       const turnMode = mode;
       sending = true;
       if (ta) ta.value = "";
       const out = document.getElementById("turn-out");
       if (out) { out.hidden = false; out.textContent = ""; }
       const label = btn?.textContent ?? "";
-      if (btn) { btn.disabled = true; btn.textContent = tf("处理中…", "Working…"); }
+      if (btn) { btn.disabled = true; btn.textContent = t("toast.working"); }
       try {
         const ok = await streamTurn(text, turnMode);
         if (!ok) {
@@ -1156,7 +1157,7 @@ $("view").addEventListener("click", async (e) => {
       } finally {
         sending = false;
         const again = document.getElementById("turn-send") as HTMLButtonElement | null;
-        if (again) { again.disabled = false; again.textContent = label || (turnMode === "edit" ? "写入人格" : "发送演练"); }
+        if (again) { again.disabled = false; again.textContent = label || (turnMode === "edit" ? t("chats.save_persona") : t("chats.send_test")); }
       }
       return;
     }
@@ -1175,13 +1176,13 @@ $("view").addEventListener("click", async (e) => {
         api_key: ($("pv-key") as HTMLInputElement).value.trim(),
         api_key_env: ($("pv-env") as HTMLInputElement).value.trim(),
       };
-      try { await post("/api/providers", body); toast(tf("供应商已保存", "Provider saved")); (document.getElementById("provider-dialog") as HTMLDialogElement | null)?.close(); viewCache.clear(); await render(true); }
+      try { await post("/api/providers", body); toast(t("toast.provider_saved")); (document.getElementById("provider-dialog") as HTMLDialogElement | null)?.close(); viewCache.clear(); await render(true); }
       catch (e) { toast((e as Error).message, true); }
       return;
     }
     if (id === "pv-del") {
-      const pid = t!.dataset.id || "";
-      if (!window.confirm(tf("删除供应商 " + pid + "？", "Delete provider " + pid + "?"))) return;
+      const pid = target!.dataset.id || "";
+      if (!window.confirm(t("providers.delete_confirm", { id: pid }))) return;
       try { await fetch("/api/providers/" + encodeURIComponent(pid), { method: "DELETE" }); viewCache.clear(); await render(true); }
       catch (e) { toast((e as Error).message, true); }
       return;
@@ -1190,19 +1191,19 @@ $("view").addEventListener("click", async (e) => {
       const r = await post<any>("/api/models/refresh");
       const box = document.getElementById("provider-out");
       if (box) { box.hidden = false; box.textContent = JSON.stringify(r.providers ?? r, null, 2); }
-      toast(tf("模型列表已刷新", "Model lists refreshed"));
+      toast(t("toast.models_refreshed"));
       return;
     }
     if (id === "pv-test") {
       const pid = el.dataset.id || "default";
       const r = await post<any>("/api/providers/" + encodeURIComponent(pid) + "/probe");
-      toast(r.ok ? tf(`${pid} 可用 · ${r.model_count} 个模型`, `${pid} OK · ${r.model_count} models`) : tf(`不可用：${r.error}`, `Unavailable: ${r.error}`), !r.ok);
+      toast(r.ok ? t("providers.test_ok", { id: pid, n: r.model_count }) : t("providers.test_fail", { id: pid, error: r.error }), !r.ok);
       return;
     }
     if (id === "pv-models") {
-      const pid = t!.dataset.id || "default";
+      const pid = target!.dataset.id || "default";
       const out = $("provider-out");
-      out.textContent = tf("正在读取模型…", "Loading models…");
+      out.textContent = t("providers.loading_models");
       try {
         const data = await req<{ models: any[] }>("/api/models?provider=" + encodeURIComponent(pid));
         out.textContent = data.models.map(m => m.id + "  chat=" + m.capabilities.chat + " vision=" + m.capabilities.vision + " embed=" + m.capabilities.embedding + " reasoning=" + m.capabilities.reasoning).join("\n");
@@ -1219,26 +1220,26 @@ $("view").addEventListener("click", async (e) => {
       const name = ($("prompt-name") as HTMLSelectElement).value;
       const text = ($("prompt-text") as HTMLTextAreaElement).value;
       if (loadedPrompt !== name) {
-        toast(tf("当前内容属于另一份提示词，请先点「读取提示词」。", "This content belongs to another prompt. Click Load first."), true); return;
+        toast(t("toast.prompt_wrong"), true); return;
       }
-      const ok = window.confirm(`保存提示词？\n\n这会替换服务器上的「${({ main: "主对话", post: "后处理", edit: "改人格" } as Record<string, string>)[name] ?? name}」提示词，下一轮起生效。\n机器人的人格不受影响——人格在「群聊 → 人格」里改。`);
+      const ok = window.confirm(t("prompt.save_confirm", { label: promptLabel(name) }));
       if (!ok) return;
       await post(`/api/prompts/${name}`, { text });
-      toast(tf("已保存提示词（人格未改动）", "Prompt saved (persona unchanged)")); return;
+      toast(t("toast.prompt_saved")); return;
     }
     if (id === "prompt-reset") {
       const name = ($("prompt-name") as HTMLSelectElement).value;
-      const label = ({ main: "主对话", post: "后处理", edit: "改人格" } as Record<string, string>)[name] ?? name;
-      if (!window.confirm(`把「${label}」提示词恢复为默认？\n\n你改过的内容会丢失，无法撤销。`)) return;
+      const label = promptLabel(name);
+      if (!window.confirm(t("prompt.reset_confirm", { label }))) return;
       await post(`/api/prompts/${name}/reset`);
       const r = await req<any>(`/api/prompts/${name}`);
       ($("prompt-text") as HTMLTextAreaElement).value = r.text ?? "";
-      toast(tf("已恢复默认提示词", "Reset to default prompt")); return;
+      toast(t("toast.prompt_reset")); return;
     }
     if (id === "settings-save" || id === "settings-save-2") {
       const saveBtns = document.querySelectorAll<HTMLButtonElement>("#settings-save, #settings-save-2");
       const oldLabels = Array.from(saveBtns).map((b) => b.textContent ?? "");
-      saveBtns.forEach((b) => { b.disabled = true; b.textContent = tf("保存中…", "Saving…"); });
+      saveBtns.forEach((b) => { b.disabled = true; b.textContent = t("settings.saving"); });
       const payload: Record<string, unknown> = {};
       document.querySelectorAll<HTMLInputElement | HTMLSelectElement>("[data-key]").forEach((el) => {
         const raw = el.value.trim();
@@ -1247,12 +1248,12 @@ $("view").addEventListener("click", async (e) => {
       });
       const r = await post<any>("/api/settings", payload);
       if (Array.isArray(r.ignored) && r.ignored.length) {
-        toast(tf(`以下字段未保存：${r.ignored.join("、")}`, `Not saved: ${r.ignored.join(", ")}`), true); return;
+        toast(t("settings.not_saved", { fields: r.ignored.join(", ") }), true); return;
       }
       toast(r.restart_required && r.restart_required.length
-        ? tf("已保存。以下参数要重启服务才生效：systemctl restart newhuman-web", "Saved. These apply after a restart: systemctl restart newhuman-web")
-        : tf("参数已保存", "Settings saved"));
-      saveBtns.forEach((b, i) => { b.disabled = false; b.textContent = oldLabels[i] || "保存参数"; });
+        ? t("settings.saved_restart")
+        : t("toast.saved"));
+      saveBtns.forEach((b, i) => { b.disabled = false; b.textContent = oldLabels[i] || t("settings.save_params"); });
       viewCache.delete("rules"); await render(true); return;
     }
     if (id === "bot-add") {
@@ -1264,7 +1265,7 @@ $("view").addEventListener("click", async (e) => {
       if (env) body.secret_env = env;
       const r = await post<any>("/api/bots", body);
       editingBot = null;
-      if (r.ok) { toast(tf("机器人已添加", "Bot added")); (document.getElementById("app-dialog") as HTMLDialogElement | null)?.close(); viewCache.delete("bots"); await render(true); } else toast(tf(`没能添加机器人：${r.error || "未知原因"}。检查机器人 ID 是否重复、App ID 是否填写。`, `Could not add the bot: ${r.error || "unknown reason"}. Check that the Bot ID is unique and the App ID is filled in.`), true); return;
+      if (r.ok) { toast(t("toast.bot_added")); (document.getElementById("app-dialog") as HTMLDialogElement | null)?.close(); viewCache.delete("bots"); await render(true); } else toast(t("bots.add_failed", { error: r.error || t("common.unknown_reason") }), true); return;
     }
   } catch (err) {
     toast((err as Error).message, true);

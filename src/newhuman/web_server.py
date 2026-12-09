@@ -421,6 +421,7 @@ def providers_list():
     builtin = {
         "id": "default",
         "name": "主接口（环境变量）",
+        "name_key": "providers.builtin_name",
         "base_url": settings.openai_base_url,
         "api_key_env": "OPENAI_API_KEY",
         "has_api_key": bool(settings.openai_api_key),
@@ -930,9 +931,13 @@ def get_settings():
         value = settings.openai_base_url if key == "openai_base_url" else getattr(settings, key, None)
         env_name = meta.get("env", "")
         source = "override" if key in stored else ("env" if env_name and os.getenv(env_name) else "default")
+        unit = meta.get("unit")
         fields.append({
-            "key": key, "label": meta.get("label", key), "unit": meta.get("unit"),
-            "help": meta.get("help", ""), "group": meta.get("group", "other"),
+            "key": key, "label": meta.get("label", key), "unit": unit,
+            "label_key": f"settings.field.{key}.label",
+            "help": meta.get("help", ""), "help_key": f"settings.field.{key}.help" if meta.get("help") else None,
+            "unit_key": {"秒": "unit.seconds", "条": "unit.messages", "Token": "unit.tokens"}.get(unit or ""),
+            "group": meta.get("group", "other"),
             "enum": meta.get("enum"), "min": meta.get("min"), "max": meta.get("max"),
             "value": value, "source": source, "restart": key in RESTART_FIELDS,
         })
