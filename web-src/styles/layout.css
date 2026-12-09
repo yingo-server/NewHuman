@@ -98,3 +98,16 @@
   .stats { grid-template-columns: 1fr 1fr; }
   .stat b { font-size: 21px; }
 }
+
+/* overview traffic matrix: today vs cumulative */
+.traffic { border: 1px solid var(--line); background: rgba(1, 8, 4, .55); margin: 2px 0 14px; }
+.traffic-row { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: 12px 24px; align-items: baseline; padding: 9px 12px; border-top: 1px dashed var(--line); }
+.traffic-row:first-child { border-top: 0; }
+.traffic-row.head { color: var(--dim); font-size: 10px; letter-spacing: .14em; text-transform: uppercase; }
+.traffic-row span:first-child { color: var(--muted); }
+.traffic-row b { color: var(--primary); font-weight: 500; font-variant-numeric: tabular-nums; text-align: right; min-width: 82px; text-shadow: var(--glow); }
+.traffic-row.head span:not(:first-child) { color: var(--muted); text-align: right; }
+@media (max-width: 420px) {
+  .traffic-row { grid-template-columns: minmax(0, 1fr) auto auto; gap: 8px 12px; padding: 8px 9px; }
+  .traffic-row b { min-width: 56px; font-size: 13px; }
+}

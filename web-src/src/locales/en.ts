@@ -35,6 +35,13 @@ export const EN = {
   "common.yes": "Yes",
   "common.no": "No",
 
+  "run.metric": "Metric",
+  "run.today": "Today",
+  "run.total": "Total",
+  "run.input": "Input tokens",
+  "run.output": "Output tokens",
+  "run.received": "Received",
+  "run.sent": "Sent",
   "run.title": "Runtime",
   "run.input_tokens": "Input tokens today",
   "run.output_tokens": "Output tokens today",

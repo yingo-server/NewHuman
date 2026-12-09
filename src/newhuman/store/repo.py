@@ -313,18 +313,34 @@ class Repo:
     def add_stats(self, gid: str, in_count: int = 0, out_count: int = 0,
                   usage: dict | None = None) -> None:
         path = self.gdir(gid) / "stats.json"
+        day = today()
 
         def mutate(data):
-            data["day"] = today()
+            # Daily counters roll over at midnight; cumulative counters never reset.
+            if data.get("day") != day:
+                data["day"] = day
+                data["day_in_count"] = 0
+                data["day_out_count"] = 0
+                data["day_usage"] = {"input_tokens": 0, "output_tokens": 0}
+            data.setdefault("day_in_count", 0)
+            data.setdefault("day_out_count", 0)
+            data.setdefault("day_usage", {"input_tokens": 0, "output_tokens": 0})
+            data["day_in_count"] += in_count
+            data["day_out_count"] += out_count
             data["in_count"] = data.get("in_count", 0) + in_count
             data["out_count"] = data.get("out_count", 0) + out_count
             u = data.setdefault("usage", {"input_tokens": 0, "output_tokens": 0})
+            d = data["day_usage"]
             if usage:
                 u["input_tokens"] = u.get("input_tokens", 0) + usage.get("input_tokens", 0)
                 u["output_tokens"] = u.get("output_tokens", 0) + usage.get("output_tokens", 0)
+                d["input_tokens"] = d.get("input_tokens", 0) + usage.get("input_tokens", 0)
+                d["output_tokens"] = d.get("output_tokens", 0) + usage.get("output_tokens", 0)
             data["updated_at"] = now_ts()
 
-        update_json(path, {"schema": 1, "day": today(), "in_count": 0, "out_count": 0,
+        update_json(path, {"schema": 2, "day": day, "day_in_count": 0, "day_out_count": 0,
+                           "day_usage": {"input_tokens": 0, "output_tokens": 0},
+                           "in_count": 0, "out_count": 0,
                            "usage": {"input_tokens": 0, "output_tokens": 0}}, mutate)
         self.touch_index(gid, in_count, out_count, usage)
 
@@ -335,9 +351,33 @@ class Repo:
             "out_count": sum(1 for r in records if r["dir"] == "out" and r["status"] != "refused"),
         }
 
+    def daily_stats(self, gid: str) -> dict:
+        """Today's message counts and token usage, independent of stats rollover."""
+        lt = time.localtime()
+        start = int(time.mktime((lt.tm_year, lt.tm_mon, lt.tm_mday, 0, 0, 0, 0, 0, -1)))
+        records = self.messages(gid, 100000)
+        in_count = sum(1 for r in records if r.get("dir") == "in" and int(r.get("ts", 0)) >= start)
+        out_count = sum(1 for r in records
+                        if r.get("dir") == "out" and r.get("status") != "refused"
+                        and int(r.get("ts", 0)) >= start)
+        usage = {"input_tokens": 0, "output_tokens": 0}
+        path = self.gdir(gid) / f"debug-{today()}.json"
+        data = read_json(path, {"turns": []})
+        for turn in data.get("turns", []):
+            if int(turn.get("ts", 0)) < start:
+                continue
+            for step in turn.get("steps", []):
+                u = step.get("usage") or {}
+                if step.get("kind") == "llm":
+                    usage["input_tokens"] += int(u.get("input_tokens", 0) or 0)
+                    usage["output_tokens"] += int(u.get("output_tokens", 0) or 0)
+        return {"in_count": in_count, "out_count": out_count, "usage": usage}
+
     def group_stats(self, gid: str) -> dict:
         return read_json(self.gdir(gid) / "stats.json",
-                         {"schema": 1, "day": today(), "in_count": 0, "out_count": 0,
+                         {"schema": 2, "day": today(), "day_in_count": 0, "day_out_count": 0,
+                          "in_count": 0, "out_count": 0,
+                          "day_usage": {"input_tokens": 0, "output_tokens": 0},
                           "usage": {"input_tokens": 0, "output_tokens": 0}})
 
     def analytics(self, gid: str) -> dict:
@@ -408,10 +448,14 @@ class Repo:
         groups: dict[str, dict] = {}
         total = {"in_count": 0, "out_count": 0,
                  "usage": {"input_tokens": 0, "output_tokens": 0}}
+        daily = {"in_count": 0, "out_count": 0,
+                 "usage": {"input_tokens": 0, "output_tokens": 0}}
+        day = today()
         for bot_id, repo in iter_bot_repos(self.root):
             for gid in repo.group_ids():
                 s = repo.group_stats(gid)
                 counts = repo.count_messages(gid)
+                ds = repo.daily_stats(gid)
                 key = f"{bot_id}/{gid}"
                 groups[key] = {
                     "bot_id": bot_id,
@@ -419,12 +463,17 @@ class Repo:
                     "in_count": counts["in_count"],
                     "out_count": counts["out_count"],
                     "usage": s.get("usage", {"input_tokens": 0, "output_tokens": 0}),
+                    "today": ds,
                 }
                 total["in_count"] += counts["in_count"]
                 total["out_count"] += counts["out_count"]
                 total["usage"]["input_tokens"] += s.get("usage", {}).get("input_tokens", 0)
                 total["usage"]["output_tokens"] += s.get("usage", {}).get("output_tokens", 0)
-        data = {"schema": 1, "day": today(), **total, "groups": groups,
+                daily["in_count"] += ds["in_count"]
+                daily["out_count"] += ds["out_count"]
+                daily["usage"]["input_tokens"] += ds["usage"]["input_tokens"]
+                daily["usage"]["output_tokens"] += ds["usage"]["output_tokens"]
+        data = {"schema": 2, "day": day, **total, "today": daily, "groups": groups,
                 "updated_at": now_ts()}
         write_json(self.stats_path(), data)
         return data

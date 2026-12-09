@@ -6,7 +6,9 @@ import { card, clock, esc, kv, num, sec } from "../core/dom";
 
 export function renderOverview(data: any): string {
   const st = data.stats ?? {};
-  const us = st.usage ?? {};
+  const totalUsage = st.usage ?? {};
+  const today = st.today ?? { in_count: 0, out_count: 0, usage: {} };
+  const todayUsage = today.usage ?? {};
   const rt = data.runtime ?? {};
   const healthy = st.health ?? {};
 
@@ -16,11 +18,12 @@ export function renderOverview(data: any): string {
     : `<div class="notice">${t("run.health_none")}</div>`;
 
   return card(t("run.title"), `
-    <div class="stats">
-      <div class="stat">${t("run.input_tokens")}<b data-ov="input_tokens">${num(us.input_tokens)}</b></div>
-      <div class="stat">${t("run.output_tokens")}<b data-ov="output_tokens">${num(us.output_tokens)}</b></div>
-      <div class="stat">${t("run.in_count")}<b data-ov="in_count">${num(st.in_count)}</b></div>
-      <div class="stat">${t("run.out_count")}<b data-ov="out_count">${num(st.out_count)}</b></div>
+    <div class="traffic">
+      <div class="traffic-row head"><span>${t("run.metric")}</span><span>${t("run.today")}</span><span>${t("run.total")}</span></div>
+      <div class="traffic-row"><span>${t("run.input")}</span><b data-ov="today_input">${num(todayUsage.input_tokens)}</b><b data-ov="total_input">${num(totalUsage.input_tokens)}</b></div>
+      <div class="traffic-row"><span>${t("run.output")}</span><b data-ov="today_output">${num(todayUsage.output_tokens)}</b><b data-ov="total_output">${num(totalUsage.output_tokens)}</b></div>
+      <div class="traffic-row"><span>${t("run.received")}</span><b data-ov="today_in">${num(today.in_count)}</b><b data-ov="total_in">${num(st.in_count)}</b></div>
+      <div class="traffic-row"><span>${t("run.sent")}</span><b data-ov="today_out">${num(today.out_count)}</b><b data-ov="total_out">${num(st.out_count)}</b></div>
     </div>
     ${kv([
       [t("run.uptime"), `<span data-rt="uptime">${sec(rt.uptime_seconds)}</span>`],

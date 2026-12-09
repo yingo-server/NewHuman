@@ -35,6 +35,13 @@ export const ZH = {
   "common.yes": "支持",
   "common.no": "不支持",
 
+  "run.metric": "指标",
+  "run.today": "今日",
+  "run.total": "累计",
+  "run.input": "输入 Token",
+  "run.output": "输出 Token",
+  "run.received": "收到消息",
+  "run.sent": "发出消息",
   "run.title": "运行状态",
   "run.input_tokens": "今日输入 Token",
   "run.output_tokens": "今日输出 Token",
