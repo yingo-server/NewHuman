@@ -22,6 +22,7 @@ let ov: any = null;
 let subpane: "transcript" | "persona" | "security" | "stats" = "transcript";
 let sending = false;
 let liveBusy = false;
+let lastView: ViewName | null = null;
 const cache = new Map<string, { t: number; v: any }>();
 
 // ---------- helpers ----------
@@ -224,14 +225,14 @@ function picker(bots: any[] = [], groups: any[] = []): string {
   return `<div class="toolbar" style="margin:0;gap:8px">
     <label class="field" style="margin:0;flex:0 0 150px"><span>${t("chats.bot")}</span>
       <select id="bot-select">${bots.map((b: any) => `<option value="${esc(b.id)}"${b.id === bot ? " selected" : ""}>${esc(b.name || b.id)}</option>`).join("")}</select></label>
-    <label class="field" style="margin:0;flex:1 1 auto"><span>${t("chats.session")}</span>
+    <div class="field" style="margin:0;flex:1 1 auto"><span class="label-line">${t("chats.session")}
+      <button class="link picker-rename" data-act="group-note">${t("chats.rename")}</button></span>
       <select id="group-select" style="width:100%">${mine.map((g: any) => {
         const v = g.session_id || g.group_id;
         const kind = g.kind === "private" ? t("chats.private") : t("chats.group");
         const label = (g.note ? `${g.note} · ` : "") + kind + " " + String(g.group_id).slice(-6);
         return `<option value="${esc(v)}"${v === group ? " selected" : ""} data-raw>${esc(label)}</option>`;
-      }).join("")}</select></label>
-    <button data-act="group-note">${t("chats.rename")}</button>
+      }).join("")}</select></div>
   </div>`;
 }
 
@@ -243,7 +244,8 @@ function bubble(m: any): string {
     const tail = last4 && who !== last4 ? last4 : "";
     return `<div class="msg in">
       <div class="msg-head"><b>${esc(who)}</b><span class="mono">${esc(tail)}</span><span>${clock(m.ts)}</span></div>
-      <div class="msg-text" data-raw>${esc(m.raw_text)}</div>
+      <div class="msg-text${String(m.raw_text || "").length > 160 ? " clamp" : ""}" data-raw>${esc(m.raw_text)}</div>
+      ${String(m.raw_text || "").length > 160 ? `<button class="link msg-more" data-act="msg-more">${t("chats.more")}</button>` : ""}
     </div>`;
   }
   if (m.status === "refused") {
@@ -255,7 +257,8 @@ function bubble(m: any): string {
   }
   return `<div class="msg out">
     <div class="msg-head"><b>${t("chats.bot")}</b><span>${clock(m.ts)}</span></div>
-    <div class="msg-text" data-raw>${esc(m.post_text || m.raw_text)}</div>
+    <div class="msg-text${String(m.post_text || m.raw_text || "").length > 160 ? " clamp" : ""}" data-raw>${esc(m.post_text || m.raw_text)}</div>
+    ${String(m.post_text || m.raw_text || "").length > 160 ? `<button class="link msg-more" data-act="msg-more">${t("chats.more")}</button>` : ""}
     <details><summary>${t("chats.raw_and_post")}</summary>
       <div class="muted">${t("chats.raw")}</div><pre>${esc(m.raw_text || "")}</pre>
       <div class="muted">${t("chats.post_result")}</div><pre>${esc(m.post_text || "")}</pre>
@@ -334,21 +337,23 @@ async function renderGroups(): Promise<string> {
     </div>
     <div data-pane="transcript"${subpane === "transcript" ? "" : " hidden"}>
       <div class="toolbar">
-        <button data-act="jump-latest">${t("chats.jump_latest")}</button>
-        <button data-act="toggle-order">${order === "asc" ? t("chats.newest_first") : t("chats.oldest_first")}</button>
+        <button class="small" data-act="jump-latest">${t("chats.jump_latest")}</button>
+        <button class="small" data-act="toggle-order">${order === "asc" ? t("chats.newest_first") : t("chats.oldest_first")}</button>
       </div>
       <div id="thread" data-live="thread">${transcript}</div>
     </div>
     <div data-pane="persona"${subpane === "persona" ? "" : " hidden"}>
-      ${persona}
-      <div class="toolbar" style="margin-top:14px">
-        <button data-mode="edit" class="${mode === "edit" ? "primary" : ""}">${t("chats.edit_persona")}</button>
-        <button data-mode="chat" class="${mode === "chat" ? "primary" : ""}">${t("chats.test_reply")}</button>
+      <div class="composer">
+        <div class="seg" style="margin-bottom:10px">
+          <button data-mode="edit" class="${mode === "edit" ? "on" : ""}">${t("chats.edit_persona")}</button>
+          <button data-mode="chat" class="${mode === "chat" ? "on" : ""}">${t("chats.test_reply")}</button>
+        </div>
+        <label class="field"><span>${mode === "edit" ? t("chats.persona_desc") : t("chats.simulate")}</span>
+          <textarea id="turn-text" rows="3" placeholder="${mode === "edit" ? t("chats.persona_ph") : t("chats.simulate_ph")}"></textarea></label>
+        <div class="toolbar"><button id="turn-send" class="primary">${mode === "edit" ? t("chats.save_persona") : t("chats.send_test")}</button><span class="muted" id="turn-hint">${mode === "edit" ? t("chats.persona_hint") : t("chats.test_hint")}</span></div>
+        <pre id="turn-out" class="turn-out"></pre>
       </div>
-      <label class="field"><span>${mode === "edit" ? t("chats.persona_desc") : t("chats.simulate")}</span>
-        <textarea id="turn-text" rows="3" placeholder="${mode === "edit" ? t("chats.persona_ph") : t("chats.simulate_ph")}"></textarea></label>
-      <div class="toolbar"><button id="turn-send" class="primary">${mode === "edit" ? t("chats.save_persona") : t("chats.send_test")}</button><span class="muted" id="turn-hint">${mode === "edit" ? t("chats.persona_hint") : t("chats.test_hint")}</span></div>
-      <pre id="turn-out" class="turn-out"></pre>
+      <div class="persona-history">${persona}</div>
     </div>
     <div data-pane="security"${subpane === "security" ? "" : " hidden"}>
       <h3>${t("chats.manual_block")}</h3>
@@ -446,11 +451,13 @@ async function renderProviders(): Promise<string> {
     </dialog>`);
 }
 async function renderRules(): Promise<string> {
-  const [settings, memos, modelData] = await Promise.all([
+  const [settings, memos, modelData, initialPrompt] = await Promise.all([
     req<any>("/api/settings"),
     req<any>("/api/memos").catch(() => ({ memos: [] })),
     req<any>("/api/models?provider=all").catch(() => ({ providers: [] })),
+    req<any>("/api/prompts/main").catch(() => ({ text: "" })),
   ]);
+  loadedPrompt = "main";
   const modelIds: string[] = [];
   for (const pv of (modelData.providers ?? [])) {
     for (const m of (pv.models ?? [])) {
@@ -517,7 +524,7 @@ async function renderRules(): Promise<string> {
       </select></label>
       <p class="muted">${t("settings.prompt_help")}</p>
       <label class="field"><span>${t("settings.prompt_content")}</span>
-      <textarea id="prompt-text" rows="12"></textarea></label>
+      <textarea id="prompt-text" rows="10">${esc(initialPrompt.text ?? "")}</textarea></label>
       <div class="toolbar"><button id="prompt-load">${t("settings.load_prompt")}</button><button id="prompt-save" class="primary">${t("settings.save_prompt")}</button><button id="prompt-reset" class="danger">${t("settings.reset_prompt")}</button></div>`)
     + groupCard(t("settings.models_api"), "models",
         `<div class="toolbar"><button id="settings-save" class="primary">${t("settings.save_params")}</button><button data-act="probe-model">${t("settings.test_model")}</button></div><div id="settings-probe" class="output" hidden></div>`)
@@ -611,7 +618,8 @@ async function render(force = false): Promise<void> {
   const host = $("view");
   const se = document.scrollingElement || document.documentElement;
   const keepY = se.scrollTop;
-  const keepBottom = view === "groups" && subpane === "transcript" && nearBottom();
+  const enterGroups = view === "groups" && lastView !== view && subpane === "transcript";
+  const keepBottom = view === "groups" && subpane === "transcript" && (nearBottom() || enterGroups);
   if (!editPw()) {
     host.innerHTML = lockCard();
     applyI18n(document.body);
@@ -634,7 +642,8 @@ async function render(force = false): Promise<void> {
     if (gen !== renderGen || view !== target) return; // 已切走：只存缓存，不覆盖屏幕
     host.innerHTML = html;
     applyI18n(document.body);
-    if (keepBottom) scrollBottom();
+    lastView = view;
+    if (keepBottom) { scrollBottom(); requestAnimationFrame(scrollBottom); }
     else if (keepY > 0) se.scrollTop = Math.min(keepY, se.scrollHeight);
   } catch (err) {
     if (gen !== renderGen) return;
@@ -682,6 +691,7 @@ async function refreshThreadLive(force = false): Promise<void> {
     const msgs = await req<any>(`/api/groups/${encodeURIComponent(bot)}/${encodeURIComponent(group)}/messages?limit=200`);
     const box = document.getElementById("thread");
     if (!box) return;
+    if (box.querySelector("details[open], .msg-text.expanded")) return;
     const html = threadHtml(msgs.records ?? []);
     if (box.innerHTML === html) return;
     const stick = nearBottom();
@@ -781,13 +791,18 @@ function prefetch(): void {
   else setTimeout(step, 1500);
 }
 
-$("nav").addEventListener("click", (e) => {
+$("nav").addEventListener("click", async (e) => {
   const el = (e.target as HTMLElement).closest<HTMLElement>("[data-nav]");
   if (!el) return;
   view = el.dataset.nav as ViewName;
   // 记住当前页，刷新后仍停在这里
   try { history.replaceState(null, "", "#/" + view); } catch { /* ignore */ }
-  void render();
+  await render();
+  if (view === "groups" && subpane === "transcript") {
+    scrollBottom();
+    setTimeout(scrollBottom, 80);
+    setTimeout(scrollBottom, 300);
+  }
 });
 
 $("view").addEventListener("change", (e) => {
@@ -837,7 +852,7 @@ $("view").addEventListener("click", async (e) => {
     mode = target.dataset.mode as "chat" | "edit";
     const host = $("view");
     host.querySelectorAll("[data-mode]").forEach((b) => {
-      b.classList.toggle("primary", (b as HTMLElement).dataset.mode === mode);
+      b.classList.toggle("on", (b as HTMLElement).dataset.mode === mode);
     });
     const ta = document.getElementById("turn-text") as HTMLTextAreaElement | null;
     if (ta) {
@@ -871,6 +886,15 @@ $("view").addEventListener("click", async (e) => {
         }
         order = order === "asc" ? "desc" : "asc";
         target.textContent = order === "asc" ? t("chats.newest_first") : t("chats.oldest_first");
+        return;
+      }
+      if (act === "msg-more") {
+        const box = target.closest(".msg")?.querySelector(".msg-text");
+        if (box) {
+          const open = box.classList.toggle("clamp");
+          box.classList.toggle("expanded", !open);
+          target.textContent = open ? t("chats.more") : t("chats.less");
+        }
         return;
       }
       if (act === "probe-model") {

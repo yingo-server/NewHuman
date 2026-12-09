@@ -63,6 +63,8 @@ export const EN = {
 
   "chats.note_prompt": "Note for this group",
   "chats.trace_title": "Full trace of this turn",
+  "chats.more": "Show more",
+  "chats.less": "Show less",
   "chats.title": "Chats",
   "chats.no_bots": "No bots yet. Add one on the Bots page first.",
   "chats.no_sessions": "This bot has no sessions yet. Add it to a QQ group and @ it once.",

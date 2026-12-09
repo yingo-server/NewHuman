@@ -63,6 +63,8 @@ export const ZH = {
 
   "chats.note_prompt": "这个群的备注名",
   "chats.trace_title": "这一轮的完整过程",
+  "chats.more": "展开全文",
+  "chats.less": "收起",
   "chats.title": "会话",
   "chats.no_bots": "还没有机器人。先去「机器人」页添加一个。",
   "chats.no_sessions": "这个机器人还没有会话。把它拉进 QQ 群并 @ 它一次。",

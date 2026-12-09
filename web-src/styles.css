@@ -173,3 +173,37 @@ button.link:hover { background: transparent; }
 .turn-out:empty { display: none; }
 #ops-extra { max-height: 320px; overflow: auto; }
 #provider-out { max-height: 320px; overflow: auto; }
+
+/* 布局精修：粘性导航、输入区前置、长消息折叠 */
+header { position: sticky; top: 0; z-index: 30; background: rgba(255,255,255,.96); backdrop-filter: blur(8px); }
+.composer { background: #f8fafc; border: 1px solid var(--line); border-radius: var(--radius); padding: 12px; margin: 0 0 14px; }
+.composer .seg { margin-bottom: 10px; }
+.persona-history { border-top: 1px solid var(--line); padding-top: 12px; }
+.msg-text.clamp { display: -webkit-box; -webkit-line-clamp: 6; -webkit-box-orient: vertical; overflow: hidden; }
+.msg-more { margin-top: 6px; }
+.msg .toolbar { margin: 6px 0 0; }
+.msg .toolbar > button { flex: 0 0 auto; width: auto; min-height: 32px; padding: 3px 10px; font-size: 12px; }
+@media (max-width: 760px) {
+  .composer { padding: 10px; }
+  .msg .toolbar > button { width: auto; flex: 0 0 auto; }
+}
+
+/* 列表行操作按钮紧凑化 */
+.row button { min-height: 34px; padding: 4px 10px; font-size: 12px; }
+@media (max-width: 760px) {
+  .row button { flex: 0 1 auto; min-width: 0; }
+}
+
+/* 会话选择器：备注按钮内联，避免独占一行 */
+.label-line { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.picker-rename { width: auto; min-height: 0; padding: 2px 4px; font-size: 12px; }
+
+.toolbar button.small { min-height: 34px; padding: 4px 10px; font-size: 13px; }
+
+/* 桌面端会话：限制气泡宽度，提升可读性 */
+@media (min-width: 900px) {
+  #thread, .persona-history { max-width: 920px; margin-left: auto; margin-right: auto; }
+  .msg { max-width: 76%; }
+  .msg.in { margin-right: auto; }
+  .msg.out { margin-left: auto; }
+}
