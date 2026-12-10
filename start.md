@@ -58,7 +58,7 @@ We call this the **episodic-persona architecture with a publication gate**.
 
 ---
 
-## 2. Claim 1: Usefulness
+## 3. Claim 1: Usefulness
 
 ### 2.1 Statement
 
@@ -102,7 +102,7 @@ The episodic architecture is theoretically more useful because it gives the mode
 
 ---
 
-## 3. Claim 2: Efficiency
+## 4. Claim 2: Efficiency
 
 ### 3.1 Statement
 
@@ -126,7 +126,7 @@ The episodic architecture is theoretically more efficient because it reduces the
 
 ---
 
-## 4. Claim 3: Stability
+## 5. Claim 3: Stability
 
 ### 4.1 Statement
 
@@ -152,7 +152,50 @@ The publication-gated architecture is theoretically more stable because it reduc
 
 ---
 
-## 5. Comparative Summary
+## 6. Claim 4: Mode-Aware Fast Path
+
+### 6.1 Statement
+
+For latency-sensitive adversarial or argumentative turns, a single
+pre-publication gate is the wrong scheduling primitive: by the time the gate
+returns, the conversational turn is already gone. NewHuman therefore makes the
+publication order configurable per mode.
+
+### 6.2 Argument
+
+The runtime detects a conservative `flame` or `debate` mode from the trigger
+message only. If the mode is listed in `fast_path_modes`, the candidate is
+normalized, segmented, published, and only then audited. The post-audit cannot
+un-send the message; its contract is therefore explicitly weaker: emit a
+security event, create a memo, or warn. This is a deliberate availability
+tradeoff, not a claim that the firewall is unnecessary.
+
+The design keeps three boundaries:
+
+- only the trigger message may select a fast mode; a merged batch cannot smuggle
+  a normal message past the gate;
+- each mode has its own model, provider, and token budget, so latency engineering
+  does not collapse into one global model setting;
+- the regular path remains the default outside the configured modes.
+
+A fast path is thus a scheduling decision, while the firewall remains a
+publication-rights decision.
+
+## 7. Claim 5: Portable Explicit Configuration
+
+A persona runtime is only reproducible if its configuration is an artifact.
+NewHuman stores provider endpoints and keys in `data/providers.json` (0600) and
+bot credentials in `data/bots/<id>.env` (0600); environment variables are used
+only for a one-time migration. Copying the project and its `data/` directory to
+a host with the same CPU architecture is therefore sufficient to reconstruct
+the runtime. A bootstrap script recreates the virtual environment and selects a
+compatible Python version, but it does not read the old host's absolute paths.
+
+This separates three things that static-prompt frameworks often conflate:
+source code, deployment configuration, and conversation state. The unit of
+reproduction is the directory, not a machine image.
+
+## 7. Comparative Summary
 
 | Dimension | Static-prompt architecture | NewHuman architecture |
 |---|---|---|
@@ -169,7 +212,7 @@ The table summarizes theoretical tendencies, not measured results. Actual perfor
 
 ---
 
-## 6. Limitations
+## 8. Limitations
 
 1. This preprint does not report experimental results. The claims are theoretical and should be tested empirically.
 2. The usefulness argument assumes that published self-history is available and sufficiently representative.
@@ -180,7 +223,7 @@ The table summarizes theoretical tendencies, not measured results. Actual perfor
 
 ---
 
-## 7. Conclusion
+## 9. Conclusion
 
 NewHuman is theoretically stronger than the conventional static-prompt architecture in the target setting of Chinese IM group chats. Its advantage does not come from better wording inside a prompt. It comes from three structural changes: grounding persona in published self-history, moving behavioral regularity from explicit rules into implicit context, and separating generated material from publication authority.
 
