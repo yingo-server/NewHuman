@@ -260,8 +260,72 @@ def overview():
         for g in repo.groups():
             groups.append({**g, **repo.count_messages(g["group_id"])})
     runtime = repos[0][1].runtime() if repos else {}
+    stats = get_app("default").repo.flush_global_stats()
+
+    series: dict[str, dict] = {}
+    hourly = [0] * 24
+    outcomes = {"pass": 0, "replace": 0, "refuse": 0}
+    by_model: dict[str, int] = {}
+    latency_sum = 0.0
+    latency_weight = 0
+    latency_p95 = 0
+    blocked = 0
+    security_events = 0
+    for bot_id, repo in repos:
+        for gid in repo.group_ids():
+            m = repo.dashboard_metrics(gid, 7)
+            for row in m["series"]:
+                cur = series.setdefault(row["date"], {
+                    "date": row["date"], "in_count": 0, "out_count": 0,
+                    "input_tokens": 0, "output_tokens": 0})
+                for k in ("in_count", "out_count", "input_tokens", "output_tokens"):
+                    cur[k] += int(row.get(k, 0) or 0)
+            for i, n in enumerate(m["hourly"]):
+                hourly[i] += int(n or 0)
+            an = repo.analytics(gid)
+            for k in outcomes:
+                outcomes[k] += int((an.get("outcome") or {}).get(k, 0) or 0)
+            for k, v in (an.get("by_model") or {}).items():
+                by_model[k] = by_model.get(k, 0) + int(v or 0)
+            turns = int(an.get("turns", 0) or 0)
+            if turns:
+                latency_sum += float((an.get("latency_ms") or {}).get("avg", 0) or 0) * turns
+                latency_weight += turns
+                latency_p95 = max(latency_p95, int((an.get("latency_ms") or {}).get("p95", 0) or 0))
+            sec = repo.security(gid)
+            blocked += len(sec.get("filtered", []))
+            security_events += len(sec.get("events", []))
+
+    from newhuman.providers import load_providers
+    provider_count = len(load_providers(settings.data_root)) + 1
+    dashboard = {
+        "series": [series[k] for k in sorted(series)],
+        "hourly": hourly,
+        "outcomes": outcomes,
+        "latency": {"avg": round(latency_sum / latency_weight) if latency_weight else 0,
+                    "p95": latency_p95},
+        "by_model": by_model,
+        "blocked": blocked,
+        "security_events": security_events,
+        "providers": provider_count,
+        "models": {
+            "main": settings.main_model,
+            "post": settings.post_model,
+            "edit": settings.edit_model,
+            "embed": settings.embed_model,
+            "vision": settings.vision_model or None,
+        },
+        "health": {
+            "api_key": bool(settings.openai_api_key),
+            "edit_password": bool(settings.edit_password),
+            "bots": bool(load_bots(settings.data_root)),
+            "model": bool(settings.main_model),
+        },
+        "process": _proc_stats(),
+    }
     return {
-        "stats": get_app("default").repo.flush_global_stats(),
+        "stats": stats,
+        "dashboard": dashboard,
         "groups": groups,
         "runtime": runtime,
         "memos": len(all_pending_memos(settings.data_root)),

@@ -373,6 +373,41 @@ class Repo:
                     usage["output_tokens"] += int(u.get("output_tokens", 0) or 0)
         return {"in_count": in_count, "out_count": out_count, "usage": usage}
 
+    def dashboard_metrics(self, gid: str, days: int = 7) -> dict:
+        """Seven-day message/token series plus today's hourly shape."""
+        records = self.messages(gid, 100000)
+        lt = time.localtime()
+        day_keys = []
+        for offset in range(days - 1, -1, -1):
+            d = time.localtime(time.time() - offset * 86400)
+            day_keys.append(time.strftime("%Y-%m-%d", d))
+        buckets = {d: {"date": d, "in_count": 0, "out_count": 0,
+                       "input_tokens": 0, "output_tokens": 0} for d in day_keys}
+        hourly = [0] * 24
+        today_key = day_keys[-1]
+        for rec in records:
+            ts = int(rec.get("ts", 0) or 0)
+            if not ts:
+                continue
+            key = time.strftime("%Y-%m-%d", time.localtime(ts))
+            if key in buckets:
+                if rec.get("dir") == "in":
+                    buckets[key]["in_count"] += 1
+                elif rec.get("status") != "refused":
+                    buckets[key]["out_count"] += 1
+            if key == today_key:
+                hourly[time.localtime(ts).tm_hour] += 1
+        for d in day_keys:
+            data = read_json(self.gdir(gid) / f"debug-{d}.json", {"turns": []})
+            for turn in data.get("turns", []):
+                for step in turn.get("steps", []):
+                    if step.get("kind") != "llm":
+                        continue
+                    u = step.get("usage") or {}
+                    buckets[d]["input_tokens"] += int(u.get("input_tokens", 0) or 0)
+                    buckets[d]["output_tokens"] += int(u.get("output_tokens", 0) or 0)
+        return {"series": [buckets[d] for d in day_keys], "hourly": hourly}
+
     def group_stats(self, gid: str) -> dict:
         return read_json(self.gdir(gid) / "stats.json",
                          {"schema": 2, "day": today(), "day_in_count": 0, "day_out_count": 0,

@@ -73,6 +73,24 @@ async function buildViewFor(target: ViewName): Promise<string> {
 
 appHooks.render = render;
 
+function animateCounters(root: HTMLElement): void {
+  const reduced = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+  root.querySelectorAll<HTMLElement>("[data-count]").forEach((el) => {
+    const target = Number(el.dataset.count || 0);
+    if (!Number.isFinite(target)) return;
+    if (reduced) { el.textContent = num(target); return; }
+    const start = performance.now();
+    const duration = 650;
+    const tick = (now: number) => {
+      const p = Math.min(1, (now - start) / duration);
+      const eased = 1 - Math.pow(1 - p, 3);
+      el.textContent = num(Math.round(target * eased));
+      if (p < 1) requestAnimationFrame(tick);
+    };
+    requestAnimationFrame(tick);
+  });
+}
+
 async function render(force = false): Promise<void> {
   const gen = ++renderGen;
   nav();
@@ -103,6 +121,10 @@ async function render(force = false): Promise<void> {
     if (gen !== renderGen || state.view !== target) return; // 已切走：只存缓存，不覆盖屏幕
     host.innerHTML = html;
     applyI18n(document.body);
+    host.classList.remove("view-in");
+    void host.offsetWidth;
+    host.classList.add("view-in");
+    animateCounters(host);
     state.lastView = state.view;
     if (keepBottom) { scrollBottom(); requestAnimationFrame(scrollBottom); }
     else if (keepY > 0) se.scrollTop = Math.min(keepY, se.scrollHeight);
@@ -142,6 +164,12 @@ async function refreshOverviewLive(): Promise<void> {
     overviewNumber("total_output", num(us.output_tokens));
     overviewNumber("total_in", num(st.in_count));
     overviewNumber("total_out", num(st.out_count));
+    overviewNumber("today_tokens", num(Number(tu.input_tokens || 0) + Number(tu.output_tokens || 0)));
+    overviewNumber("total_tokens", num(Number(us.input_tokens || 0) + Number(us.output_tokens || 0)));
+    overviewNumber("today_messages", num(Number(today.in_count || 0) + Number(today.out_count || 0)));
+    overviewNumber("total_messages", num(Number(st.in_count || 0) + Number(st.out_count || 0)));
+    overviewNumber("sessions", num((data.groups ?? []).length));
+    overviewNumber("memos", num(data.memos));
     overviewNumber("starts", num(rt.starts));
     overviewNumber("groups", String((data.groups ?? []).length));
     overviewNumber("bots", num(data.bots));

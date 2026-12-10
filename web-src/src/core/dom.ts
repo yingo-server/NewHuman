@@ -41,8 +41,8 @@ export function toast(msg: string, bad = false): void {
 export const card = (title: string, body: string): string =>
   `<section class="card"><h2>${esc(title)}</h2>${body}</section>`;
 
-export const kv = (rows: Array<[string, string]>): string =>
-  `<div class="kv">${rows.map(([k, v]) =>
+export const kv = (rows: Array<[string, string]>, cls = ""): string =>
+  `<div class="kv ${cls}">${rows.map(([k, v]) =>
     `<div><span>${esc(k)}</span><b>${v}</b></div>`).join("")}</div>`;
 
 export function nearBottom(): boolean {
