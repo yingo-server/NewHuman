@@ -21,6 +21,7 @@ import os
 import logging
 import sys
 import time
+from pathlib import Path
 
 import botpy
 from botpy.message import GroupMessage
@@ -76,7 +77,7 @@ class BotRunner(botpy.Client):
                 "kind": "send_blocked", "action": "drop",
                 "note": "passive budget spent; enable active_message for longer replies",
             })
-            return
+            raise RuntimeError("passive budget spent and active messaging disabled")
 
         try:
             if use_passive:
@@ -91,6 +92,7 @@ class BotRunner(botpy.Client):
                 )
         except Exception as e:  # noqa: BLE001
             log.error("send_failed bot=%s session=%s error=%s", self.bot_id, group_id, e)
+            raise
 
     async def on_group_at_message_create(self, message: GroupMessage):
         await self._ingest(message, mentioned=True, respond=True)
@@ -140,7 +142,8 @@ def bots_from_env() -> list[dict]:
                 write_bot_secret(settings.data_root, b["id"], legacy)
         if b.pop("secret_env", None) is not None:
             upsert_bot(settings.data_root, b)
-    app_id = os.getenv("QQ_APP_ID", "").strip()
+    marker = Path(settings.data_root) / ".env-migrated"
+    app_id = "" if marker.is_file() else os.getenv("QQ_APP_ID", "").strip()
     bot_id = os.getenv("NEWHUMAN_BOT_ID", "default").strip() or "default"
     if app_id and not any(b.get("id") == bot_id for b in registered):
         secret = os.getenv("QQ_APP_SECRET", "").strip()
@@ -155,6 +158,10 @@ def bots_from_env() -> list[dict]:
             "enabled": True,
         })
         registered = [b for b in load_bots(settings.data_root) if b.get("enabled", True)]
+    try:
+        marker.touch(exist_ok=True)
+    except OSError:
+        pass
     return registered
 
 

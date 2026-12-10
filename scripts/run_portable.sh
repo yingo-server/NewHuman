@@ -11,6 +11,10 @@ if [ -z "$PY" ]; then
   done
 fi
 if ! command -v "$PY" >/dev/null 2>&1; then echo "python3 not found" >&2; exit 1; fi
+if [ -e .venv/bin/python ] && ! .venv/bin/python -c 'import sys' >/dev/null 2>&1; then
+  echo "stale .venv (wrong arch or paths); recreating" >&2
+  rm -rf .venv
+fi
 USE_UV=0
 UV_BIN="${UV_BIN:-$(command -v uv 2>/dev/null || true)}"
 [ -n "$UV_BIN" ] || { [ -x "$HOME/.local/bin/uv" ] && UV_BIN="$HOME/.local/bin/uv"; }
@@ -35,8 +39,12 @@ if [ "$MODE_PRE" = "all" ] || [ "$MODE_PRE" = "qq" ]; then
 fi
 
 export PYTHONPATH="$ROOT/src"
-export NEWHUMAN_DATA_ROOT="${NEWHUMAN_DATA_ROOT:-$ROOT/data}"
+if [ -n "${NEWHUMAN_DATA_ROOT:-}" ] && [ "$NEWHUMAN_DATA_ROOT" != "$ROOT/data" ]; then
+  echo "ignoring inherited NEWHUMAN_DATA_ROOT=$NEWHUMAN_DATA_ROOT" >&2
+fi
+export NEWHUMAN_DATA_ROOT="$ROOT/data"
 mkdir -p "$NEWHUMAN_DATA_ROOT"
+chmod 700 "$NEWHUMAN_DATA_ROOT" 2>/dev/null || true
 
 MODE="${1:-all}"
 case "$MODE" in

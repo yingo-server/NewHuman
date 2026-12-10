@@ -114,7 +114,8 @@ class Pipeline:
         turn_id = new_id("turn")
         trigger_ids = [r["id"] for r in records] if record else []
         incoming = [f"{r['sender_name']}({r['sender_id'][-4:]}): {r['raw_text']}" for r in records]
-        sender = records[-1]["sender_id"] if records else "unknown"
+        senders = {r.get("sender_id") for r in records}
+        sender = records[-1]["sender_id"] if len(senders) == 1 and records else ""
         steps: list[dict] = [{"kind": "in", "texts": [r["raw_text"] for r in records]}]
         usage_total = {"input_tokens": 0, "output_tokens": 0}
 
@@ -124,7 +125,7 @@ class Pipeline:
         if (self.settings.vision_enabled or "auto").lower() != "off":
             images = await collect_images(records, root=self.repo.root)
         steps.append({"kind": "context", "main_chars": len(context_main),
-                      "recalled": list(getattr(self.ctx, "recalled", []) or []),
+                      "recalled": recalled,
                       "images": len(images)})
 
         if emit:
@@ -134,8 +135,8 @@ class Pipeline:
             if emit:
                 await emit({"type": "delta", "stage": "main", "text": text})
 
-        turn_text = " ".join(r.get("raw_text") or "" for r in records)
-        mode = detect(turn_text) if (self.settings.mode_detection or "auto") == "auto" else "normal"
+        turn_text = (records[-1].get("raw_text") or "") if records else ""
+        mode = detect(turn_text) if (self.settings.mode_detection or "auto").lower() == "auto" else "normal"
         is_fast = mode in fast_modes(self.settings)
         if mode == "flame":
             model = self.settings.flame_model or self.settings.main_model
@@ -209,15 +210,17 @@ class Pipeline:
             final_text = normalize(candidate)
             segments = split_segments(final_text)[:3]
             published = await self._send_segments(gid, segments) if publish else False
-            rec = (self.repo.add_out(gid, turn_id, "sent_fast", "chat", trigger_ids,
-                                     candidate, final_text, reason=f"fast:{mode}")
+            rec = (self.repo.add_out(gid, turn_id, "sent_fast" if published else "failed_fast",
+                                     "chat", trigger_ids, candidate, final_text,
+                                     reason=f"fast:{mode}")
                    if record else {"id": ""})
             self.repo.add_stats(gid, 0, (1 if published else 0) if record else 0, usage_total)
             steps.append({"kind": "publish", "channel": "qq", "ok": published,
                           "message_id": rec.get("id", ""), "fast": True})
             self.repo.debug_append(gid, {"id": turn_id, "ts": now_ts(), "source": "qq",
                                          "mode": mode, "steps": steps})
-            if publish and record and self.settings.fast_path_audit != "off":
+            audit_action = str(self.settings.fast_path_audit or "warn+memo").strip().lower()
+            if publish and record and audit_action != "off":
                 task = asyncio.create_task(self._audit_fast(gid, candidate, post_context, turn_id, mode, sender))
                 self._audit_tasks.add(task)
                 task.add_done_callback(self._audit_tasks.discard)
@@ -313,18 +316,23 @@ class Pipeline:
                 "kind": "fast_audit_error", "action": "warn",
                 "note": f"{mode}: {str(exc)[:140]}", "turn_id": turn_id})
             return
-        if result.decision == "pass" and not result.needs_memo:
-            return
-        action = self.settings.fast_path_audit or "warn+memo"
-        if "warn" in action:
+        try:
+            if result.decision == "pass" and not result.needs_memo:
+                return
+            action = str(self.settings.fast_path_audit or "warn+memo").strip().lower()
+            if "warn" in action:
+                self.repo.add_security_event(gid, {
+                    "kind": "fast_audit", "action": result.decision,
+                    "note": f"{mode}: {result.reason}"[:180], "turn_id": turn_id})
+            if "memo" in action and result.needs_memo:
+                self.repo.create_memo(gid, "serious", result.category, result.reason,
+                                      result.memo or result.reason, turn_id)
+            if result.category == "injection" and "warn" in action and sender:
+                await self.warn_injection(gid, sender, result.reason)
+        except Exception as exc:  # never let audit side effects escape the task
             self.repo.add_security_event(gid, {
-                "kind": "fast_audit", "action": result.decision,
-                "note": f"{mode}: {result.reason}"[:180], "turn_id": turn_id})
-        if "memo" in action and result.needs_memo:
-            self.repo.create_memo(gid, "serious", result.category, result.reason,
-                                  result.memo or result.reason, turn_id)
-        if result.category == "injection" and "warn" in action and sender:
-            await self.warn_injection(gid, sender, result.reason)
+                "kind": "fast_audit_error", "action": "warn",
+                "note": f"{mode}: {str(exc)[:140]}", "turn_id": turn_id})
 
     async def _send_segments(self, gid: str, segments: list[str]) -> bool:
         """Send each segment as its own message.

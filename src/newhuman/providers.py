@@ -85,10 +85,17 @@ def ensure_default_provider(data_root: str | Path, settings) -> list[dict[str, A
             changed = True
             if not item.get("api_key"):
                 item["api_key"] = os.getenv(str(env_name), "").strip()
-        if item.get("builtin") and ("环境变量" in str(item.get("name", "")) or "env" in str(item.get("name", "")).lower()):
-            item["name"] = "Main endpoint"
-            item["name_key"] = "providers.builtin_name"
-            changed = True
+        if item.get("builtin"):
+            if not item.get("base_url") and getattr(settings, "openai_base_url", ""):
+                item["base_url"] = settings.openai_base_url
+                changed = True
+            if not item.get("api_key") and getattr(settings, "openai_api_key", ""):
+                item["api_key"] = settings.openai_api_key
+                changed = True
+            if "环境变量" in str(item.get("name", "")) or "env" in str(item.get("name", "")).lower():
+                item["name"] = "Main endpoint"
+                item["name_key"] = "providers.builtin_name"
+                changed = True
     if changed:
         save_providers(data_root, items)
     if any(x.get("id") == "default" for x in items):

@@ -30,9 +30,9 @@ uv run newhuman chat --text "小林：今天上班好累"
 QQ 侧：
 
 ```bash
-uv run python -m newhuman.runner_official   # QQ 官方协议，群 @ 消息
-# 或
-uv run python -m newhuman.runner_v11        # OneBot v11（NoneBot2）
+uv run python -m newhuman.runner_official   # QQ 官方协议
+# OneBot v11 通过 newhuman.runner_v11 的 matcher 接入现有 NoneBot2 宿主；
+# 当前仓库不提供独立 OneBot 启动入口。
 ```
 
 ## 使用方式

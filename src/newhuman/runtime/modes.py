@@ -24,4 +24,6 @@ def detect(text: str) -> str:
 def fast_modes(settings) -> set[str]:
     if not getattr(settings, "fast_path_enabled", False):
         return set()
-    return {x.strip().lower() for x in str(getattr(settings, "fast_path_modes", "")).split(",") if x.strip()}
+    allowed = {"flame", "debate", "banter"}
+    return {x.strip().lower() for x in str(getattr(settings, "fast_path_modes", "")).split(",")
+            if x.strip().lower() in allowed}

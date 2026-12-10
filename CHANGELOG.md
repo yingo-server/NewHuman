@@ -1,5 +1,18 @@
 # Changelog
 
+## v0.10.1 — 2026-12-11
+
+首轮饱和审查修复。
+
+- 提示词统一为 `main.txt/post.txt/edit.txt`，运行时真正读取；旧 `post_system.txt` 自动迁移。
+- `/api/settings` 返回 `type/options`，bool 勾选框与 enum 下拉可用；只保存变化字段。
+- CLI/WebUI/控制台统一 bool 解析；`Settings` 开启赋值校验。
+- 快速通道只按触发消息判定；多发送者批次不自动锁定；`publish=False` 不再后审。
+- 后审任务强引用并在 shutdown 等待；后审副作用异常不再逃逸。
+- 发送失败不再伪装成功，fast 失败写 `failed_fast`。
+- 提供商迁移保留 `api_key_env` 的值、空默认可回填、损坏文件不再覆盖。
+- 机器人密钥 0600 原子写、删除 bot 清理密钥、env 引导只执行一次。
+- `run_portable.sh` 校验 Python 版本、旧 venv 和 `NEWHUMAN_DATA_ROOT`。
 ## v0.10.0 — 2026-12-11
 
 配置体系与模式快速通道。

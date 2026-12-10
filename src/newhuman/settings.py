@@ -7,14 +7,14 @@ import json
 import os
 from pathlib import Path
 
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict
 
 
 OVERRIDES_FILE = "overrides.json"
 
 # Fields the console may change at runtime. Env still provides the defaults.
 WRITABLE = {
-    "openai_base_url", "main_model", "post_model", "edit_model",
+    "main_model", "post_model", "edit_model",
     "model_fallbacks", "thinking_main", "thinking_post", "thinking_edit",
     "max_tokens_main", "max_tokens_post", "max_tokens_edit",
     "debounce_seconds", "rate_user_window", "rate_user_limit",
@@ -31,7 +31,6 @@ WRITABLE = {
 # Changing these requires a process restart: their values are captured when
 # App/LLMClient/RateLimiter/Debouncer are constructed.
 FIELDS = {
-    "openai_base_url": {"label": "接口地址", "type": "str", "group": "models", "restart": True, "help": "OpenAI 兼容 API 地址；改动需重启。"},
     "main_model": {"label": "主对话模型", "type": "str", "group": "models"},
     "post_model": {"label": "后处理模型", "type": "str", "group": "models"},
     "edit_model": {"label": "改人格模型", "type": "str", "group": "models"},
@@ -121,6 +120,8 @@ def append_audit(data_root: str | Path, entry: dict) -> None:
 
 
 class Settings(BaseModel):
+    model_config = ConfigDict(validate_assignment=True)
+
     openai_base_url: str = "https://api.openai.com/v1"
     openai_api_key: str = ""
     main_model: str = "gpt-4o-mini"
