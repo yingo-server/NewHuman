@@ -1,5 +1,13 @@
 # Changelog
 
+## v0.9.2 — 2026-12-10
+
+可迁移启动脚本补强。
+
+- `scripts/run_portable.sh` 优先使用 uv，无法定位 PATH 时回退 `$HOME/.local/bin/uv`。
+- 自动选择 Python 3.12/3.11/3.10，避免 uv 默认拉取 3.15 导致 qq-botpy 不可用。
+- 显式导出 `PYTHONPATH` 与 `NEWHUMAN_DATA_ROOT`，复制目录后无需旧主机绝对路径。
+- 已在同机复制目录、重建 venv、`/web` 启动并返回 200 的路径上验证。
 ## v0.9.1 — 2026-12-10
 
 修复内置提供商仍显示「环境变量」文案。
