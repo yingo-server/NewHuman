@@ -4,14 +4,17 @@
 from __future__ import annotations
 
 import asyncio
+import re
 import time
 
 from newhuman.context import EDIT_SYSTEM, MAIN_SYSTEM, ContextBuilder
 from newhuman.llm.client import LLMClient
-from newhuman.post.gate import PostGate, PostResult, normalize
+from newhuman.post.gate import PostGate, PostResult, normalize, split_segments
 from newhuman.runtime.command import LOCKED_REPLY
 from newhuman.runtime.media import collect_images
+from newhuman.runtime.modes import detect, fast_modes
 from newhuman.settings import Settings
+from newhuman.store.prompt_store import PromptStore
 from newhuman.store.repo import Repo, new_id, now_ts
 from newhuman.store.vectors import VectorStore
 
@@ -23,9 +26,7 @@ def _extract_candidate(raw: str) -> str | None:
     line = lines[-1]
     if line.lower() in {"pass", "<pass>", "[pass]", "me: <pass>", "me: pass"}:
         return None
-    for prefix in ("me:", "我：", "我:"):
-        if line.lower().startswith(prefix) or line.startswith(prefix):
-            line = line.split(":", 1)[-1].split("：", 1)[-1].strip()
+    line = re.sub(r"^(?:me|我)\s*[:：]\s*", "", line, count=1, flags=re.I)
     for bad in ("【", "↳", "本次模拟", "注入参数"):
         if bad in line:
             return None
@@ -42,6 +43,8 @@ class Pipeline:
         self.send = send          # async (group_id, text) -> None
         self.warn_injection = warn_injection or (lambda *a, **k: None)
         self.ctx = ContextBuilder(repo)
+        self._prompts = PromptStore(getattr(settings, "prompt_dir", "data/prompts"))
+        self._audit_tasks: set[asyncio.Task] = set()
 
     # ---------------- semantic recall ----------------
 
@@ -115,11 +118,11 @@ class Pipeline:
         steps: list[dict] = [{"kind": "in", "texts": [r["raw_text"] for r in records]}]
         usage_total = {"input_tokens": 0, "output_tokens": 0}
 
-        self.ctx.recalled = await self._recall(gid, records)
-        context_main = self.ctx.main(gid, incoming)
+        recalled = await self._recall(gid, records)
+        context_main = self.ctx.main(gid, incoming, recalled)
         images: list[str] = []
         if (self.settings.vision_enabled or "auto").lower() != "off":
-            images = await collect_images(records)
+            images = await collect_images(records, root=self.repo.root)
         steps.append({"kind": "context", "main_chars": len(context_main),
                       "recalled": list(getattr(self.ctx, "recalled", []) or []),
                       "images": len(images)})
@@ -131,17 +134,35 @@ class Pipeline:
             if emit:
                 await emit({"type": "delta", "stage": "main", "text": text})
 
+        turn_text = " ".join(r.get("raw_text") or "" for r in records)
+        mode = detect(turn_text) if (self.settings.mode_detection or "auto") == "auto" else "normal"
+        is_fast = mode in fast_modes(self.settings)
+        if mode == "flame":
+            model = self.settings.flame_model or self.settings.main_model
+            provider = self.settings.flame_provider or self.settings.main_provider
+            max_tokens = self.settings.flame_max_tokens
+        elif mode == "debate":
+            model = self.settings.debate_model or self.settings.main_model
+            provider = self.settings.debate_provider or self.settings.main_provider
+            max_tokens = self.settings.debate_max_tokens
+        else:
+            model = self.settings.main_model
+            provider = self.settings.main_provider
+            max_tokens = self.settings.max_tokens_main
+        if images and self.settings.vision_model:
+            model = self.settings.vision_model
+        steps.append({"kind": "mode", "mode": mode, "fast": is_fast})
         started = time.monotonic()
         try:
             main = await self.client.stream(
-                model=(self.settings.vision_model or self.settings.main_model) if images else self.settings.main_model,
-                system=MAIN_SYSTEM,
+                model=model,
+                system=self._prompts.get("main.txt", MAIN_SYSTEM),
                 user=context_main,
                 temperature=0.9,
                 thinking=self.settings.thinking_main,
-                max_tokens=self.settings.max_tokens_main,
+                max_tokens=max_tokens,
                 on_delta=on_delta,
-                provider=self.settings.main_provider,
+                provider=provider,
                 images=images,
             )
         except Exception as e:  # noqa: BLE001
@@ -179,13 +200,47 @@ class Pipeline:
             return {"turn_id": turn_id, "decision": "refuse", "reason": "silence"}
 
         steps.append({"kind": "extract", "candidate": candidate})
+        post_context = self.ctx.post(gid, candidate, recalled)
 
-        post_context = self.ctx.post(gid, candidate, getattr(self.ctx, "recalled", []))
+        if is_fast:
+            # Latency principle: publish first, audit after. The audit cannot
+            # un-send the message, so it produces a security event / memo rather
+            # than pretending to be a pre-publication gate.
+            final_text = normalize(candidate)
+            segments = split_segments(final_text)[:3]
+            published = await self._send_segments(gid, segments) if publish else False
+            rec = (self.repo.add_out(gid, turn_id, "sent_fast", "chat", trigger_ids,
+                                     candidate, final_text, reason=f"fast:{mode}")
+                   if record else {"id": ""})
+            self.repo.add_stats(gid, 0, (1 if published else 0) if record else 0, usage_total)
+            steps.append({"kind": "publish", "channel": "qq", "ok": published,
+                          "message_id": rec.get("id", ""), "fast": True})
+            self.repo.debug_append(gid, {"id": turn_id, "ts": now_ts(), "source": "qq",
+                                         "mode": mode, "steps": steps})
+            if publish and record and self.settings.fast_path_audit != "off":
+                task = asyncio.create_task(self._audit_fast(gid, candidate, post_context, turn_id, mode, sender))
+                self._audit_tasks.add(task)
+                task.add_done_callback(self._audit_tasks.discard)
+            if emit:
+                await emit({"type": "final", "decision": "fast", "final_text": final_text,
+                            "segments": segments, "reason": "", "category": "fast",
+                            "published": published})
+            return {"turn_id": turn_id, "decision": "fast", "final_text": final_text,
+                    "segments": segments, "reason": "", "category": "fast",
+                    "published": published}
+
         if emit:
             await emit({"type": "stage", "stage": "post"})
 
         post_started = time.monotonic()
-        result = await self.post.audit(candidate, post_context)
+        try:
+            result = await self.post.audit(candidate, post_context)
+        except Exception as exc:  # noqa: BLE001
+            self.repo.add_security_event(gid, {
+                "kind": "post_error", "action": "refuse",
+                "note": str(exc)[:160], "turn_id": turn_id})
+            result = PostResult(decision="refuse", final_text="", category="post_error",
+                                reason=f"post-check error: {str(exc)[:80]}")
         post_ms = int((time.monotonic() - post_started) * 1000)
         for key in usage_total:
             usage_total[key] += result.usage.get(key, 0)
@@ -249,6 +304,28 @@ class Pipeline:
                 "reason": result.reason, "category": result.category,
                 "published": published}
 
+    async def _audit_fast(self, gid: str, candidate: str, post_context: str,
+                          turn_id: str, mode: str, sender: str = "") -> None:
+        try:
+            result = await self.post.audit(candidate, post_context)
+        except Exception as exc:  # noqa: BLE001
+            self.repo.add_security_event(gid, {
+                "kind": "fast_audit_error", "action": "warn",
+                "note": f"{mode}: {str(exc)[:140]}", "turn_id": turn_id})
+            return
+        if result.decision == "pass" and not result.needs_memo:
+            return
+        action = self.settings.fast_path_audit or "warn+memo"
+        if "warn" in action:
+            self.repo.add_security_event(gid, {
+                "kind": "fast_audit", "action": result.decision,
+                "note": f"{mode}: {result.reason}"[:180], "turn_id": turn_id})
+        if "memo" in action and result.needs_memo:
+            self.repo.create_memo(gid, "serious", result.category, result.reason,
+                                  result.memo or result.reason, turn_id)
+        if result.category == "injection" and "warn" in action and sender:
+            await self.warn_injection(gid, sender, result.reason)
+
     async def _send_segments(self, gid: str, segments: list[str]) -> bool:
         """Send each segment as its own message.
 
@@ -282,7 +359,7 @@ class Pipeline:
         data = await self.client.stream(
             model=self.settings.edit_model,
             provider=getattr(self.settings, "edit_provider", ""),
-            system=EDIT_SYSTEM,
+            system=self._prompts.get("edit.txt", EDIT_SYSTEM),
             user=context,
             temperature=0.7,
             thinking=self.settings.thinking_edit,

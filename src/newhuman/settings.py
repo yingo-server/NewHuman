@@ -22,6 +22,10 @@ WRITABLE = {
     "embed_model", "memory_mode",
     "main_provider", "post_provider", "edit_provider", "embed_provider",
     "vision_model", "vision_enabled",
+    "fast_path_enabled", "fast_path_modes", "fast_path_audit",
+    "mode_detection", "flame_model", "debate_model",
+    "flame_provider", "debate_provider",
+    "flame_max_tokens", "debate_max_tokens",
 }
 
 # Changing these requires a process restart: their values are captured when
@@ -51,6 +55,16 @@ FIELDS = {
     "embed_provider": {"label": "向量供应商", "type": "str", "group": "memory", "help": "留空跟随 Embedding model 使用的接口；也可填「供应商」页里的 ID。"},
     "vision_model": {"label": "视觉模型", "type": "str", "group": "models", "help": "主模型没有视觉能力时，用这个模型识别图片；留空表示按主模型能力处理。"},
     "vision_enabled": {"label": "视觉能力", "type": "enum", "enum": ["auto","on","off"], "group": "models", "help": "auto=按模型能力；on=始终走视觉模型；off=关闭图片输入。"},
+    "fast_path_enabled": {"restart": True, "label": "快速通道", "type": "bool", "group": "modes", "help": "骂战/辩论等模式先直接输出，再异步审查。"},
+    "fast_path_modes": {"restart": True, "label": "快速通道模式", "type": "str", "group": "modes", "help": "逗号分隔：flame,debate,banter。"},
+    "fast_path_audit": {"restart": True, "label": "快速通道后审", "type": "enum", "enum": ["off","warn","memo","warn+memo"], "group": "modes", "help": "输出后审查发现问题时：仅警告、写备忘，或两者。"},
+    "mode_detection": {"restart": True, "label": "模式识别", "type": "enum", "enum": ["auto","off"], "group": "modes", "help": "auto=按当前消息自动识别骂战/辩论；off=全部使用普通模式。"},
+    "flame_model": {"restart": True, "label": "骂战模型", "type": "str", "group": "modes", "help": "留空跟随主对话模型。"},
+    "debate_model": {"restart": True, "label": "辩论模型", "type": "str", "group": "modes", "help": "留空跟随主对话模型。"},
+    "flame_provider": {"restart": True, "label": "骂战供应商", "type": "str", "group": "modes", "help": "留空跟随主对话供应商。"},
+    "debate_provider": {"restart": True, "label": "辩论供应商", "type": "str", "group": "modes", "help": "留空跟随主对话供应商。"},
+    "flame_max_tokens": {"restart": True, "label": "骂战最大输出", "type": "int", "unit": "Token", "min": 16, "max": 4096, "group": "modes"},
+    "debate_max_tokens": {"restart": True, "label": "辩论最大输出", "type": "int", "unit": "Token", "min": 16, "max": 8192, "group": "modes"},
 }
 RESTART_REQUIRED = {k for k, v in FIELDS.items() if v.get("restart")}
 
@@ -132,6 +146,16 @@ class Settings(BaseModel):
     embed_provider: str = "default"
     vision_model: str = ""
     vision_enabled: str = "auto"
+    fast_path_enabled: bool = True
+    fast_path_modes: str = "flame,debate"
+    fast_path_audit: str = "warn+memo"
+    mode_detection: str = "auto"
+    flame_model: str = ""
+    debate_model: str = ""
+    flame_provider: str = ""
+    debate_provider: str = ""
+    flame_max_tokens: int = 220
+    debate_max_tokens: int = 900
     debounce_seconds: float = 3.0
 
     rate_user_window: int = 10
@@ -175,6 +199,8 @@ class Settings(BaseModel):
         for key, value in values.items():
             if key not in WRITABLE:
                 continue
+            if FIELDS.get(key, {}).get("type") == "bool":
+                value = value if isinstance(value, bool) else str(value).lower() in {"1", "true", "yes", "on"}
             current[key] = value
             setattr(self, key, value)
             written[key] = value
@@ -237,6 +263,16 @@ class Settings(BaseModel):
             embed_provider=envc("NEWHUMAN_EMBED_PROVIDER", "default"),
             vision_model=envc("NEWHUMAN_VISION_MODEL", ""),
             vision_enabled=envc("NEWHUMAN_VISION_ENABLED", "auto"),
+            fast_path_enabled=envc("NEWHUMAN_FAST_PATH", "1").strip().lower() in {"1", "true", "yes", "on"},
+            fast_path_modes=envc("NEWHUMAN_FAST_PATH_MODES", "flame,debate"),
+            fast_path_audit=envc("NEWHUMAN_FAST_PATH_AUDIT", "warn+memo").strip().lower(),
+            mode_detection=envc("NEWHUMAN_MODE_DETECTION", "auto"),
+            flame_model=envc("NEWHUMAN_FLAME_MODEL", ""),
+            debate_model=envc("NEWHUMAN_DEBATE_MODEL", ""),
+            flame_provider=envc("NEWHUMAN_FLAME_PROVIDER", ""),
+            debate_provider=envc("NEWHUMAN_DEBATE_PROVIDER", ""),
+            flame_max_tokens=int(envc("NEWHUMAN_FLAME_MAX_TOKENS", "220")),
+            debate_max_tokens=int(envc("NEWHUMAN_DEBATE_MAX_TOKENS", "900")),
             debounce_seconds=float(envc("NEWHUMAN_DEBOUNCE", "3")),
             web_port=int(envc("NEWHUMAN_WEB_PORT", "3005")),
         )

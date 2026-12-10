@@ -911,6 +911,8 @@ async def update_settings(request: Request):
                 continue
             values[key] = low
             continue
+        if meta.get("type") == "bool":
+            continue
         if meta.get("type") in {"int", "float"}:
             try:
                 num: float | int = float(raw) if meta.get("type") == "float" else int(float(raw))
@@ -999,6 +1001,8 @@ def get_settings():
         unit = meta.get("unit")
         fields.append({
             "key": key, "label": meta.get("label", key), "unit": unit,
+            "type": "enum" if meta.get("enum") else meta.get("type", "str"),
+            "options": meta.get("enum"),
             "label_key": f"settings.field.{key}.label",
             "help": meta.get("help", ""), "help_key": f"settings.field.{key}.help" if meta.get("help") else None,
             "unit_key": {"秒": "unit.seconds", "条": "unit.messages", "Token": "unit.tokens"}.get(unit or ""),
@@ -1095,6 +1099,8 @@ async def validate_settings(request: Request):
         allowed = meta.get("enum")
         if allowed and str(raw).strip().lower() not in allowed:
             errors[key] = f"「{label}」只能是 {' / '.join(allowed)}。"
+            continue
+        if meta.get("type") == "bool":
             continue
         if meta.get("type") in {"int", "float"}:
             try:

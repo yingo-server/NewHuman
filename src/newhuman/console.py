@@ -167,8 +167,13 @@ def _secret_for(app: App, bot: dict) -> str:
 
 def cmd_health(app: App) -> None:
     s = app.settings
+    from newhuman.providers import resolve_provider
+    try:
+        provider = resolve_provider(s.data_root, s, "default")
+    except Exception:
+        provider = {"api_key": ""}
     checks = [
-        ("model credentials", bool(s.openai_api_key)),
+        ("model credentials", bool(provider.get("api_key"))),
         ("edit password", bool(s.edit_password)),
         ("bots registered", len(__import__("newhuman.store.repo", fromlist=["load_bots"]).load_bots(s.data_root)) > 0),
         ("groups connected", len(app.repo.group_ids()) > 0),
@@ -250,10 +255,9 @@ def cmd_prompt(app: App) -> None:
     if name not in PROMPTS:
         print("  unknown prompt")
         return
-    from newhuman.context import EDIT_SYSTEM, MAIN_SYSTEM
-    from newhuman.prompts.post_system import POST_SYSTEM as POST_DEFAULT
+    from newhuman.context import EDIT_SYSTEM, MAIN_SYSTEM, POST_SYSTEM
 
-    defaults = {"main": MAIN_SYSTEM, "post": POST_DEFAULT, "edit": EDIT_SYSTEM}
+    defaults = {"main": MAIN_SYSTEM, "post": POST_SYSTEM, "edit": EDIT_SYSTEM}
     current = store.get(f"{name}.txt", defaults[name])
     print(f"\n--- {name} ({len(current)} chars) ---")
     print(current)

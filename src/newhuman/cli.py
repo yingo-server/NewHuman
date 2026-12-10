@@ -150,7 +150,12 @@ def config_set(pair: str = typer.Argument(..., help="key=value"), force: bool = 
     if s.edit_password and not force:
         _fail("setting writes require --force in non-interactive mode", 3)
     current = getattr(s, key, "")
-    value = type(current)(raw) if isinstance(current, (int, float)) else raw
+    if isinstance(current, bool):
+        value = raw.lower() in {"1", "true", "yes", "on"}
+    elif isinstance(current, (int, float)):
+        value = type(current)(raw)
+    else:
+        value = raw
     written = s.write_overrides({key: value})
     typer.echo(f"written={json.dumps(written, ensure_ascii=False)}")
 

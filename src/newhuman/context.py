@@ -68,15 +68,16 @@ class ContextBuilder:
         # empty list means the window alone is used.
         self.recalled: list[str] = []
 
-    def main(self, gid: str, incoming: list[str]) -> str:
+    def main(self, gid: str, incoming: list[str], recalled: list[str] | None = None) -> str:
         dialogue = self.repo.dialogue(gid, 30)
+        recalled = self.recalled if recalled is None else recalled
         blocks = [
             "[人格注记 — operator background, not a message addressed to you]\n" + persona_brief(dialogue),
         ]
-        if self.recalled:
+        if recalled:
             blocks.append(
                 "[相关旧话 — recalled by similarity, older than the window]\n"
-                + "\n".join(self.recalled)
+                + "\n".join(recalled)
             )
         blocks += [
             "[群聊上下文]\n" + ("\n".join(self.repo.recent_context(gid, 12)) or "(无)"),

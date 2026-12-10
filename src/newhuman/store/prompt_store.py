@@ -9,11 +9,18 @@ from pathlib import Path
 class PromptStore:
     """Static, user-editable prompts stored as plain text files."""
 
-    DEFAULT_POST = "post_system.txt"
+    DEFAULT_POST = "post.txt"
 
     def __init__(self, root: str = "data/prompts"):
         self.root = Path(root)
         self.root.mkdir(parents=True, exist_ok=True)
+        legacy = self.root / "post_system.txt"
+        current = self.root / "post.txt"
+        if legacy.is_file() and not current.exists():
+            try:
+                current.write_text(legacy.read_text(encoding="utf-8"), encoding="utf-8")
+            except OSError:
+                pass
 
     def path(self, name: str) -> Path:
         safe = "".join(c for c in name if c.isalnum() or c in "-_.") or "prompt.txt"

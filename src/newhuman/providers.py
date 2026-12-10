@@ -74,12 +74,17 @@ def ensure_default_provider(data_root: str | Path, settings) -> list[dict[str, A
     environment; copying data/ to another host carries the same configuration.
     """
     items = load_providers(data_root)
+    if providers_path(data_root).exists() and not items:
+        raise RuntimeError("providers.json is unreadable; refusing to overwrite it")
     changed = False
     for item in items:
         if item.get("id") != "default":
             continue
-        if item.pop("api_key_env", None) is not None:
+        env_name = item.pop("api_key_env", None)
+        if env_name:
             changed = True
+            if not item.get("api_key"):
+                item["api_key"] = os.getenv(str(env_name), "").strip()
         if item.get("builtin") and ("环境变量" in str(item.get("name", "")) or "env" in str(item.get("name", "")).lower()):
             item["name"] = "Main endpoint"
             item["name_key"] = "providers.builtin_name"
@@ -124,7 +129,7 @@ def resolve_provider(data_root: str | Path, settings, pid: str = "default") -> d
         return {
             "id": want,
             "base_url": str(item.get("base_url") or ""),
-            "api_key": str(item.get("api_key") or "EMPTY"),
+            "api_key": str(item.get("api_key") or ""),
         }
     raise KeyError(f"provider not configured: {want}")
 

@@ -47,13 +47,15 @@ export async function renderSettings(): Promise<string> {
     const unit = unitText ? `<span class="unit">${esc(unitText)}</span>` : "";
     const reset = x.source === "override"
       ? `<button class="link" data-act="field-reset" data-key="${esc(x.key)}">${t("settings.reset_default")}</button>` : "";
-    const input = x.type === "select"
-      ? `<select data-key="${esc(x.key)}">${(x.options ?? []).map((o: any) => {
+    const input = x.type === "bool"
+      ? `<input data-key="${esc(x.key)}" data-orig="${x.value ? "true" : "false"}" type="checkbox"${x.value ? " checked" : ""}>`
+      : (x.type === "select" || x.type === "enum")
+      ? `<select data-key="${esc(x.key)}" data-orig="${esc(String(x.value ?? ""))}">${(x.options ?? x.enum ?? []).map((o: any) => {
           const val = typeof o === "string" ? o : o.value;
           const label = typeof o === "string" ? o : (o.label ?? o.value);
           return `<option value="${esc(val)}"${String(val) === String(x.value) ? " selected" : ""}>${esc(label)}</option>`;
         }).join("")}</select>`
-      : `<input data-key="${esc(x.key)}" value="${esc(x.value ?? "")}" type="${x.secret ? "password" : "text"}">`;
+      : `<input data-key="${esc(x.key)}" data-orig="${esc(String(x.value ?? ""))}" value="${esc(x.value ?? "")}" type="${x.secret ? "password" : "text"}">`;
     const label = x.label_key ? t(x.label_key as MsgKey) : (x.label ?? x.key);
     const help = x.help_key ? t(x.help_key as MsgKey) : x.help;
     return `<label class="field"><span>${esc(label)} ${badge} ${restart}</span>
@@ -87,6 +89,9 @@ export async function renderSettings(): Promise<string> {
     + groupCard(t("settings.memory"), "memory", `
         <p class="muted">${t("settings.memory_help")}</p>
         <div class="toolbar"><button data-act="memprobe">${t("settings.test_embedding")}</button><button data-act="memrebuild">${t("settings.rebuild_index")}</button></div>`)
+    + groupCard(t("settings.modes"), "modes",
+        `<p class="muted">${t("settings.modes_help")}</p>
+        <div class="toolbar"><button id="settings-save-3">${t("settings.save_params")}</button></div>`)
     + groupCard(t("settings.chat_behavior"), "chat",
         `<div class="toolbar"><button id="settings-save-2">${t("settings.save_params")}</button></div>`)
     + passwordCard

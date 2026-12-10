@@ -196,4 +196,7 @@ class App:
         if self._stats_task:
             self._stats_task.cancel()
         await self.debouncer.flush_all()
+        tasks = list(getattr(self.pipeline, "_audit_tasks", set()))
+        if tasks:
+            await asyncio.gather(*tasks, return_exceptions=True)
         self.repo.flush_global_stats()

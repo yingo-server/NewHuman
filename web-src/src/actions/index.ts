@@ -556,24 +556,33 @@ $("view").addEventListener("click", async (e) => {
       ($("prompt-text") as HTMLTextAreaElement).value = r.text ?? "";
       toast(t("toast.prompt_reset")); return;
     }
-    if (id === "settings-save" || id === "settings-save-2") {
-      const saveBtns = document.querySelectorAll<HTMLButtonElement>("#settings-save, #settings-save-2");
+    if (id === "settings-save" || id === "settings-save-2" || id === "settings-save-3") {
+      const saveBtns = document.querySelectorAll<HTMLButtonElement>("#settings-save, #settings-save-2, #settings-save-3");
       const oldLabels = Array.from(saveBtns).map((b) => b.textContent ?? "");
+      const restoreSave = () => saveBtns.forEach((b, i) => {
+        b.disabled = false;
+        b.textContent = oldLabels[i] || t("settings.save_params");
+      });
       saveBtns.forEach((b) => { b.disabled = true; b.textContent = t("settings.saving"); });
       const payload: Record<string, unknown> = {};
       document.querySelectorAll<HTMLInputElement | HTMLSelectElement>("[data-key]").forEach((el) => {
-        const raw = el.value.trim();
-        if (raw === "") return;
+        const raw = el instanceof HTMLInputElement && el.type === "checkbox"
+          ? String(el.checked) : el.value.trim();
+        const orig = (el.dataset.orig ?? "").trim();
+        if (raw === orig) return;
         payload[el.dataset.key as string] = raw;
       });
-      const r = await post<any>("/api/settings", payload);
+      if (!Object.keys(payload).length) { restoreSave(); toast(t("settings.saved")); return; }
+      let r: any;
+      try { r = await post<any>("/api/settings", payload); }
+      catch (err) { restoreSave(); throw err; }
       if (Array.isArray(r.ignored) && r.ignored.length) {
-        toast(t("settings.not_saved", { fields: r.ignored.join(", ") }), true); return;
+        restoreSave(); toast(t("settings.not_saved", { fields: r.ignored.join(", ") }), true); return;
       }
       toast(r.restart_required && r.restart_required.length
         ? t("settings.saved_restart")
         : t("toast.saved"));
-      saveBtns.forEach((b, i) => { b.disabled = false; b.textContent = oldLabels[i] || t("settings.save_params"); });
+      restoreSave();
       viewCache.delete("rules"); await appHooks.render(true); return;
     }
     if (id === "bot-add") {

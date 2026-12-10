@@ -16,6 +16,7 @@ several fully isolated contexts:
 from __future__ import annotations
 
 import json
+import os
 import time
 import uuid
 from pathlib import Path
@@ -251,7 +252,7 @@ class Repo:
             r.get("post_text") or r.get("raw_text")
             for r in self.messages(gid, 300)
             if r["dir"] == "out"
-            and r["status"] in ("sent", "replaced")
+            and r["status"] in ("sent", "replaced", "sent_fast")
             and r.get("kind") == "chat"
         ]
         return [t for t in texts if t][-limit:]
@@ -606,9 +607,16 @@ def bot_env_path(root: str, bot_id: str) -> Path:
 
 def write_bot_secret(root: str, bot_id: str, app_secret: str) -> None:
     """Store one bot's secret in its own 0600 file, never in bots.json."""
+    secret = app_secret.strip()
+    if "\n" in secret or "\r" in secret:
+        raise ValueError("bot secret must be single-line")
     path = bot_env_path(root, bot_id)
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(f"QQ_APP_SECRET={app_secret.strip()}\n", encoding="utf-8")
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as fh:
+        fh.write(f"QQ_APP_SECRET={secret}\n")
+        fh.flush()
+        os.fsync(fh.fileno())
     try:
         path.chmod(0o600)
     except OSError:
@@ -621,7 +629,7 @@ def read_bot_secret(root: str, bot: dict) -> str:
     The file is created by the bot form (or a one-time legacy migration in
     runner_official.bots_from_env), so copying data/ is enough to move hosts.
     """
-    path = bot_env_path(root, bot["id"])
+    path = bot_env_path(root, bot.get("id", ""))
     if path.is_file():
         for line in path.read_text(encoding="utf-8").splitlines():
             if line.startswith("QQ_APP_SECRET="):
@@ -652,6 +660,11 @@ def remove_bot(root: str, bot_id: str, purge_data: bool = False) -> bool:
     if len(kept) == len(bots):
         return False
     save_bots(root, kept)
+    # Credentials must never outlive the registration, even when history is kept.
+    try:
+        bot_env_path(root, bot_id).unlink()
+    except OSError:
+        pass
     if purge_data:
         # history and vectors are otherwise left on disk forever
         import shutil

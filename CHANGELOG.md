@@ -1,5 +1,25 @@
 # Changelog
 
+## v0.10.0 — 2026-12-11
+
+配置体系与模式快速通道。
+
+### 配置
+
+- 新增 `modes` 配置组：快速通道开关、模式列表、后审策略、模式识别、骂战/辩论模型与供应商、最大输出。
+- CLI `params`、`config`、`set` 与 WebUI 设置页共享同一 `FIELDS/WRITABLE`，布尔/整数/枚举统一校验。
+- WebUI 设置页新增「模式与快速通道」卡片；提供商与机器人凭据改为显式表单。
+
+### 快速通道
+
+- `flame`/`debate` 默认识别后直接发布，后处理异步执行。
+- 后审结果按 `warn / memo / warn+memo / off` 写入安全事件或备忘。
+- 骂战与辩论可独立指定模型、供应商、最大 token；后处理仍独立使用 `post_model/provider`。
+
+### 其它
+
+- CLI 模板读取修复，不再 import 不存在的 `newhuman.prompts.post_system`。
+- 控制台健康检查改用显式 provider。
 ## v0.9.2 — 2026-12-10
 
 可迁移启动脚本补强。
