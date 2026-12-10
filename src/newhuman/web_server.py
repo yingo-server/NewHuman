@@ -216,6 +216,11 @@ WEB_DIR = _find_web_dir()
 def index():
     return FileResponse(WEB_DIR / "index.html")
 
+@app.get("/demo")
+def demo():
+    """Read-only random-data demo; the SPA detects the pathname."""
+    return FileResponse(WEB_DIR / "index.html")
+
 
 @app.get("/app.js")
 def app_js():

@@ -9,6 +9,7 @@ src/
     dom.ts             $, esc, formatting, toast, card, dialog
     live.ts            thread polling (pauses while reading/expanded)
     sound.ts           WebAudio terminal SFX (no assets)
+    demo.ts            /demo read-only random dataset
   ui/
     outputs.ts         reusable output blocks (models, refresh, diagnostics)
   views/

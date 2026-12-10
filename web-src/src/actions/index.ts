@@ -12,6 +12,7 @@ import { diagnosticsHtml, modelListHtml, refreshModelsHtml } from "../ui/outputs
 import { botFormHtml } from "../views/bots";
 import { refreshThreadLive } from "../core/live";
 import { sound } from "../core/sound";
+import { demoReply, isDemo } from "../core/demo";
 
 function promptLabel(name: string): string {
   if (name === "main") return t("settings.prompt_main");
@@ -24,6 +25,15 @@ async function streamTurn(text: string, turnMode: "chat" | "edit"): Promise<bool
   const out = $("turn-out");
   out.hidden = false;
   out.textContent = "";
+  if (isDemo()) {
+    const reply = demoReply(turnMode);
+    for (let i = 0; i < reply.length; i += 2) {
+      out.textContent += reply.slice(i, i + 2);
+      await new Promise((r) => setTimeout(r, 22));
+    }
+    if (turnMode === "chat") out.textContent += `\n\n[PASS] ${reply}`;
+    return true;
+  }
   const b = encodeURIComponent(state.bot), g = encodeURIComponent(state.group);
   const res = await fetch(`/api/groups/${b}/${g}/chat`, {
     method: "POST",

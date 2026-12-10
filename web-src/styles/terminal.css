@@ -61,3 +61,39 @@ main::before {
 @keyframes bar-grow { from { transform: scaleY(0); } to { transform: scaleY(1); } }
 @keyframes bar-h { from { transform: scaleX(0); } to { transform: scaleX(1); } }
 @keyframes donut-in { from { transform: rotate(-90deg) scale(.75); opacity: 0; } to { transform: none; opacity: 1; } }
+
+@keyframes crt-noise {
+  0% { background-position: 0 0, 0 0, 0 0; opacity: .34; }
+  33% { background-position: 0 1px, -1px 1px, 1px -1px; opacity: .46; }
+  66% { background-position: 0 2px, 1px -1px, -1px 1px; opacity: .38; }
+  100% { background-position: 0 3px, 0 0, 0 0; opacity: .44; }
+}
+
+.demo-mode main::before { content: "DEMO // RANDOM DATA // READ ONLY"; color: var(--warn); }
+.demo-mode .online { color: var(--warn); }
+.demo-mode .online i { background: var(--warn); box-shadow: 0 0 10px var(--warn); }
+
+/* dashboard micro-motion: table rows reveal in sequence */
+#view.view-in .traffic-row,
+#view.view-in .kv > div,
+#view.view-in .outcome-rows > div,
+#view.view-in .bar-row,
+#view.view-in .row {
+  animation: row-in .32s ease-out both;
+}
+#view.view-in .traffic-row:nth-child(2), #view.view-in .kv > div:nth-child(2), #view.view-in .outcome-rows > div:nth-child(2), #view.view-in .bar-row:nth-child(2) { animation-delay: .06s; }
+#view.view-in .traffic-row:nth-child(3), #view.view-in .kv > div:nth-child(3), #view.view-in .outcome-rows > div:nth-child(3), #view.view-in .bar-row:nth-child(3) { animation-delay: .1s; }
+#view.view-in .traffic-row:nth-child(4), #view.view-in .kv > div:nth-child(4), #view.view-in .outcome-rows > div:nth-child(4), #view.view-in .bar-row:nth-child(4) { animation-delay: .14s; }
+#view.view-in .traffic-row:nth-child(5), #view.view-in .kv > div:nth-child(5), #view.view-in .outcome-rows > div:nth-child(5), #view.view-in .bar-row:nth-child(5) { animation-delay: .18s; }
+
+#view.view-in::after {
+  content: "";
+  position: fixed;
+  inset: 0;
+  z-index: 4;
+  pointer-events: none;
+  background: linear-gradient(180deg, transparent 0%, rgba(57, 255, 136, .055) 46%, rgba(57, 255, 136, .09) 50%, rgba(57, 255, 136, .055) 54%, transparent 100%);
+  animation: scan-sweep .9s ease-out both;
+}
+@keyframes row-in { from { opacity: 0; transform: translateX(-5px); } to { opacity: 1; transform: none; } }
+@keyframes scan-sweep { 0% { transform: translateY(-100%); opacity: 0; } 18% { opacity: 1; } 100% { transform: translateY(100%); opacity: 0; } }

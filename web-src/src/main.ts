@@ -18,6 +18,7 @@ import { renderGuide } from "./views/guide";
 import { renderLock } from "./views/lock";
 import { bindActions } from "./actions";
 import { refreshThreadLive } from "./core/live";
+import { isDemo } from "./core/demo";
 import { isSoundEnabled, setSoundEnabled, sound, unlockAudio } from "./core/sound";
 
 
@@ -99,7 +100,7 @@ async function render(force = false): Promise<void> {
   const keepY = se.scrollTop;
   const enterGroups = state.view === "groups" && state.lastView !== state.view && state.subpane === "transcript";
   const keepBottom = state.view === "groups" && state.subpane === "transcript" && (nearBottom() || enterGroups);
-  if (!editPw()) {
+  if (!isDemo() && !editPw()) {
     host.innerHTML = renderLock();
     applyI18n(document.body);
     setLoading(false);
@@ -237,6 +238,11 @@ window.addEventListener("hashchange", () => {
 });
 
 bindActions();
+if (isDemo()) {
+  document.body.classList.add("demo-mode");
+  const small = document.querySelector(".brand small");
+  if (small) small.textContent = "demo@newhuman:~$ // random";
+}
 mountLangPicker();
 mountSoundToggle();
 document.addEventListener("pointerdown", (e) => {

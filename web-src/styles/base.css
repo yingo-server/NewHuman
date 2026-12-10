@@ -24,9 +24,14 @@ body::after {
   z-index: 90;
 }
 body::before {
-  background: repeating-linear-gradient(0deg, rgba(0, 0, 0, .22) 0 1px, transparent 1px 3px);
-  mix-blend-mode: multiply;
-  opacity: .55;
+  background-image:
+    repeating-linear-gradient(0deg, rgba(0, 0, 0, .25) 0 1px, transparent 1px 3px),
+    radial-gradient(circle at 1px 1px, rgba(120, 255, 180, .14) 1px, transparent 0),
+    radial-gradient(circle at 2px 2px, rgba(120, 255, 180, .08) 1px, transparent 0);
+  background-size: 100% 3px, 4px 4px, 7px 7px;
+  mix-blend-mode: screen;
+  opacity: .42;
+  animation: crt-noise .28s steps(3) infinite;
 }
 body::after {
   background: radial-gradient(ellipse at center, transparent 55%, rgba(0, 0, 0, .45) 100%);

@@ -3,6 +3,7 @@
 
 import { t } from "../i18n";
 import { cache } from "./state";
+import { demoResponse, isDemo } from "./demo";
 
 export function editPw(): string {
   try { return sessionStorage.getItem("newhuman.pw") ?? ""; } catch { return ""; }
@@ -31,6 +32,7 @@ export function askPasswordOnce(): Promise<string> {
 }
 
 export async function req<T = any>(path: string, init?: RequestInit): Promise<T> {
+  if (isDemo()) return demoResponse(path) as T;
   const merged: RequestInit = { cache: "no-store", ...init,
     headers: authHeaders((init?.headers as Record<string, string>) ?? {}) };
   let res = await fetch(path, merged);
@@ -70,5 +72,7 @@ export async function cached<T = any>(key: string, fn: () => Promise<T>, ttl = 8
   return v;
 }
 
-export const post = <T = any>(path: string, body?: unknown): Promise<T> =>
-  req<T>(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body ?? {}) });
+export const post = <T = any>(path: string, body?: unknown): Promise<T> => {
+  if (isDemo()) return Promise.resolve({ ok: true } as T);
+  return req<T>(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body ?? {}) });
+};
