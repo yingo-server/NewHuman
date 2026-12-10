@@ -18,6 +18,8 @@ class Debouncer:
         self.buffers: dict[str, list[dict]] = {}
         self.tasks: dict[str, asyncio.Task] = {}
         self.first_at: dict[str, float] = {}
+        self.locks: dict[str, asyncio.Lock] = {}
+        self.flushing: set[str] = set()
 
     def push(self, group_id: str, record: dict) -> None:
         buf = self.buffers.setdefault(group_id, [])
@@ -25,6 +27,8 @@ class Debouncer:
         now = time.monotonic()
         self.first_at.setdefault(group_id, now)
 
+        if group_id in self.flushing:
+            return
         task = self.tasks.get(group_id)
         if task and not task.done():
             task.cancel()
@@ -44,11 +48,23 @@ class Debouncer:
             return
 
     async def _flush(self, group_id: str) -> None:
-        records = self.buffers.pop(group_id, [])
-        self.first_at.pop(group_id, None)
-        self.tasks.pop(group_id, None)
-        if records:
-            await self.flush(group_id, records)
+        lock = self.locks.setdefault(group_id, asyncio.Lock())
+        async with lock:
+            self.flushing.add(group_id)
+            try:
+                records = self.buffers.pop(group_id, [])
+                self.first_at.pop(group_id, None)
+                self.tasks.pop(group_id, None)
+                if records:
+                    await self.flush(group_id, records)
+            finally:
+                self.flushing.discard(group_id)
+                # Messages that arrived while the LLM was running were kept in
+                # a fresh buffer. Schedule one follow-up turn instead of
+                # cancelling the in-flight turn.
+                if self.buffers.get(group_id):
+                    self.first_at.setdefault(group_id, time.monotonic())
+                    self.tasks[group_id] = asyncio.create_task(self._schedule(group_id))
 
     async def flush_all(self) -> None:
         for gid in list(self.buffers.keys()):

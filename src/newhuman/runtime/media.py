@@ -104,6 +104,8 @@ def label_for(media: list[dict]) -> str:
     kinds = {m.get("kind") for m in media}
     if kinds == {"image"}:
         return "[图片]"
+    names = {"audio": "[语音]", "video": "[视频]", "file": "[文件]"}
+    labels = [names.get(str(m.get("kind")), "[附件]") for m in media if m.get("kind") != "image"]
     if "image" in kinds:
-        return "[图片/附件]"
-    return "[附件]"
+        labels.insert(0, "[图片]")
+    return " ".join(labels)

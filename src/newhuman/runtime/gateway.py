@@ -56,15 +56,19 @@ class Gateway:
     def onebot_media(event) -> list[dict]:
         out = []
         for seg in getattr(event, "message", []) or []:
-            if getattr(seg, "type", "") == "image":
-                d = getattr(seg, "data", {}) or {}
-                out.append(normalize("image", url=d.get("url") or d.get("file") or "",
-                                     filename=d.get("file") or "", mime="image/jpeg"))
-            elif getattr(seg, "type", "") == "file":
-                d = getattr(seg, "data", {}) or {}
-                out.append(normalize("file", url=d.get("url") or d.get("file") or "",
-                                     filename=d.get("name") or d.get("file") or "",
-                                     size=int(d.get("size") or 0)))
+            kind = getattr(seg, "type", "")
+            d = getattr(seg, "data", {}) or {}
+            if kind == "image":
+                out.append(normalize("image", url=d.get("url") or "",
+                                     filename=d.get("file") or "", mime=""))
+            elif kind in {"record", "video"}:
+                out.append(normalize(kind, url=d.get("url") or "",
+                                     filename=d.get("file") or "",
+                                     size=int(d.get("file_size") or d.get("size") or 0)))
+            elif kind == "file":
+                out.append(normalize("file", url=d.get("url") or "",
+                                     filename=d.get("file_name") or d.get("name") or d.get("file") or "",
+                                     size=int(d.get("file_size") or d.get("size") or 0)))
         return out
 
     @staticmethod

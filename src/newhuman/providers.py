@@ -114,12 +114,16 @@ def ensure_default_provider(data_root: str | Path, settings) -> list[dict[str, A
 
 
 def public_provider(item: dict[str, Any]) -> dict[str, Any]:
-    out = dict(item)
-    secret = out.get("api_key") or ""
-    out["has_api_key"] = bool(secret)
-    out.pop("api_key", None)
-    out.pop("api_key_env", None)
-    return out
+    """Whitelisted provider view. Never returns credentials or free-form keys."""
+    return {
+        "id": item.get("id", ""),
+        "name": item.get("name") or item.get("id", ""),
+        "name_key": item.get("name_key"),
+        "base_url": item.get("base_url", ""),
+        "enabled": bool(item.get("enabled", True)),
+        "builtin": bool(item.get("builtin", False)),
+        "has_api_key": bool(item.get("api_key")),
+    }
 
 
 def resolve_provider(data_root: str | Path, settings, pid: str = "default") -> dict[str, str]:

@@ -931,6 +931,12 @@ async def update_settings(request: Request):
             values[key] = "" if raw is None else str(raw).strip()
     if errors:
         raise HTTPException(400, {"errors": errors})
+    from newhuman.providers import load_providers
+    provider_ids = {"default", ""} | {p.get("id") for p in load_providers(settings.data_root)}
+    for key, value in list(values.items()):
+        if key.endswith("_provider") and value not in provider_ids:
+            ignored = sorted(set(ignored) | {key})
+            values.pop(key, None)
     written = settings.write_overrides(values)
     from newhuman.settings import RESTART_REQUIRED, append_audit
     changed = {}

@@ -45,17 +45,18 @@ def _onebot_bots() -> list[dict]:
 
 
 async def _send_for(bot_id: str, group_id: str, text: str) -> None:
-    """Send through whichever OneBot connection serves this bot."""
-    candidates = get_bots().values()
+    """Send through the OneBot connection matching this bot's account."""
+    bot = next((b for b in _onebot_bots() if b.get("id") == bot_id), {})
+    account = str(bot.get("app_id") or bot.get("self_id") or "")
+    candidates = list(get_bots().values())
     for conn in candidates:
-        try:
-            if str(group_id).startswith("dm_"):
-                await conn.send_private_msg(user_id=int(str(group_id)[3:]), message=text)
-            else:
-                await conn.send_group_msg(group_id=int(group_id), message=text)
-            return
-        except Exception:
+        if account and str(getattr(conn, "self_id", "")) != account:
             continue
+        if str(group_id).startswith("dm_"):
+            await conn.send_private_msg(user_id=int(str(group_id)[3:]), message=text)
+        else:
+            await conn.send_group_msg(group_id=int(group_id), message=text)
+        return
     raise RuntimeError(f"no OneBot connection available for bot {bot_id}")
 
 
