@@ -1,5 +1,13 @@
 # Changelog
 
+## v0.10.3 — 2026-12-11
+
+自动化工程化。
+
+- 新增 `scripts/check_all.sh`：Python compile、pytest、前端 typecheck/build、bundle 完整性一次执行。
+- 新增 `.github/workflows/ci.yml`：python / web / portable 三条并行门禁。
+- 新增 `scripts/deploy.sh`：备份 data、拉取 main、刷新 web bundle、重启双服务并验证。
+- 新增 `scripts/release.sh` 与 `AUTOMATION.md`，明确本地门禁与生产部署路径。
 ## v0.10.2 — 2026-12-11
 
 第二轮审查收敛。

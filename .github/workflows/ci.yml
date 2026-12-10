@@ -1,0 +1,58 @@
+name: ci
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  python:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+          cache-dependency-glob: |
+            uv.lock
+            pyproject.toml
+      - run: uv sync --extra dev
+      - run: echo "PYTHONPATH=src" >> "$GITHUB_ENV"
+      - run: uv run python -m compileall -q src tests scripts
+      - run: uv run pytest -q
+      - name: Verify CLI surface
+        run: |
+          uv run python -m newhuman.cli --version
+          uv run python -m newhuman.cli config --json >/dev/null
+          uv run python -m newhuman.cli providers --json >/dev/null
+
+  web:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: web-src/package.json
+      - run: npm install --no-audit --no-fund
+        working-directory: web-src
+      - run: npm run check
+        working-directory: web-src
+      - run: |
+          test -f web-src/dist/index.html
+          test -f web-src/dist/app.js
+          test -f web-src/dist/styles.css
+          ! grep -qE '<script[^>]+src="https?://' web-src/dist/index.html
+
+  portable:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Shell syntax
+        run: bash -n scripts/run_portable.sh scripts/check_all.sh
+      - name: Python version gate
+        run: python3 -c 'import sys; print(sys.version)'
