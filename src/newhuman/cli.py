@@ -99,14 +99,10 @@ def sessions(bot: str = typer.Option("default", "--bot"), as_json: bool = typer.
 @cli.command()
 def providers(as_json: bool = typer.Option(False, "--json")):
     """list configured AI providers (keys redacted)."""
-    from newhuman.providers import load_providers, public_provider
+    from newhuman.providers import ensure_default_provider, public_provider
 
     s = Settings.from_env()
-    rows = [{
-        "id": "default", "name": "default", "base_url": s.openai_base_url,
-        "has_api_key": bool(s.openai_api_key), "builtin": True,
-    }]
-    rows += [public_provider(p) for p in load_providers(s.data_root)]
+    rows = [public_provider(p) for p in ensure_default_provider(s.data_root, s)]
     if as_json:
         typer.echo(json.dumps(rows, ensure_ascii=False, indent=2))
         return

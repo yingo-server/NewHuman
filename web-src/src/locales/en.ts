@@ -160,6 +160,10 @@ export const EN = {
   "chats.blocked_accounts": "Blocked users",
   "chats.recent_events": "Recent events",
 
+  "bots.all_group": "Observe all group messages",
+  "bots.all_group_hint": "Requires group owner permission; context only, never auto-replies.",
+  "bots.group_admin": "Bot is owner/admin",
+  "bots.group_admin_hint": "Raises the passive reply cap from 5 to 50.",
   "bots.disabled": "(disabled)",
   "bots.active_on": "active messages on",
   "bots.passive_only": "passive only",

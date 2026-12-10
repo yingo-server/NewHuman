@@ -198,7 +198,7 @@ class Repo:
         return self.gdir(gid) / "message.json"
 
     def add_in(self, gid: str, turn_id: str | None, sender_id: str, sender_name: str,
-               text: str, rate_limited: bool = False) -> dict:
+               text: str, rate_limited: bool = False, media: list[dict] | None = None) -> dict:
         rec = {
             "id": new_id("msg"),
             "ts": now_ts(),
@@ -210,6 +210,8 @@ class Repo:
             "kind": "chat",
             "rate_limited": rate_limited,
         }
+        if media:
+            rec["media"] = media
         append_json_list(self.message_path(gid), "records", rec)
         return rec
 
@@ -614,9 +616,11 @@ def write_bot_secret(root: str, bot_id: str, app_secret: str) -> None:
 
 
 def read_bot_secret(root: str, bot: dict) -> str:
-    """Secret resolution order: bot file, then its env var, then the shared one."""
-    import os
+    """Read the explicitly stored bot secret. No process-environment fallback.
 
+    The file is created by the bot form (or a one-time legacy migration in
+    runner_official.bots_from_env), so copying data/ is enough to move hosts.
+    """
     path = bot_env_path(root, bot["id"])
     if path.is_file():
         for line in path.read_text(encoding="utf-8").splitlines():
@@ -624,11 +628,6 @@ def read_bot_secret(root: str, bot: dict) -> str:
                 value = line.split("=", 1)[1].strip()
                 if value:
                     return value
-    for key in (bot.get("secret_env"), "QQ_APP_SECRET"):
-        if key:
-            value = os.getenv(key, "")
-            if value:
-                return value
     return ""
 
 
@@ -636,7 +635,10 @@ def upsert_bot(root: str, bot: dict) -> list[dict]:
     bots = load_bots(root)
     for i, existing in enumerate(bots):
         if existing["id"] == bot["id"]:
-            bots[i] = {**existing, **bot}
+            merged = {**existing, **bot}
+            if "secret_env" not in bot:
+                merged.pop("secret_env", None)
+            bots[i] = merged
             break
     else:
         bots.append(bot)

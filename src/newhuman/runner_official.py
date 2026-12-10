@@ -26,13 +26,16 @@ import botpy
 from botpy.message import GroupMessage
 
 from newhuman.app import App
+from newhuman.runtime.gateway import Gateway, InboundEvent
+from newhuman.runtime.media import label_for
 from newhuman.service_logging import setup_logging
 from newhuman.settings import Settings
-from newhuman.store.repo import load_bots, read_bot_secret, safe, upsert_bot
+from newhuman.store.repo import load_bots, read_bot_secret, safe, upsert_bot, write_bot_secret
 
 # A msg_id is valid for a short window and allows a limited number of replies.
-PASSIVE_TTL_SECONDS = 300
+PASSIVE_TTL_SECONDS = 3600
 PASSIVE_MAX_REPLIES = 5
+PASSIVE_MAX_ADMIN_REPLIES = 50
 
 log = logging.getLogger("newhuman.runner.official")
 settings = Settings.from_env()
@@ -61,7 +64,8 @@ class BotRunner(botpy.Client):
         msg_id = ""
         if token:
             msg_id, issued, used = token
-            if now - issued < PASSIVE_TTL_SECONDS and used < PASSIVE_MAX_REPLIES:
+            limit = PASSIVE_MAX_ADMIN_REPLIES if self.bot.get("group_admin") else PASSIVE_MAX_REPLIES
+            if now - issued < PASSIVE_TTL_SECONDS and used < limit:
                 use_passive = True
 
         if not use_passive and not active_allowed:
@@ -77,7 +81,8 @@ class BotRunner(botpy.Client):
         try:
             if use_passive:
                 await self.api.post_group_message(
-                    group_openid=group_id, msg_id=msg_id, msg_type=0, content=text
+                    group_openid=group_id, msg_id=msg_id, msg_type=0,
+                    msg_seq=used + 1, content=text
                 )
                 self.passive[group_id] = (msg_id, issued, used + 1)
             else:
@@ -88,45 +93,68 @@ class BotRunner(botpy.Client):
             log.error("send_failed bot=%s session=%s error=%s", self.bot_id, group_id, e)
 
     async def on_group_at_message_create(self, message: GroupMessage):
+        await self._ingest(message, mentioned=True, respond=True)
+
+    async def on_group_message_create(self, message: GroupMessage):
+        # Ambient group context (requires the group owner to grant the bot
+        # permission). Never triggers a reply; only fills the shared context.
+        if not self.bot.get("all_group_messages"):
+            return
+        await self._ingest(message, mentioned=False, respond=False)
+
+    async def _ingest(self, message: GroupMessage, mentioned: bool, respond: bool):
         text = (message.content or "").strip()
         group_id = str(getattr(message, "group_openid", "") or "")
         author = getattr(message, "author", None)
         sender_id = str(getattr(author, "member_openid", "") or "")
-        if not group_id or not text:
+        media = Gateway.official_media(message)
+        if not group_id or (not text and not media):
             return
-
-        self.passive[group_id] = (
-            str(getattr(message, "id", "") or ""),
-            time.monotonic(),
-            0,
-        )
-        await self.app.incoming(
-            group_id=group_id,
-            sender_id=sender_id,
+        if mentioned:
+            self.passive[group_id] = (
+                str(getattr(message, "id", "") or ""),
+                time.monotonic(),
+                0,
+            )
+        event = InboundEvent(
+            bot_id=self.bot_id, group_id=group_id, sender_id=sender_id,
             sender_name=sender_id[-4:] if sender_id else "unknown",
-            text=text,
-            mentioned=True,
-            protocol="qq_official",
+            text=text or label_for(media), media=media,
+            mentioned=mentioned, protocol="qq_official", respond=respond,
         )
+        await Gateway.ingest(self.app, event)
 
 
 def bots_from_env() -> list[dict]:
-    """Env bot always exists; extra bots come from data/bots.json."""
+    """Legacy bootstrap: migrate env credentials into explicit bot files once.
+
+    Runtime configuration always comes from data/bots.json + the per-bot
+    secret file; this function never leaves credentials dependent on env.
+    """
     registered = [b for b in load_bots(settings.data_root) if b.get("enabled", True)]
-    env_bot = {
-        "id": os.getenv("NEWHUMAN_BOT_ID", "default"),
-        "name": os.getenv("NEWHUMAN_BOT_NAME", "default"),
-        "protocol": "qq_official",
-        "app_id": os.getenv("QQ_APP_ID", ""),
-        "secret_env": "QQ_APP_SECRET",
-        "active_message": os.getenv("NEWHUMAN_ACTIVE_MESSAGE", "0") in ("1", "true", "yes"),
-        "enabled": True,
-    }
-    if env_bot["app_id"]:
-        upsert_bot(settings.data_root, env_bot)
-    seen = {b["id"] for b in registered}
-    if env_bot["app_id"] and env_bot["id"] not in seen:
-        registered.append(env_bot)
+    # One-time migration for installs created before explicit secret files.
+    for b in registered:
+        if not read_bot_secret(settings.data_root, b):
+            legacy = os.getenv(str(b.get("secret_env") or "QQ_APP_SECRET"), "").strip()
+            if legacy:
+                write_bot_secret(settings.data_root, b["id"], legacy)
+        if b.pop("secret_env", None) is not None:
+            upsert_bot(settings.data_root, b)
+    app_id = os.getenv("QQ_APP_ID", "").strip()
+    bot_id = os.getenv("NEWHUMAN_BOT_ID", "default").strip() or "default"
+    if app_id and not any(b.get("id") == bot_id for b in registered):
+        secret = os.getenv("QQ_APP_SECRET", "").strip()
+        if secret:
+            write_bot_secret(settings.data_root, bot_id, secret)
+        upsert_bot(settings.data_root, {
+            "id": bot_id,
+            "name": os.getenv("NEWHUMAN_BOT_NAME", bot_id),
+            "protocol": "qq_official",
+            "app_id": app_id,
+            "active_message": os.getenv("NEWHUMAN_ACTIVE_MESSAGE", "0") in ("1", "true", "yes"),
+            "enabled": True,
+        })
+        registered = [b for b in load_bots(settings.data_root) if b.get("enabled", True)]
     return registered
 
 

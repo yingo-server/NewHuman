@@ -48,14 +48,23 @@ def thinking_kwargs(effort: str) -> dict:
     return {"extra_body": body}
 
 
+def user_content(text: str, images: list[str] | None = None):
+    """OpenAI-compatible multimodal user content."""
+    if not images:
+        return text
+    parts = [{"type": "text", "text": text}]
+    for uri in images[:6]:
+        parts.append({"type": "image_url", "image_url": {"url": uri}})
+    return parts
+
+
 class LLMClient:
     def __init__(self, settings: Settings, provider: dict | None = None):
         self.settings = settings
-        self.provider = provider or {
-            "id": "default",
-            "base_url": settings.openai_base_url,
-            "api_key": settings.openai_api_key or "EMPTY",
-        }
+        if provider is None:
+            from newhuman.providers import resolve_provider
+            provider = resolve_provider(settings.data_root, settings, "default")
+        self.provider = provider
         self.client = AsyncOpenAI(base_url=self.provider["base_url"],
                                   api_key=self.provider["api_key"] or "EMPTY")
 
@@ -76,7 +85,7 @@ class LLMClient:
         pid = provider or getattr(self.settings, "embed_provider", "") or "default"
         if pid and pid != (self.provider.get("id") or "default"):
             from newhuman.providers import resolve_provider
-            client = LLMClient(self.settings, resolve_provider(pid, self.settings.data_root, self.settings))
+            client = LLMClient(self.settings, resolve_provider(self.settings.data_root, self.settings, pid))
         try:
             resp = await client.client.embeddings.create(model=model, input=text[:2000])
             return list(resp.data[0].embedding)
@@ -84,12 +93,13 @@ class LLMClient:
             return None
 
     async def chat(self, model: str, system: str, user: str, temperature: float = 0.8,
-                   thinking: str = "off", max_tokens: int = 600, provider: str = "") -> dict:
+                   thinking: str = "off", max_tokens: int = 600, provider: str = "",
+                   images: list[str] | None = None) -> dict:
         last: Exception | None = None
         client = self
         if provider and provider != (self.provider.get("id") or "default"):
             from newhuman.providers import resolve_provider
-            client = LLMClient(self.settings, resolve_provider(provider, self.settings.data_root, self.settings))
+            client = LLMClient(self.settings, resolve_provider(self.settings.data_root, self.settings, provider))
         for name in self._chain(model):
             try:
                 resp = await client.client.chat.completions.create(
@@ -97,7 +107,7 @@ class LLMClient:
                     temperature=temperature,
                     max_tokens=max_tokens,
                     messages=[{"role": "system", "content": system},
-                              {"role": "user", "content": user}],
+                              {"role": "user", "content": user_content(user, images)}],
                     **thinking_kwargs(thinking),
                 )
                 msg = resp.choices[0].message
@@ -111,8 +121,9 @@ class LLMClient:
                         temperature=temperature,
                         max_tokens=max_tokens,
                         messages=[{"role": "system", "content": system},
-                                  {"role": "user", "content": user +
-                                   "\n\n上一次你只输出了思考过程。这次直接给出最终结果，不要任何解释。"}],
+                                  {"role": "user", "content": user_content(
+                                      user + "\n\n上一次你只输出了思考过程。这次直接给出最终结果，不要任何解释。",
+                                      images)}],
                         **thinking_kwargs("off"),
                     )
                     msg2 = resp2.choices[0].message
@@ -137,18 +148,18 @@ class LLMClient:
                 log.warning("model %s failed: %s", name, e)
         raise RuntimeError(
             f"模型不可用：{model} 及其回退链均失败。"
-            f"检查 OPENAI_BASE_URL / OPENAI_API_KEY，或在设置页更换模型名。"
+            f"检查「供应商」页的接口地址与密钥，或在设置页更换模型名。"
         ) from last
 
     async def stream(self, model: str, system: str, user: str, temperature: float = 0.8,
                      thinking: str = "off", max_tokens: int = 900, on_delta=None,
-                     provider: str = "") -> dict:
+                     provider: str = "", images: list[str] | None = None) -> dict:
         """Stream deltas through on_delta, return the same shape as chat()."""
         last: Exception | None = None
         client = self
         if provider and provider != (self.provider.get("id") or "default"):
             from newhuman.providers import resolve_provider
-            client = LLMClient(self.settings, resolve_provider(provider, self.settings.data_root, self.settings))
+            client = LLMClient(self.settings, resolve_provider(self.settings.data_root, self.settings, provider))
         for name in self._chain(model):
             try:
                 stream = await client.client.chat.completions.create(
@@ -158,7 +169,7 @@ class LLMClient:
                     stream=True,
                     stream_options={"include_usage": True},
                     messages=[{"role": "system", "content": system},
-                              {"role": "user", "content": user}],
+                              {"role": "user", "content": user_content(user, images)}],
                     **thinking_kwargs(thinking),
                 )
                 parts: list[str] = []
@@ -202,5 +213,5 @@ class LLMClient:
                 log.warning("stream %s failed: %s", name, e)
         raise RuntimeError(
             f"模型不可用：{model} 及其回退链均失败。"
-            f"检查 OPENAI_BASE_URL / OPENAI_API_KEY，或在设置页更换模型名。"
+            f"检查「供应商」页的接口地址与密钥，或在设置页更换模型名。"
         ) from last

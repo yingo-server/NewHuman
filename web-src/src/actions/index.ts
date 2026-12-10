@@ -271,6 +271,21 @@ $("view").addEventListener("click", async (e) => {
         toast(t("toast.models_refreshed"));
         return;
       }
+      if (act === "pv-edit") {
+        const pid = target.dataset.id || "";
+        if (pid) {
+          state.editingProvider = { id: pid, name: target.dataset.name || pid, base_url: target.dataset.base || "" };
+          const set = (id: string, value: string) => { const el = document.getElementById(id) as HTMLInputElement | null; if (el) el.value = value; };
+          set("pv-id", pid); set("pv-name", state.editingProvider.name); set("pv-base", state.editingProvider.base_url); set("pv-key", "");
+          const dlg = document.getElementById("provider-dialog") as HTMLDialogElement | null;
+          if (dlg) {
+            const h = dlg.querySelector("h2");
+            if (h) h.childNodes[0]!.textContent = t("common.edit") + " ";
+            dlg.showModal();
+          }
+        }
+        return;
+      }
       if (act === "pv-test") {
         const pid = target.dataset.id || "default";
         const box = document.getElementById("provider-out");
@@ -318,8 +333,10 @@ $("view").addEventListener("click", async (e) => {
         openDialog(t("bots.add"), botFormHtml()); return;
       }
       if (act === "bot-edit") {
-        state.editingBot = { id: el.dataset.id, name: el.dataset.name,
-                       app_id: el.dataset.appid, secret_env: el.dataset.env };
+        state.editingBot = { id: target.dataset.id, name: target.dataset.name,
+                       app_id: target.dataset.appid,
+                       all_group_messages: target.dataset.all === "1",
+                       group_admin: target.dataset.admin === "1" };
         openDialog(t("bots.edit_title"), botFormHtml()); return;
       }
       if (act === "bot-delete") {
@@ -478,7 +495,6 @@ $("view").addEventListener("click", async (e) => {
         name: ($("pv-name") as HTMLInputElement).value.trim(),
         base_url: ($("pv-base") as HTMLInputElement).value.trim(),
         api_key: ($("pv-key") as HTMLInputElement).value.trim(),
-        api_key_env: ($("pv-env") as HTMLInputElement).value.trim(),
       };
       try { await post("/api/providers", body); toast(t("toast.provider_saved")); (document.getElementById("provider-dialog") as HTMLDialogElement | null)?.close(); viewCache.clear(); await appHooks.render(true); }
       catch (e) { toast((e as Error).message, true); }
@@ -562,11 +578,13 @@ $("view").addEventListener("click", async (e) => {
     }
     if (id === "bot-add") {
       const v = (k: string) => (document.getElementById(k) as HTMLInputElement | HTMLSelectElement | null)?.value ?? "";
-      const body: Record<string, unknown> = { id: v("nb-id"), name: v("nb-name"), protocol: v("nb-protocol"), app_id: v("nb-appid") };
+      const body: Record<string, unknown> = {
+        id: v("nb-id"), name: v("nb-name"), protocol: v("nb-protocol"), app_id: v("nb-appid"),
+        all_group_messages: (document.getElementById("nb-all") as HTMLInputElement | null)?.checked ?? false,
+        group_admin: (document.getElementById("nb-admin") as HTMLInputElement | null)?.checked ?? false,
+      };
       const secret = v("nb-secret").trim();
       if (secret) body.app_secret = secret;            // blank means "keep existing"
-      const env = v("nb-env").trim();
-      if (env) body.secret_env = env;
       const r = await post<any>("/api/bots", body);
       state.editingBot = null;
       if (r.ok) { toast(t("toast.bot_added")); (document.getElementById("app-dialog") as HTMLDialogElement | null)?.close(); viewCache.delete("bots"); await appHooks.render(true); } else toast(t("bots.add_failed", { error: r.error || t("common.unknown_reason") }), true); return;

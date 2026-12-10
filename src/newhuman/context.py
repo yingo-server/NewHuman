@@ -86,13 +86,16 @@ class ContextBuilder:
         ]
         return "\n\n".join(blocks)
 
-    def post(self, gid: str, raw_out: str) -> str:
+    def post(self, gid: str, raw_out: str, recalled: list[str] | None = None) -> str:
         dialogue = self.repo.dialogue(gid, 15)
-        return "\n\n".join(
-            [
-                "[群聊上下文]\n" + ("\n".join(self.repo.recent_context(gid, 12)) or "(无)"),
-                "[编辑上下文]\n" + persona_brief(dialogue),
-                "[最新返回结果]\n" + raw_out,
-                "只输出一个 JSON 对象。",
-            ]
-        )
+        blocks = [
+            "[群聊上下文]\n" + ("\n".join(self.repo.recent_context(gid, 12)) or "(无)"),
+        ]
+        if recalled:
+            blocks.append("[相关旧话]\n" + "\n".join(recalled))
+        blocks += [
+            "[编辑上下文]\n" + persona_brief(dialogue),
+            "[最新返回结果]\n" + raw_out,
+            "只输出一个 JSON 对象。",
+        ]
+        return "\n\n".join(blocks)

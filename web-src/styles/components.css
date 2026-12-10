@@ -153,3 +153,8 @@ pre {
 .src { display: inline-block; font-size: 10px; font-weight: 500; padding: 0 5px; margin-left: 6px; border: 1px solid var(--line-2); color: var(--muted); vertical-align: 1px; }
 .src-override { border-color: var(--primary); color: var(--primary); }
 .src-restart { border-color: rgba(255, 209, 102, .5); color: var(--warn); }
+
+.field.check { display: flex; align-items: flex-start; gap: 8px; padding: 8px 0; }
+.field.check input { width: auto; min-height: 0; margin-top: 3px; }
+.field.check span { margin: 0; color: var(--text); }
+.field.check small { margin: 2px 0 0; }

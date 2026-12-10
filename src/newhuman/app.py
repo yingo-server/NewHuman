@@ -11,6 +11,7 @@ from newhuman.post.gate import PostGate
 from newhuman.runtime.command import LOCKED_REPLY, help_text, is_help, warning_text
 from newhuman.runtime.debounce import Debouncer
 from newhuman.runtime.pipeline import Pipeline
+from newhuman.runtime.media import label_for
 from newhuman.runtime.ratelimit import RateLimiter
 from newhuman.settings import Settings
 from newhuman.store.repo import Repo, now_ts
@@ -79,14 +80,18 @@ class App:
         text: str,
         mentioned: bool = False,
         protocol: str = "qq",
+        media: list[dict] | None = None,
+        respond: bool = True,
     ) -> dict | None:
         self.repo.ensure_group(group_id, protocol)
+        media = media or []
         text = (text or "").strip()
-        if not text:
+        if not text and not media:
             return None
+        text = text or label_for(media)
 
         # command layer: before debounce, never enters any context
-        if is_help(text):
+        if is_help(text) and not media:
             body = help_text(group_id, sender_id)
             self.repo.add_in(group_id, None, sender_id, sender_name, text)
             self.repo.add_out(group_id, None, "sent", "command", [], body, None)
@@ -96,7 +101,7 @@ class App:
             return {"command": "help"}
 
         if self.pipeline.locked_reply_needed(group_id, sender_id):
-            self.repo.add_in(group_id, None, sender_id, sender_name, text, rate_limited=True)
+            self.repo.add_in(group_id, None, sender_id, sender_name, text, rate_limited=True, media=media)
             self.repo.add_stats(group_id, 1, 0, None)
             if mentioned:
                 self.repo.add_out(group_id, None, "sent", "command", [], LOCKED_REPLY, None)
@@ -106,8 +111,13 @@ class App:
 
         allowed = self.limiter.allow(group_id, sender_id)
         record = self.repo.add_in(group_id, None, sender_id, sender_name, text,
-                                  rate_limited=not allowed)
+                                  rate_limited=not allowed, media=media)
         self.repo.add_stats(group_id, 1, 0, None)
+
+        if not respond:
+            if self.settings.memory_mode not in {"off", "window"}:
+                asyncio.create_task(self.pipeline._index(group_id, record["id"], text, "chat"))
+            return {"recorded": True, "message_id": record["id"]}
 
         if not allowed:
             self.repo.add_security_event(group_id, {

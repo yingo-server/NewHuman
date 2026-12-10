@@ -15,6 +15,7 @@ export async function renderProviders(): Promise<string> {
       </div>
       <button data-act="pv-test" data-id="${esc(p.id)}">${t("bots.test")}</button>
       <button data-act="pv-models" data-id="${esc(p.id)}">${t("providers.models")}</button>
+      <button data-act="pv-edit" data-id="${esc(p.id)}" data-name="${esc(p.name || "")}" data-base="${esc(p.base_url || "")}">${t("common.edit")}</button>
       ${p.builtin ? "" : `<button data-act="pv-del" data-id="${esc(p.id)}" class="danger">${t("common.delete")}</button>`}
     </div>`).join("") : `<div class="notice">${t("providers.no_providers")}</div>`;
   return card(t("providers.title"), `
@@ -30,7 +31,6 @@ export async function renderProviders(): Promise<string> {
         <label class="field"><span>${t("providers.name")}</span><input id="pv-name" placeholder="DeepSeek"></label>
         <label class="field"><span>Base URL</span><input id="pv-base" placeholder="https://api.example.com/v1"></label>
         <label class="field"><span>API Key</span><input id="pv-key" type="password" placeholder="${t("providers.key_ph")}"></label>
-        <label class="field"><span>${t("providers.key_env")}</span><input id="pv-env" placeholder="PROVIDER_API_KEY"></label>
       </div>
       <div class="toolbar"><button id="pv-save" class="primary">${t("providers.save")}</button><button data-act="provider-dialog-close">${t("common.cancel")}</button></div></div>
     </dialog>`);

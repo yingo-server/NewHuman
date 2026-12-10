@@ -8,6 +8,7 @@ import subprocess
 from fastapi import APIRouter, HTTPException
 
 from newhuman.web.state import settings
+from newhuman.providers import resolve_provider
 
 router = APIRouter(tags=["ops"])
 
@@ -18,9 +19,16 @@ async def qq_capabilities():
     return {
         "protocol": "qq_official",
         "group_at_messages": True,
-        "all_group_messages": False,
-        "note": "QQ 官方机器人只能收到群内 @ 机器人的消息；未 @ 的普通群消息不会下发。",
-        "sdk_events": ["GROUP_AT_MESSAGE_CREATE"],
+        "all_group_messages": True,
+        "all_group_requires_owner": True,
+        "active_messages": True,
+        "passive_ttl_seconds": 3600,
+        "passive_replies": 5,
+        "passive_replies_admin": 50,
+        "rich_media": ["image", "audio", "video", "file"],
+        "rich_media_upload": "chunked or whole-file; msg_type=7 with file_info",
+        "note": "群主/管理员授权后可获取普通群消息；主动消息受用户开关和每日配额限制。富媒体需先上传拿 file_info。",
+        "sdk_events": ["GROUP_AT_MESSAGE_CREATE", "GROUP_MESSAGE_CREATE"],
     }
 
 
@@ -59,7 +67,7 @@ async def diagnostics():
     from newhuman.store.repo import load_bots
 
     checks: dict[str, object] = {
-        "api_key": bool(settings.openai_api_key),
+        "api_key": bool(resolve_provider(settings.data_root, settings, "default").get("api_key")),
         "edit_password": bool(settings.edit_password),
         "providers": len(load_providers(settings.data_root)),
         "bots": len(load_bots(settings.data_root)),

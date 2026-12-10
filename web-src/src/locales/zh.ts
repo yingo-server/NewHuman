@@ -160,6 +160,10 @@ export const ZH = {
   "chats.blocked_accounts": "受限账号",
   "chats.recent_events": "最近事件",
 
+  "bots.all_group": "旁听普通群消息",
+  "bots.all_group_hint": "需要群主授权；只写入上下文，不自动回复。",
+  "bots.group_admin": "机器人是群主/管理员",
+  "bots.group_admin_hint": "被动回复上限从 5 次提升到 50 次。",
   "bots.disabled": "（已停用）",
   "bots.active_on": "主动消息开",
   "bots.passive_only": "仅被动",

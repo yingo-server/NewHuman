@@ -19,6 +19,7 @@ export interface AppState {
   liveBusy: boolean;
   lastView: ViewName | null;
   editingBot: any;
+  editingProvider: any;
 }
 
 export const state: AppState = {
@@ -34,6 +35,7 @@ export const state: AppState = {
   liveBusy: false,
   lastView: null,
   editingBot: null,
+  editingProvider: null,
 };
 
 export const VIEWS: ViewName[] = ["run", "groups", "bots", "providers", "rules", "docs"];

@@ -67,42 +67,67 @@ def remove_provider(data_root: str | Path, pid: str) -> bool:
     return True
 
 
+def ensure_default_provider(data_root: str | Path, settings) -> list[dict[str, Any]]:
+    """Persist the former env endpoint as an explicit provider once.
+
+    After this migration the runtime never reads provider credentials from the
+    environment; copying data/ to another host carries the same configuration.
+    """
+    items = load_providers(data_root)
+    changed = False
+    for item in items:
+        if item.get("id") != "default":
+            continue
+        if item.pop("api_key_env", None) is not None:
+            changed = True
+        if item.get("builtin") and ("环境变量" in str(item.get("name", "")) or "env" in str(item.get("name", "")).lower()):
+            item["name"] = "Main endpoint"
+            item["name_key"] = "providers.builtin_name"
+            changed = True
+    if changed:
+        save_providers(data_root, items)
+    if any(x.get("id") == "default" for x in items):
+        return items
+    items.insert(0, {
+        "id": "default",
+        "name": "Main endpoint",
+        "name_key": "providers.builtin_name",
+        "base_url": getattr(settings, "openai_base_url", ""),
+        "api_key": getattr(settings, "openai_api_key", ""),
+        "enabled": True,
+        "builtin": True,
+    })
+    save_providers(data_root, items)
+    return items
+
+
 def public_provider(item: dict[str, Any]) -> dict[str, Any]:
     out = dict(item)
     secret = out.get("api_key") or ""
     out["has_api_key"] = bool(secret)
     out.pop("api_key", None)
+    out.pop("api_key_env", None)
     return out
 
 
-def resolve_provider(pid: str, data_root: str | Path, settings) -> dict[str, str]:
-    """Return base_url/api_key for a provider id.
+def resolve_provider(data_root: str | Path, settings, pid: str = "default") -> dict[str, str]:
+    """Resolve an explicit provider record from data/providers.json.
 
-    Empty id or 'default' uses the main OpenAI-compatible endpoint from env.
+    No environment fallback: the default record is materialized by
+    ensure_default_provider() during startup/migration.
     """
-    if not pid or pid == "default":
-        return {
-            "id": "default",
-            "base_url": settings.openai_base_url,
-            "api_key": settings.openai_api_key or "EMPTY",
-        }
-    for item in load_providers(data_root):
-        if item.get("id") != pid:
+    want = (pid or "default").strip()
+    items = ensure_default_provider(data_root, settings)
+    for item in items:
+        if str(item.get("id")) != want:
             continue
-        key = str(item.get("api_key") or "")
-        env_name = str(item.get("api_key_env") or "").strip()
-        if not key and env_name:
-            key = os.getenv(env_name, "")
         return {
-            "id": pid,
-            "base_url": str(item.get("base_url") or settings.openai_base_url),
-            "api_key": key or "EMPTY",
+            "id": want,
+            "base_url": str(item.get("base_url") or ""),
+            "api_key": str(item.get("api_key") or "EMPTY"),
         }
-    return {
-        "id": "default",
-        "base_url": settings.openai_base_url,
-        "api_key": settings.openai_api_key or "EMPTY",
-    }
+    raise KeyError(f"provider not configured: {want}")
+
 
 
 def detect_capabilities(model_id: str) -> dict[str, bool]:
@@ -121,11 +146,8 @@ def refresh_models(data_root: str | Path, settings=None, timeout: float = 15.0) 
     result: dict[str, Any] = {}
     for item in load_providers(data_root):
         pid = str(item.get("id") or "")
-        base = str(item.get("base_url") or (getattr(settings, "openai_base_url", "") if settings else "") or "").rstrip("/")
+        base = str(item.get("base_url") or "").rstrip("/")
         key = str(item.get("api_key") or "")
-        env_name = str(item.get("api_key_env") or "").strip()
-        if not key and env_name:
-            key = os.getenv(env_name, "")
         if not base:
             result[pid] = {"error": "没有配置接口地址"}
             continue
@@ -180,9 +202,7 @@ def cached_models(data_root: str | Path) -> dict[str, Any]:
 def refresh_all_models(data_root: str | Path, settings, timeout: float = 15.0) -> dict[str, Any]:
     """Fetch every provider (including the built-in endpoint) and cache results."""
     out: dict[str, Any] = {}
-    targets = [{"id": "default", "base_url": getattr(settings, "openai_base_url", ""),
-                "api_key": getattr(settings, "openai_api_key", ""), "api_key_env": "OPENAI_API_KEY"}]
-    targets += load_providers(data_root)
+    targets = ensure_default_provider(data_root, settings)
     import httpx
     for item in targets:
         pid = str(item.get("id") or "")
@@ -190,9 +210,6 @@ def refresh_all_models(data_root: str | Path, settings, timeout: float = 15.0) -
             continue
         base = str(item.get("base_url") or "").rstrip("/")
         key = str(item.get("api_key") or "")
-        env_name = str(item.get("api_key_env") or "").strip()
-        if not key and env_name:
-            key = os.getenv(env_name, "")
         if not base:
             out[pid] = {"error": "没有配置接口地址"}
             continue

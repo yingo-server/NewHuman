@@ -321,7 +321,7 @@ def overview():
             "vision": settings.vision_model or None,
         },
         "health": {
-            "api_key": bool(settings.openai_api_key),
+            "api_key": bool(resolve_provider(settings.data_root, settings, "default").get("api_key")),
             "edit_password": bool(settings.edit_password),
             "bots": bool(load_bots(settings.data_root)),
             "model": bool(settings.main_model),
@@ -439,16 +439,14 @@ async def bot_test(bot_id: str, request: Request):
         raise HTTPException(404, "找不到这个机器人，可能已被删除。")
 
     app_id = (body.get("app_id") or bot.get("app_id") or "").strip()
-    secret_env = (body.get("secret_env") or bot.get("secret_env") or "QQ_APP_SECRET").strip()
     from newhuman.store.repo import read_bot_secret
 
     secret = (
         (body.get("app_secret") or "").strip()
         or read_bot_secret(settings.data_root, bot)
-        or os.environ.get(secret_env, "")
     )
     if not app_id or not secret:
-        return {"ok": False, "error": f"缺少 App ID 或环境变量 {secret_env}。填在机器人的 App ID 字段，或在服务器上设置这个环境变量。"}
+        return {"ok": False, "error": "缺少 App ID 或 App Secret。请在机器人编辑弹窗里显式填写并保存。"}
 
     try:
         async with httpx.AsyncClient(timeout=12) as client:
@@ -474,11 +472,16 @@ def health():
     """Liveness plus the checks that matter for a working bot."""
     from newhuman.store.repo import load_bots
 
+    from newhuman.providers import resolve_provider
+    try:
+        default_provider = resolve_provider(settings.data_root, settings, "default")
+    except Exception:
+        default_provider = {"api_key": ""}
     checks = {
-        "model_configured": bool(settings.openai_api_key),
+        "model_configured": bool(default_provider.get("api_key")),
         "edit_password": bool(settings.edit_password),
         "bots": len(load_bots(settings.data_root)),
-        "api_key": bool(settings.openai_api_key),
+        "api_key": bool(default_provider.get("api_key")),
     }
     return {"ok": checks["model_configured"] and checks["bots"] > 0,
             "checks": checks, "process": _proc_stats()}
@@ -486,18 +489,8 @@ def health():
 
 @app.get("/api/providers")
 def providers_list():
-    # The env-configured endpoint always exists as the built-in provider.
-    builtin = {
-        "id": "default",
-        "name": "主接口（环境变量）",
-        "name_key": "providers.builtin_name",
-        "base_url": settings.openai_base_url,
-        "api_key_env": "OPENAI_API_KEY",
-        "has_api_key": bool(settings.openai_api_key),
-        "enabled": True,
-        "builtin": True,
-    }
-    items = [builtin] + [public_provider(x) for x in load_providers(settings.data_root)]
+    from newhuman.providers import ensure_default_provider
+    items = [public_provider(x) for x in ensure_default_provider(settings.data_root, settings)]
     return {"providers": items}
 
 @app.post("/api/providers")
@@ -517,7 +510,6 @@ async def providers_save(request: Request):
         "name": str(body.get("name") or pid),
         "base_url": str(body.get("base_url") or "").strip(),
         "api_key": key,
-        "api_key_env": str(body.get("api_key_env") or "").strip(),
         "enabled": bool(body.get("enabled", True)),
     }
     upsert_provider(settings.data_root, item)
@@ -526,7 +518,7 @@ async def providers_save(request: Request):
 @app.delete("/api/providers/{provider_id}")
 def providers_delete(provider_id: str):
     if provider_id == "default":
-        raise HTTPException(400, "主接口来自环境变量，不能删除。")
+        raise HTTPException(400, "主接口不能删除；请先指定另一个默认供应商。")
     if not remove_provider(settings.data_root, provider_id):
         raise HTTPException(404, "找不到这个 Provider。")
     return {"ok": True}
@@ -543,7 +535,10 @@ async def models_list(provider: str = "default"):
                  "provider": pid} for mid in item.get("models", [])
             ], "updated_at": item.get("updated_at")})
         return {"providers": providers}
-    p = resolve_provider(provider, settings.data_root, settings)
+    try:
+        p = resolve_provider(settings.data_root, settings, provider)
+    except KeyError:
+        raise HTTPException(404, "找不到这个 Provider。")
     if not p["base_url"]:
         raise HTTPException(400, "这个 Provider 没有配置接口地址。")
     from openai import AsyncOpenAI
@@ -609,15 +604,16 @@ async def bot_upsert(request: Request):
     if not all(c.isalnum() or c in "-_" for c in bot_id):
         raise HTTPException(400, "机器人 ID 只能用字母、数字和 - _，例如 bot_1。")
     # merge over any existing entry so an edit cannot silently reset fields
-    existing = next((b for b in load_bots(settings.data_root) if b["id"] == bot_id), {})
-    secret_env = (body.get("secret_env") or "").strip()
+    existing = dict(next((b for b in load_bots(settings.data_root) if b["id"] == bot_id), {}))
+    existing.pop("secret_env", None)
     bot = {
         "id": bot_id,
         "name": (body.get("name") or existing.get("name") or bot_id).strip(),
         "protocol": body.get("protocol") or existing.get("protocol") or "qq_official",
         "app_id": (body.get("app_id") or existing.get("app_id") or "").strip(),
-        "secret_env": secret_env or existing.get("secret_env") or f"QQ_APP_SECRET_{bot_id.upper()}",
         "active_message": bool(body.get("active_message", existing.get("active_message", False))),
+        "all_group_messages": bool(body.get("all_group_messages", existing.get("all_group_messages", False))),
+        "group_admin": bool(body.get("group_admin", existing.get("group_admin", False))),
         "enabled": bool(body.get("enabled", existing.get("enabled", True))),
     }
     from newhuman.store.repo import write_bot_secret
@@ -1014,7 +1010,7 @@ def get_settings():
         "fields": fields,
         "overrides": sorted(stored),
         "has_password": bool(settings.edit_password),
-        "has_api_key": bool(settings.openai_api_key),
+        "has_api_key": bool(resolve_provider(settings.data_root, settings, "default").get("api_key")),
     }
 
 
@@ -1123,7 +1119,10 @@ async def provider_probe(provider_id: str):
     """Verify the provider key, list models, and report capabilities."""
     from newhuman.providers import resolve_provider, detect_capabilities
 
-    p = resolve_provider(provider_id, settings.data_root, settings)
+    try:
+        p = resolve_provider(settings.data_root, settings, provider_id)
+    except KeyError:
+        raise HTTPException(404, "找不到这个 Provider。")
     if not p["base_url"]:
         raise HTTPException(400, "这个供应商没有配置接口地址。")
     from openai import AsyncOpenAI
@@ -1169,13 +1168,11 @@ def config_export():
     prompts = {}
     for name in ("main", "post", "edit"):
         prompts[name] = store.get(f"{name}.txt", defaults[name])
+    from newhuman.providers import ensure_default_provider
     return {
         "version": 1,
         "settings": settings.overrides(),
-        "providers": [
-            {"id": "default", "name": "主接口（环境变量）", "base_url": settings.openai_base_url,
-             "api_key_env": "OPENAI_API_KEY", "enabled": True, "builtin": True}
-        ] + [public_provider(p) for p in load_providers(settings.data_root)],
+        "providers": [public_provider(p) for p in ensure_default_provider(settings.data_root, settings)],
         "prompts": prompts,
         "bots": [
             {k: v for k, v in b.items() if k != "app_secret"}
@@ -1225,7 +1222,6 @@ async def config_import(request: Request):
             upsert_provider(settings.data_root, {
                 "id": item["id"], "name": item.get("name") or item["id"],
                 "base_url": item.get("base_url") or "",
-                "api_key_env": item.get("api_key_env") or "",
                 "enabled": bool(item.get("enabled", True)),
             })
             n += 1

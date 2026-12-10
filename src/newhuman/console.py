@@ -160,10 +160,9 @@ def cmd_bots(app: App) -> None:
 
 
 def _secret_for(app: App, bot: dict) -> str:
-    import os
+    from newhuman.store.repo import read_bot_secret
 
-    env_key = bot.get("secret_env") or "QQ_APP_SECRET"
-    return os.getenv(env_key, "")
+    return read_bot_secret(app.settings.data_root, bot)
 
 
 def cmd_health(app: App) -> None:

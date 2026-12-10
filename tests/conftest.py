@@ -51,7 +51,7 @@ class FakeLLM:
         return self.embed_vector
 
     async def chat(self, model, system, user, temperature=0.8, thinking="off",
-                   max_tokens=600, provider=""):
+                   max_tokens=600, provider="", images=None):
         self.calls.append({"kind": "chat", "system": system[:60], "user": user[:120]})
         # the post gate appends a JSON instruction to its user prompt
         if "只输出一个 JSON" in user or "JSON" in user[-60:]:
@@ -69,8 +69,8 @@ class FakeLLM:
         }
 
     async def stream(self, model, system, user, temperature=0.8, thinking="off",
-                     max_tokens=900, on_delta=None, provider=""):
-        result = await self.chat(model, system, user, temperature, thinking, max_tokens, provider)
+                     max_tokens=900, on_delta=None, provider="", images=None):
+        result = await self.chat(model, system, user, temperature, thinking, max_tokens, provider, images)
         if on_delta:
             await on_delta(result["content"])
         return result

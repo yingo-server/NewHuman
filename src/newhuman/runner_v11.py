@@ -20,6 +20,8 @@ from nonebot.adapters.onebot.v11 import GroupMessageEvent, PrivateMessageEvent
 from nonebot.plugin import PluginMetadata
 
 from newhuman.app import App
+from newhuman.runtime.gateway import Gateway, InboundEvent
+from newhuman.runtime.media import label_for
 from newhuman.settings import Settings
 from newhuman.store.repo import load_bots
 
@@ -94,7 +96,8 @@ matcher = on_message(priority=10, block=False)
 @matcher.handle()
 async def handle(event: GroupMessageEvent):
     text = event.get_plaintext().strip()
-    if not text:
+    media = Gateway.onebot_media(event)
+    if not text and not media:
         return
 
     bot_id = _resolve_bot_id(event)
@@ -106,31 +109,26 @@ async def handle(event: GroupMessageEvent):
         name = getattr(sender, "card", "") or getattr(sender, "nickname", "")
     user_id = str(event.user_id)
 
-    await app.incoming(
-        group_id=str(event.group_id),
-        sender_id=user_id,
-        sender_name=name or user_id[-4:],
-        text=text,
-        mentioned=event.is_tome(),
-        protocol="onebot_v11",
-    )
+    await Gateway.ingest(app, InboundEvent(
+        bot_id=bot_id, group_id=str(event.group_id), sender_id=user_id,
+        sender_name=name or user_id[-4:], text=text or label_for(media),
+        media=media, mentioned=event.is_tome(), protocol="onebot_v11",
+    ))
 
 
 @matcher.handle()
 async def handle_private(event: PrivateMessageEvent):
     text = event.get_plaintext().strip()
-    if not text:
+    media = Gateway.onebot_media(event)
+    if not text and not media:
         return
     bot_id = _resolve_bot_id(event)  # type: ignore[arg-type]
     app = await _app_for(bot_id)
     sender = getattr(event, "sender", None)
     name = getattr(sender, "nickname", "") if sender else ""
     user_id = str(event.user_id)
-    await app.incoming(
-        group_id="dm_" + user_id,
-        sender_id=user_id,
-        sender_name=name or user_id[-4:],
-        text=text,
-        mentioned=True,
-        protocol="onebot_v11_private",
-    )
+    await Gateway.ingest(app, InboundEvent(
+        bot_id=bot_id, group_id="dm_" + user_id, sender_id=user_id,
+        sender_name=name or user_id[-4:], text=text or label_for(media),
+        media=media, mentioned=True, protocol="onebot_v11_private",
+    ))

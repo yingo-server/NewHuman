@@ -16,7 +16,7 @@ export async function renderBots(): Promise<string> {
     <button data-act="bot-test" data-id="${esc(b.id)}" aria-label="${t("bots.test")} ${esc(b.name || b.id)}">${t("bots.test")}</button>
     <button data-act="bot-active" data-id="${esc(b.id)}" data-value="${b.active_message ? "0" : "1"}">${b.active_message ? t("bots.disable_active") : t("bots.enable_active")}</button>
     <button data-act="bot-enabled" data-id="${esc(b.id)}" data-value="${b.enabled ? "0" : "1"}" aria-label="${b.enabled ? t("bots.disable") : t("bots.enable")} ${esc(b.name || b.id)}">${b.enabled ? t("bots.disable") : t("bots.enable")}</button>
-    <button data-act="bot-edit" data-id="${esc(b.id)}" data-name="${esc(b.name || "")}" data-appid="${esc(b.app_id || "")}" data-env="${esc(b.secret_env || "")}" aria-label="${t("common.edit")} ${esc(b.name || b.id)}">${t("common.edit")}</button>
+    <button data-act="bot-edit" data-id="${esc(b.id)}" data-name="${esc(b.name || "")}" data-appid="${esc(b.app_id || "")}" data-all="${b.all_group_messages ? "1" : "0"}" data-admin="${b.group_admin ? "1" : "0"}" aria-label="${t("common.edit")} ${esc(b.name || b.id)}">${t("common.edit")}</button>
     <button class="danger" data-act="bot-delete" data-id="${esc(b.id)}" aria-label="${t("common.delete")} ${esc(b.name || b.id)}">${t("common.delete")}</button>
     </div>`).join("") || `<div class="notice">${t("bots.no_bots")}</div>`;
 
@@ -38,7 +38,8 @@ export function botFormHtml(): string {
       </select></label>
       <label class="field"><span>${t("bots.app_id")}</span><input id="nb-appid" value="${esc(e.app_id ?? "")}"><small>${t("bots.appid_hint")}</small></label>
       <label class="field"><span>${t("bots.app_secret")}</span><input id="nb-secret" type="password" placeholder="${state.editingBot ? t("bots.secret_keep") : ""}"><small>${t("bots.secret_hint")}</small></label>
-      <label class="field"><span>${t("bots.env")}</span><input id="nb-env" value="${esc(e.secret_env ?? "")}" placeholder="QQ_APP_SECRET_BOT_1"><small>${t("bots.env_hint")}</small></label>
+      <label class="field check"><input id="nb-all" type="checkbox"${e.all_group_messages ? " checked" : ""}><span>${t("bots.all_group")}</span><small>${t("bots.all_group_hint")}</small></label>
+      <label class="field check"><input id="nb-admin" type="checkbox"${e.group_admin ? " checked" : ""}><span>${t("bots.group_admin")}</span><small>${t("bots.group_admin_hint")}</small></label>
     </div>
     <div class="toolbar"><button id="bot-add" class="primary">${state.editingBot ? t("bots.save_changes") : t("common.add")}</button><button data-act="bot-cancel">${t("common.cancel")}</button></div>`;
 }

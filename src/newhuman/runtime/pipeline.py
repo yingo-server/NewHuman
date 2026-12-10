@@ -10,6 +10,7 @@ from newhuman.context import EDIT_SYSTEM, MAIN_SYSTEM, ContextBuilder
 from newhuman.llm.client import LLMClient
 from newhuman.post.gate import PostGate, PostResult, normalize
 from newhuman.runtime.command import LOCKED_REPLY
+from newhuman.runtime.media import collect_images
 from newhuman.settings import Settings
 from newhuman.store.repo import Repo, new_id, now_ts
 from newhuman.store.vectors import VectorStore
@@ -45,18 +46,16 @@ class Pipeline:
     # ---------------- semantic recall ----------------
 
     async def _recall(self, gid: str, records: list[dict]) -> list[str]:
-        """Return older messages similar to this turn's input.
+        """Return older messages similar to the current turn.
 
-        Memory mode:
-          off     never embed, window only
-          window  never embed, window only
-          vector  embed and search, fall back to window on failure
-          auto    try vector, silently fall back when no embedding model
+        Query the last three turns together, retrieve a wider candidate set,
+        then rank by similarity plus recency. This avoids recalling a single
+        stray word while still keeping latency bounded.
         """
         mode = (self.settings.memory_mode or "auto").lower()
         if mode in {"off", "window"}:
             return []
-        query = " ".join(r["raw_text"] for r in records).strip()
+        query = " ".join((r.get("raw_text") or "") for r in records[-3:]).strip()
         if not query:
             return []
         vec = await self.client.embed(query)
@@ -68,9 +67,9 @@ class Pipeline:
                 })
             return []
         store = VectorStore(self.repo.gdir(gid), gid)
-        recent_ids = {r["id"] for r in self.repo.messages(gid, 15)}
+        recent_ids = {r["id"] for r in self.repo.messages(gid, 20)}
         try:
-            hits = store.search(vec, k=4, min_score=0.30,
+            hits = store.search(vec, k=10, min_score=0.28,
                                 exclude_ids=recent_ids,
                                 model=self.settings.embed_model)
         except Exception as exc:  # a corrupt index must never kill a reply
@@ -79,16 +78,17 @@ class Pipeline:
                 "note": f"index unreadable, using window: {exc}",
             })
             return []
-        # 绝对阈值 + 相对分差：只留明显高于次优的那条，避免塞随机旧话
         if not hits:
             return []
-        best = hits[0].get("score", 0.0)
-        second = hits[1].get("score", 0.0) if len(hits) > 1 else 0.0
-        keep = [h for h in hits
-                if h.get("text")
-                and h.get("score", 0) >= 0.45
-                and (h["score"] >= best - 1e-9)
-                and (h["score"] >= second + 0.03 or h["score"] >= 0.60)]
+        now = time.time()
+        ranked = []
+        for h in hits:
+            age_days = max(0.0, (now - float(h.get("ts") or now)) / 86400)
+            recency = min(0.06, max(0.0, 0.06 - age_days * 0.004))
+            ranked.append((float(h.get("score", 0)) + recency, h))
+        ranked.sort(key=lambda x: x[0], reverse=True)
+        keep = [h for rank, h in ranked
+                if h.get("text") and rank >= 0.36][:4]
         return [f"(旧) {h['text']}" for h in keep]
 
     async def _index(self, gid: str, message_id: str, text: str, kind: str = "chat") -> None:
@@ -117,8 +117,12 @@ class Pipeline:
 
         self.ctx.recalled = await self._recall(gid, records)
         context_main = self.ctx.main(gid, incoming)
+        images: list[str] = []
+        if (self.settings.vision_enabled or "auto").lower() != "off":
+            images = await collect_images(records)
         steps.append({"kind": "context", "main_chars": len(context_main),
-                      "recalled": list(getattr(self.ctx, "recalled", []) or [])})
+                      "recalled": list(getattr(self.ctx, "recalled", []) or []),
+                      "images": len(images)})
 
         if emit:
             await emit({"type": "stage", "stage": "main"})
@@ -130,7 +134,7 @@ class Pipeline:
         started = time.monotonic()
         try:
             main = await self.client.stream(
-                model=self.settings.main_model,
+                model=(self.settings.vision_model or self.settings.main_model) if images else self.settings.main_model,
                 system=MAIN_SYSTEM,
                 user=context_main,
                 temperature=0.9,
@@ -138,6 +142,7 @@ class Pipeline:
                 max_tokens=self.settings.max_tokens_main,
                 on_delta=on_delta,
                 provider=self.settings.main_provider,
+                images=images,
             )
         except Exception as e:  # noqa: BLE001
             self.repo.add_security_event(gid, {"kind": "llm_error", "action": "drop",
@@ -175,7 +180,7 @@ class Pipeline:
 
         steps.append({"kind": "extract", "candidate": candidate})
 
-        post_context = self.ctx.post(gid, candidate)
+        post_context = self.ctx.post(gid, candidate, getattr(self.ctx, "recalled", []))
         if emit:
             await emit({"type": "stage", "stage": "post"})
 

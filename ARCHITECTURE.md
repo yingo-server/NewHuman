@@ -282,3 +282,29 @@ web-src/src/locales/en.ts      英文语义词典（键必须与 zh.ts 完全一
 - 动态句使用占位符，例如 `t("providers.test_ok", { id, n })`。
 - 后端可返回 `label_key` / `help_key` / `name_key`，由前端翻译。
 - 新增文案必须同时补 `zh.ts` 和 `en.ts`，TypeScript 会在编译期检查键一致性。
+
+## 协议网关与媒体（v0.9.0 起）
+
+```
+src/newhuman/runtime/gateway.py   统一 InboundEvent / Gateway.ingest / 富媒体分片预留
+src/newhuman/runtime/media.py     媒体归一化、图片下载与 data URL、大小/SSRF 限制
+runner_official.py                QQ 官方：@消息、旁听群消息、被动/主动回复、附件
+runner_v11.py                     OneBot v11：群/私聊、图片/文件段
+```
+
+规则：
+
+- 适配器只做协议解析，统一构造 `InboundEvent` 后走 `Gateway.ingest`。
+- 业务层只看到 `media: [{kind,url,filename,mime,size}]`。
+- QQ 官方富媒体发送需要 `msg_type=7 + file_info`，分片偏移由
+  `Gateway.chunk_ranges` 预留；当前未开启实际上传。
+- QQ 被动回复 `msg_seq` 递增，避免同一 `msg_id` 的第 2、3 段失败。
+
+## 显式配置（v0.9.0 起）
+
+- `data/providers.json`（0600）是提供商唯一来源；首次启动把旧的
+  `OPENAI_BASE_URL/OPENAI_API_KEY` 迁移为 `default` 记录。
+- `data/bots.json` + `data/bots/<id>.env` 是机器人唯一来源；旧的
+  `secret_env` 在首次启动时迁移到密钥文件，之后不再读取进程环境。
+- 复制整个项目目录（含 `data/`）到同架构主机，运行
+  `scripts/run_portable.sh all` 即可重建 venv 并启动。

@@ -1,5 +1,33 @@
 # Changelog
 
+## v0.9.0 — 2026-12-10
+
+显式配置、协议网关、图像识别与记忆增强。
+
+### 显式配置
+
+- 提供商改为 `data/providers.json` 单一来源；旧 `OPENAI_*` 首次启动迁移后不再读取环境。
+- 机器人密钥改为 `data/bots/<id>.env` 单一来源；旧 `secret_env` 首次启动迁移后移除。
+- 新增 `scripts/run_portable.sh` 与 `PORTABLE.md`：复制目录、重建 venv、同架构主机直接运行。
+
+### 图像识别
+
+- 官方 `attachments` 与 OneBot `image` 段归一化为媒体列表。
+- 图片经 `runtime/media.py` 下载/校验后转 data URL，按 `vision_model` 路由到多模态模型。
+- 图片-only 消息不再被入口丢弃。
+
+### 协议与媒体
+
+- 新增 `runtime/gateway.py`：QQ 官方与 OneBot v11 共用 `InboundEvent` / `Gateway.ingest`。
+- 新增 `runtime/media.py`：图片/文件/音视频归一化，图片下载与 data URL，大小与 SSRF 限制。
+- QQ 官方支持附件解析、普通群消息旁听（需群主授权）、被动 `msg_seq` 递增。
+- OneBot v11 支持 image/file 消息段。
+- 预留 QQ `msg_type=7 + file_info` 富媒体发送与 `chunk_ranges` 分片接口。
+
+### 记忆
+
+- 召回查询改为最近三轮联合查询，候选 top-10 后按相似度+新近度重排，取 top-4。
+- 召回内容同时进入后处理上下文。
 ## v0.8.2 — 2026-12-10
 
 修复供应商弹窗默认打开且关不掉。
