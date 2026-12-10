@@ -1,5 +1,12 @@
 # Changelog
 
+## v0.9.1 — 2026-12-10
+
+修复内置提供商仍显示「环境变量」文案。
+
+- `providers.builtin_name` 改为「主接口 / Main endpoint」。
+- 提供商编辑弹窗不再包含 API Key 环境变量字段；密钥只存在 `providers.json`（0600）。
+- 机器人编辑弹窗不再包含 Secret 环境变量字段；密钥只存在 `data/bots/<id>.env`（0600）。
 ## v0.9.0 — 2026-12-10
 
 显式配置、协议网关、图像识别与记忆增强。

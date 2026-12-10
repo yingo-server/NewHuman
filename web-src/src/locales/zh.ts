@@ -200,7 +200,7 @@ export const ZH = {
   "bots.deleted": "已删除机器人",
   "bots.delete_failed": "删除失败",
 
-  "providers.builtin_name": "主接口（环境变量）",
+  "providers.builtin_name": "主接口",
   "providers.title": "AI 供应商",
   "providers.default_base": "默认接口",
   "providers.key_set": "已配置密钥",

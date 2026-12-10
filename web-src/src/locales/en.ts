@@ -200,7 +200,7 @@ export const EN = {
   "bots.deleted": "Bot deleted",
   "bots.delete_failed": "Delete failed",
 
-  "providers.builtin_name": "Main endpoint (env)",
+  "providers.builtin_name": "Main endpoint",
   "providers.title": "AI providers",
   "providers.default_base": "default endpoint",
   "providers.key_set": "key configured",
