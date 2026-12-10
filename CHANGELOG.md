@@ -1,5 +1,13 @@
 # Changelog
 
+## v0.8.2 — 2026-12-10
+
+修复供应商弹窗默认打开且关不掉。
+
+- 根因：`.dialog { display:flex }` 覆盖了浏览器对 `dialog:not([open])` 的默认隐藏。
+- 改为 `.dialog:not([open]) { display:none }` / `.dialog[open] { display:flex }`。
+- 已验证：默认 `open=false/display:none`，打开 `flex`，关闭后恢复 `none`。
+- 部署流程同时重启 `newhuman-web` 与 `newhuman-qq`，避免 QQ 进程继续加载旧版本。
 ## v0.8.1 — 2026-12-10
 
 动态噪点、Dashboard 表格动画与只读随机演示。

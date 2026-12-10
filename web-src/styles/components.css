@@ -97,7 +97,8 @@ pre {
 }
 #toast .toast.bad { border-color: var(--danger); color: #ffd8dc; box-shadow: 0 0 18px rgba(255, 95, 109, .18); }
 
-.dialog {
+.dialog:not([open]) { display: none; }
+.dialog[open] {
   position: fixed;
   inset: 0;
   margin: auto;
