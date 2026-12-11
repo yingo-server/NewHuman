@@ -7,6 +7,7 @@ PY="${PYTHON:-python3}"
 "$PY" -m compileall -q src tests scripts
 
 export PYTHONPATH="$ROOT/src"
+"$PY" scripts/eval_modes.py >/dev/null
 if "$PY" -m pytest --version >/dev/null 2>&1; then
   "$PY" -m pytest -q
 else

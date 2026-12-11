@@ -42,6 +42,7 @@ class Pipeline:
         self.settings = settings
         self.send = send          # async (group_id, text) -> None
         self.warn_injection = warn_injection or (lambda *a, **k: None)
+        self.on_change = None
         self.ctx = ContextBuilder(repo)
         self._prompts = PromptStore(getattr(settings, "prompt_dir", "data/prompts"))
         self._audit_tasks: set[asyncio.Task] = set()
@@ -217,13 +218,19 @@ class Pipeline:
             self.repo.add_stats(gid, 0, (1 if published else 0) if record else 0, usage_total)
             steps.append({"kind": "publish", "channel": "qq", "ok": published,
                           "message_id": rec.get("id", ""), "fast": True})
+            self.repo.append_post_turn(gid, {"id": turn_id, "ts": now_ts(),
+                                             "decision": "fast", "category": "fast",
+                                             "recurrence": "one_off", "raw_text": candidate,
+                                             "post_text": final_text, "reason": f"fast:{mode}"})
+            await self._index(gid, rec.get("id") or f"{turn_id}_out", final_text, "published")
             self.repo.debug_append(gid, {"id": turn_id, "ts": now_ts(), "source": "qq",
                                          "mode": mode, "steps": steps})
             audit_action = str(self.settings.fast_path_audit or "warn+memo").strip().lower()
             if publish and record and audit_action != "off":
                 task = asyncio.create_task(self._audit_fast(gid, candidate, post_context, turn_id, mode, sender))
+                setattr(task, "nh_gid", gid)
                 self._audit_tasks.add(task)
-                task.add_done_callback(self._audit_tasks.discard)
+                task.add_done_callback(self._audit_done)
             if emit:
                 await emit({"type": "final", "decision": "fast", "final_text": final_text,
                             "segments": segments, "reason": "", "category": "fast",
@@ -238,6 +245,14 @@ class Pipeline:
         post_started = time.monotonic()
         try:
             result = await self.post.audit(candidate, post_context)
+            self.repo.add_stats(gid, 0, 0, result.usage)
+            self.repo.debug_append(gid, {"id": turn_id, "ts": now_ts(),
+                                         "source": "post-audit", "mode": mode,
+                                         "steps": [{"kind": "post_audit",
+                                                    "decision": result.decision,
+                                                    "category": result.category,
+                                                    "reason": result.reason,
+                                                    "usage": result.usage}]})
         except Exception as exc:  # noqa: BLE001
             self.repo.add_security_event(gid, {
                 "kind": "post_error", "action": "refuse",
@@ -267,8 +282,9 @@ class Pipeline:
         if result.publishable:
             final_text = result.final_text
             status = "replaced" if result.decision == "replace" else "sent"
+            safe_segments = result.segments[:3] or [final_text]
             if publish:
-                published = await self._send_segments(gid, result.segments)
+                published = await self._send_segments(gid, safe_segments)
             rec = (self.repo.add_out(gid, turn_id, status, "chat", trigger_ids,
                                      candidate, final_text, reason=result.reason)
                    if record else {"id": ""})
@@ -299,18 +315,32 @@ class Pipeline:
 
         if emit:
             await emit({"type": "final", "decision": result.decision,
-                        "final_text": final_text, "segments": result.segments,
+                        "final_text": final_text, "segments": safe_segments,
                         "reason": result.reason, "category": result.category,
                         "published": published})
         return {"turn_id": turn_id, "decision": result.decision,
-                "final_text": final_text, "segments": result.segments,
+                "final_text": final_text, "segments": safe_segments,
                 "reason": result.reason, "category": result.category,
                 "published": published}
+
+    def _audit_done(self, task: asyncio.Task) -> None:
+        self._audit_tasks.discard(task)
+        gid = getattr(task, "nh_gid", "")
+        if gid and self.on_change:
+            self.on_change(gid)
 
     async def _audit_fast(self, gid: str, candidate: str, post_context: str,
                           turn_id: str, mode: str, sender: str = "") -> None:
         try:
             result = await self.post.audit(candidate, post_context)
+            self.repo.add_stats(gid, 0, 0, result.usage)
+            self.repo.debug_append(gid, {"id": turn_id, "ts": now_ts(),
+                                         "source": "post-audit", "mode": mode,
+                                         "steps": [{"kind": "post_audit",
+                                                    "decision": result.decision,
+                                                    "category": result.category,
+                                                    "reason": result.reason,
+                                                    "usage": result.usage}]})
         except Exception as exc:  # noqa: BLE001
             self.repo.add_security_event(gid, {
                 "kind": "fast_audit_error", "action": "warn",

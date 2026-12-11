@@ -27,3 +27,11 @@ def test_fast_modes_do_not_include_normal():
         fast_path_enabled = True
         fast_path_modes = "flame,debate"
     assert "normal" not in fast_modes(S())
+
+
+def test_own_published_includes_fast_status(data_root):
+    from newhuman.store.repo import Repo
+    repo = Repo(str(data_root), "default")
+    repo.ensure_group("g1")
+    repo.add_out("g1", "t1", "sent_fast", "chat", [], "raw", "fast reply")
+    assert "fast reply" in repo.own_published("g1")

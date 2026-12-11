@@ -1,5 +1,14 @@
 # Changelog
 
+## v0.10.4 — 2026-12-11
+
+第三轮收敛：自动化评测与快速通道一致性。
+
+- 新增 `scripts/eval_modes.py` 作为模式识别质量门禁，并接入 `check_all.sh` 与 CI。
+- 快速通道发布后写入 post_dialogue、异步索引向量、`own_published` 包含 `sent_fast`。
+- 正常路径分段数上限 3，避免后处理模型诱导刷屏。
+- 快速后审 token 计入统计并写 debug trace，完成后通知 WebUI 刷新。
+- `check_all.sh` 与 CI 统一执行前端构建、bundle 完整性、模式评测和 pytest。
 ## v0.10.3 — 2026-12-11
 
 自动化工程化。

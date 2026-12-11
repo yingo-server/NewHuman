@@ -30,6 +30,7 @@ class App:
         self.sender = send
         self.pipeline = Pipeline(self.repo, self.client, self.post, settings,
                                  self._send, self.warn_injection)
+        self.pipeline.on_change = self.changed
         self.limiter = RateLimiter(
             user_window=settings.rate_user_window,
             user_limit=settings.rate_user_limit,
@@ -199,4 +200,6 @@ class App:
         tasks = list(getattr(self.pipeline, "_audit_tasks", set()))
         if tasks:
             await asyncio.gather(*tasks, return_exceptions=True)
+        for gid in list(self.debouncer.buffers.keys()):
+            self.changed(gid)
         self.repo.flush_global_stats()

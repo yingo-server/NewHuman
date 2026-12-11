@@ -5,7 +5,7 @@
 
 from __future__ import annotations
 
-__version__ = "0.10.3"
+__version__ = "0.10.4"
 
 VERSION_DISPLAY = f"NewHuman v{__version__}"
 
