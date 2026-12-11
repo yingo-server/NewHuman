@@ -160,6 +160,43 @@ def config_set(pair: str = typer.Argument(..., help="key=value"), force: bool = 
     typer.echo(f"written={json.dumps(written, ensure_ascii=False)}")
 
 
+@cli.command("profile")
+def profile_cmd(action: str = typer.Argument("list"), pid: str = typer.Argument(""), values: str = typer.Option("", "--set", help="key=value,key=value")):
+    """list/use/save/delete custom configuration profiles."""
+    s = Settings.from_env()
+    data = s.load_profiles()
+    if action == "list":
+        _emit({"active": data.get("active"), "profiles": sorted(data.get("profiles", {}))}, False)
+        return
+    if action == "use" and pid:
+        try:
+            result = s.apply_profile(pid)
+        except KeyError:
+            _fail("unknown profile", 2)
+        typer.echo(json.dumps(result, ensure_ascii=False))
+        return
+    if action == "save" and pid:
+        payload: dict = {}
+        for pair in [x for x in values.split(",") if x]:
+            if "=" not in pair:
+                _fail("expected key=value", 2)
+            k, _, v = pair.partition("=")
+            payload[k.strip()] = v.strip()
+        data["profiles"][pid] = payload
+        s.save_profiles(data)
+        typer.echo(f"saved={pid}")
+        return
+    if action == "delete" and pid:
+        if pid == "default":
+            _fail("default profile cannot be deleted", 2)
+        data["profiles"].pop(pid, None)
+        if data.get("active") == pid:
+            data["active"] = "default"
+        s.save_profiles(data)
+        typer.echo(f"deleted={pid}")
+        return
+    _fail("usage: profile list|use <id>|save <id> --set k=v|delete <id>", 2)
+
 @cli.command()
 def memory(as_json: bool = typer.Option(False, "--json")):
     """report whether embedding search is usable."""

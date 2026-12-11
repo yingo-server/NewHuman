@@ -20,6 +20,8 @@ export interface AppState {
   lastView: ViewName | null;
   editingBot: any;
   editingProvider: any;
+  profiles: any[];
+  activeProfile: string;
 }
 
 export const state: AppState = {
@@ -36,6 +38,8 @@ export const state: AppState = {
   lastView: null,
   editingBot: null,
   editingProvider: null,
+  profiles: [],
+  activeProfile: "default",
 };
 
 export const VIEWS: ViewName[] = ["run", "groups", "bots", "providers", "rules", "docs"];

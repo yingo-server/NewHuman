@@ -994,6 +994,42 @@ async def memory_probe():
             "indexed": indexed, "retrievable": hits}
 
 
+@app.get("/api/profiles")
+def profiles_list():
+    data = settings.load_profiles()
+    return {"active": data.get("active", "default"),
+            "profiles": [{"id": k, **v} for k, v in data.get("profiles", {}).items()]}
+
+@app.post("/api/profiles")
+async def profiles_save(request: Request):
+    body = await request.json()
+    pid = str(body.get("id") or "").strip()
+    if not pid or not all(c.isalnum() or c in "-_" for c in pid):
+        raise HTTPException(400, "方案 ID 只能用字母、数字、- _。")
+    values = {k: v for k, v in body.items() if k != "id"}
+    data = settings.load_profiles()
+    data["profiles"][pid] = values
+    settings.save_profiles(data)
+    return {"ok": True, "id": pid}
+
+@app.post("/api/profiles/{pid}/activate")
+def profiles_activate(pid: str):
+    try:
+        return {"ok": True, "profile": settings.apply_profile(pid)}
+    except KeyError:
+        raise HTTPException(404, "找不到这个方案。")
+
+@app.delete("/api/profiles/{pid}")
+def profiles_delete(pid: str):
+    data = settings.load_profiles()
+    if pid == "default" or pid not in data["profiles"]:
+        raise HTTPException(400, "默认方案不能删除，或方案不存在。")
+    data["profiles"].pop(pid, None)
+    if data.get("active") == pid:
+        data["active"] = "default"
+    settings.save_profiles(data)
+    return {"ok": True}
+
 @app.get("/api/settings")
 def get_settings():
     from newhuman.settings import FIELDS, RESTART_REQUIRED as RESTART_FIELDS

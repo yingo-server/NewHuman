@@ -5,12 +5,14 @@ from __future__ import annotations
 
 import json
 import os
+import time
 from pathlib import Path
 
 from pydantic import BaseModel, ConfigDict
 
 
 OVERRIDES_FILE = "overrides.json"
+PROFILES_FILE = "profiles.json"
 
 # Fields the console may change at runtime. Env still provides the defaults.
 WRITABLE = {
@@ -169,6 +171,42 @@ class Settings(BaseModel):
 
     def overrides_path(self) -> Path:
         return Path(self.data_root) / OVERRIDES_FILE
+
+    def profiles_path(self) -> Path:
+        return Path(self.data_root) / PROFILES_FILE
+
+    def load_profiles(self) -> dict:
+        path = self.profiles_path()
+        if not path.exists():
+            return {"schema": 1, "active": "default", "profiles": {"default": {"name": "Default"}}}
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+            if isinstance(data, dict) and isinstance(data.get("profiles"), dict):
+                return data
+        except Exception:
+            pass
+        return {"schema": 1, "active": "default", "profiles": {"default": {"name": "Default"}}}
+
+    def save_profiles(self, data: dict) -> dict:
+        _atomic_write_json(self.profiles_path(), data)
+        return data
+
+    def active_profile(self) -> dict:
+        data = self.load_profiles()
+        name = data.get("active", "default")
+        profile = data.get("profiles", {}).get(name) or {}
+        return {"name": name, **profile}
+
+    def apply_profile(self, name: str) -> dict:
+        data = self.load_profiles()
+        if name not in data["profiles"]:
+            raise KeyError(name)
+        data["active"] = name
+        self.save_profiles(data)
+        profile = data["profiles"][name]
+        values = {k: v for k, v in profile.items() if k in WRITABLE and k != "name"}
+        self.write_overrides(values)
+        return {"name": name, **profile}
 
     def apply_overrides(self) -> None:
         """Load console-written overrides on top of env values."""

@@ -192,3 +192,11 @@
 }
 
 .kv.one { grid-template-columns: 1fr; }
+
+.profile-tree { border: 1px solid var(--line); background: rgba(1,8,4,.6); padding: 8px; margin-bottom: 10px; }
+.tree-node { display: flex; align-items: center; gap: 8px; padding: 6px 8px; border-left: 2px solid var(--line-2); margin: 3px 0; }
+.tree-node.root { margin-left: 0; }
+.tree-node:not(.root) { margin-left: 16px; }
+.tree-node.active { border-left-color: var(--primary); background: rgba(57,255,136,.06); }
+.tree-node span { flex: 1; }
+.tree-node small { color: var(--dim); }

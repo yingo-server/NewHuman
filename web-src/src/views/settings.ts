@@ -6,13 +6,34 @@ import { req } from "../core/api";
 import { state } from "../core/state";
 import { card, esc } from "../core/dom";
 
+function opsHtml(ops: any, health: any, crashes: any): string {
+  const crash = crashes
+    ? Object.entries(crashes).map(([u, s]: any) => t("settings.crash_line", { unit: u, crashes: s.crashes, starts: s.starts })).join("<br>")
+    : t("common.none");
+  const checks = Object.entries(health.checks ?? {})
+    .map(([k, ok]) => t("settings.check_line", { key: k, ok: ok ? t("health.pass") : t("health.fail") }))
+    .join("<br>");
+  return [
+    `<div><span>${t("settings.version")}</span><b>${esc(ops.display)}</b></div>`,
+    `<div><span>${t("settings.license")}</span><b>${esc(ops.license)}</b></div>`,
+    `<div><span>${t("settings.self_check")}</span><b>${checks}</b></div>`,
+    `<div><span>${t("settings.stability")}</span><b>${crash}</b></div>`,
+  ].join("");
+}
+
 export async function renderSettings(): Promise<string> {
-  const [settings, memos, modelData, initialPrompt] = await Promise.all([
+  const [settings, memos, modelData, initialPrompt, ops, health, crashes, profiles] = await Promise.all([
     req<any>("/api/settings"),
     req<any>("/api/memos").catch(() => ({ memos: [] })),
     req<any>("/api/models?provider=all").catch(() => ({ providers: [] })),
     req<any>("/api/prompts/main").catch(() => ({ text: "" })),
+    req<any>("/api/ops").catch(() => ({ display: t("common.unknown"), license: t("common.unknown") })),
+    req<any>("/api/health").catch(() => ({ checks: {} })),
+    req<any>("/api/crashes").catch(() => null),
+    req<any>("/api/profiles").catch(() => ({ active: "default", profiles: [] })),
   ]);
+  state.profiles = profiles.profiles ?? [];
+  state.activeProfile = profiles.active ?? "default";
   state.loadedPrompt = "main";
   const modelIds: string[] = [];
   for (const pv of (modelData.providers ?? [])) {
@@ -76,7 +97,19 @@ export async function renderSettings(): Promise<string> {
     </div>
     ${settings.has_password ? "" : `<div class="notice warn" style="margin-top:10px">${t("settings.no_pw_warning")}</div>`}`);
 
-  return card(t("settings.prompts"), `
+  const profileCard = card(t("settings.profiles"), `
+    <p class="muted">${t("settings.profiles_help")}</p>
+    <div class="profile-tree">
+      <div class="tree-node root"><span>default</span><small>root</small></div>
+      ${state.profiles.map((p: any) => `<div class="tree-node ${p.id === state.activeProfile ? "active" : ""}">
+        <span>${esc(p.name || p.id)}</span>
+        <button class="link" data-act="profile-use" data-id="${esc(p.id)}">${t("settings.profile_use")}</button>
+        ${p.id === "default" ? "" : `<button class="link" data-act="profile-delete" data-id="${esc(p.id)}">${t("settings.profile_delete")}</button>`}
+      </div>`).join("")}
+    </div>
+    <div class="toolbar"><button id="profile-new">${t("settings.profile_new")}</button><button id="profile-save">${t("settings.profile_save")}</button></div>`);
+
+  return profileCard + card(t("settings.prompts"), `
       <label class="field"><span>${t("settings.choose_prompt")}</span><select id="prompt-name">
         <option value="main">${t("settings.prompt_main")}</option><option value="post">${t("settings.prompt_post")}</option><option value="edit">${t("settings.prompt_edit")}</option>
       </select></label>
@@ -95,8 +128,8 @@ export async function renderSettings(): Promise<string> {
     + groupCard(t("settings.chat_behavior"), "chat",
         `<div class="toolbar"><button id="settings-save-2">${t("settings.save_params")}</button></div>`)
     + passwordCard
-    + card(t("settings.ops"), `<div id="ops-body" class="kv"><div><span>${t("settings.status")}</span><b>${t("settings.ops_click")}</b></div></div>
-        <div class="toolbar"><button data-act="ops-load">${t("settings.load_ops")}</button><button data-act="logs-peek">${t("settings.logs")}</button>
+    + card(t("settings.ops"), `<div id="ops-body" class="kv">${opsHtml(ops, health, crashes)}</div>
+        <div class="toolbar"><button data-act="ops-load">${t("common.refresh")}</button><button data-act="logs-peek">${t("settings.logs")}</button>
           <button data-act="diagnostics">${t("settings.diagnostics")}</button><button data-act="audit">${t("settings.audit")}</button>
           <button data-act="config-export">${t("settings.export")}</button></div>
         <div class="toolbar"><button data-act="restart-web" class="danger">${t("settings.restart_web")}</button>

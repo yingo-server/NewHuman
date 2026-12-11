@@ -372,6 +372,17 @@ $("view").addEventListener("click", async (e) => {
           tail === "approve" ? { suggested: target.dataset.suggested || "" } : undefined);
         toast(tail === "approve" ? t("toast.memo_approved") : t("toast.memo_rejected")); viewCache.delete(state.view); await appHooks.render(true); return;
       }
+      if (act === "profile-use") {
+        const pid = target.dataset.id || "";
+        await post(`/api/profiles/${encodeURIComponent(pid)}/activate`);
+        toast(t("settings.profile_use")); viewCache.delete(state.view); await appHooks.render(true); return;
+      }
+      if (act === "profile-delete") {
+        const pid = target.dataset.id || "";
+        if (!window.confirm(t("settings.profile_delete"))) return;
+        await req(`/api/profiles/${encodeURIComponent(pid)}`, { method: "DELETE" });
+        viewCache.delete(state.view); await appHooks.render(true); return;
+      }
       if (act === "field-reset") {
         const key = el.dataset.key || "";
         await req(`/api/settings/${encodeURIComponent(key)}`, { method: "DELETE" });
@@ -546,6 +557,23 @@ $("view").addEventListener("click", async (e) => {
       if (!ok) return;
       await post(`/api/prompts/${name}`, { text });
       toast(t("toast.prompt_saved")); return;
+    }
+    if (id === "profile-new") {
+      const pid = window.prompt(t("settings.profile_name"), "");
+      if (!pid) return;
+      await post("/api/profiles", { id: pid, name: pid });
+      viewCache.delete(state.view); await appHooks.render(true); return;
+    }
+    if (id === "profile-save") {
+      const payload: Record<string, unknown> = {};
+      document.querySelectorAll<HTMLInputElement | HTMLSelectElement>("[data-key]").forEach((el) => {
+        const raw = el instanceof HTMLInputElement && el.type === "checkbox"
+          ? String(el.checked) : el.value.trim();
+        const orig = (el.dataset.orig ?? "").trim();
+        if (raw !== orig) payload[el.dataset.key as string] = raw;
+      });
+      await post("/api/profiles", { id: state.activeProfile, name: state.activeProfile, ...payload });
+      toast(t("settings.profile_save")); return;
     }
     if (id === "prompt-reset") {
       const name = ($("prompt-name") as HTMLSelectElement).value;
