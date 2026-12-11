@@ -24,6 +24,7 @@ class InboundEvent:
     mentioned: bool = False
     protocol: str = "qq"
     respond: bool = True
+    external_id: str = ""
 
 class Gateway:
     @staticmethod
@@ -37,6 +38,7 @@ class Gateway:
             protocol=event.protocol,
             media=event.media,
             respond=event.respond,
+            external_id=event.external_id,
         )
 
     @staticmethod

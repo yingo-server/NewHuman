@@ -18,6 +18,7 @@ from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from newhuman.app import App
 from newhuman.settings import Settings
 from newhuman.service_logging import setup_logging
+from newhuman.infra.trace import current as trace_current, set_trace
 from newhuman.providers import (
     detect_capabilities,
     load_providers,
@@ -125,13 +126,15 @@ async def _request_guard(request, call_next):
                          "X-RateLimit-Limit": str(_CC_MAX),
                          "X-RateLimit-Remaining": "0"},
             )
+    trace_id = set_trace(request.headers.get("x-trace-id", ""))
     started = _time.time()
     response = await call_next(request)
+    response.headers["X-Trace-Id"] = trace_id
     if path.startswith("/api"):
         response.headers["X-RateLimit-Limit"] = str(_CC_MAX)
         response.headers["X-RateLimit-Remaining"] = str(max(0, _CC_MAX - _CC_HITS.get(ip, (0, 0))[1]))
-        log.info("http_request method=%s path=%s status=%s duration_ms=%.1f",
-                 request.method, path, response.status_code, (_time.time() - started) * 1000)
+        log.info("http_request trace_id=%s method=%s path=%s status=%s duration_ms=%.1f",
+                 trace_id, request.method, path, response.status_code, (_time.time() - started) * 1000)
     return response
 
 

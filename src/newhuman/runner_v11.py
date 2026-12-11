@@ -114,6 +114,7 @@ async def handle(event: GroupMessageEvent):
         bot_id=bot_id, group_id=str(event.group_id), sender_id=user_id,
         sender_name=name or user_id[-4:], text=text or label_for(media),
         media=media, mentioned=event.is_tome(), protocol="onebot_v11",
+        external_id=str(getattr(event, "message_id", "") or ""),
     ))
 
 
@@ -132,4 +133,5 @@ async def handle_private(event: PrivateMessageEvent):
         bot_id=bot_id, group_id="dm_" + user_id, sender_id=user_id,
         sender_name=name or user_id[-4:], text=text or label_for(media),
         media=media, mentioned=True, protocol="onebot_v11_private",
+        external_id=str(getattr(event, "message_id", "") or ""),
     ))

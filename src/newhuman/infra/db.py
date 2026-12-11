@@ -10,10 +10,12 @@ from __future__ import annotations
 
 import os
 import sqlite3
+import threading
 import time
 from pathlib import Path
 
 _DB: dict[str, sqlite3.Connection] = {}
+_LOCKS: dict[str, threading.RLock] = {}
 
 def db_path(root: str | Path) -> Path:
     return Path(root) / "newhuman.db"
@@ -48,90 +50,112 @@ def connect(root: str | Path) -> sqlite3.Connection:
     except OSError:
         pass
     _DB[key] = conn
+    _LOCKS[key] = threading.RLock()
     return conn
+
+def _lock(root: str | Path) -> threading.RLock:
+    connect(root)
+    return _LOCKS[str(db_path(root).resolve())]
+
+def claim(root: str | Path, scope: str, key: str) -> bool:
+    """Atomically claim an external event; False means already processed."""
+    try:
+        with _lock(root):
+            conn = connect(root)
+            cur = conn.execute(
+                "INSERT OR IGNORE INTO idempotency(scope,key,created_at) VALUES (?,?,?)",
+                (scope, key, int(time.time())),
+            )
+            conn.commit()
+            return cur.rowcount == 1
+    except Exception:
+        return True
 
 def record_turn(root: str | Path, bot_id: str, session_id: str, turn: dict) -> None:
     try:
-        conn = connect(root)
-        steps = turn.get("steps") or []
-        usage = {"input_tokens": 0, "output_tokens": 0}
-        model = ""
-        duration = 0
-        fast = 0
-        decision = ""
-        category = ""
-        mode = turn.get("mode", "")
-        for step in steps:
-            kind = step.get("kind")
-            u = step.get("usage") or {}
-            usage["input_tokens"] += int(u.get("input_tokens", 0) or 0)
-            usage["output_tokens"] += int(u.get("output_tokens", 0) or 0)
-            duration += int(step.get("duration_ms", 0) or 0)
-            if kind == "llm":
-                model = str(step.get("model") or model)
-            if kind == "post":
-                decision = str(step.get("decision") or decision)
-                category = str(step.get("category") or category)
-            if kind == "publish" and step.get("fast"):
-                fast = 1
-        decision = str(turn.get("decision") or decision)
-        conn.execute(
-            """INSERT OR REPLACE INTO turns
-               (turn_id,bot_id,session_id,ts,source,mode,decision,category,model,
-                input_tokens,output_tokens,duration_ms,fast)
-               VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)""",
-            (str(turn.get("id") or f"trace_{time.time_ns()}"), bot_id, session_id,
-             int(turn.get("ts") or time.time()), str(turn.get("source") or ""),
-             mode, decision, category, model, usage["input_tokens"],
-             usage["output_tokens"], duration, fast),
-        )
-        conn.commit()
+        with _lock(root):
+            conn = connect(root)
+            steps = turn.get("steps") or []
+            usage = {"input_tokens": 0, "output_tokens": 0}
+            model = ""
+            duration = 0
+            fast = 0
+            decision = ""
+            category = ""
+            mode = turn.get("mode", "")
+            for step in steps:
+                kind = step.get("kind")
+                u = step.get("usage") or {}
+                usage["input_tokens"] += int(u.get("input_tokens", 0) or 0)
+                usage["output_tokens"] += int(u.get("output_tokens", 0) or 0)
+                duration += int(step.get("duration_ms", 0) or 0)
+                if kind == "llm":
+                    model = str(step.get("model") or model)
+                if kind == "post":
+                    decision = str(step.get("decision") or decision)
+                    category = str(step.get("category") or category)
+                if kind == "publish" and step.get("fast"):
+                    fast = 1
+            decision = str(turn.get("decision") or decision)
+            conn.execute(
+                """INSERT OR REPLACE INTO turns
+                   (turn_id,bot_id,session_id,ts,source,mode,decision,category,model,
+                    input_tokens,output_tokens,duration_ms,fast)
+                   VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                (str(turn.get("id") or f"trace_{time.time_ns()}"), bot_id, session_id,
+                 int(turn.get("ts") or time.time()), str(turn.get("source") or ""),
+                 mode, decision, category, model, usage["input_tokens"],
+                 usage["output_tokens"], duration, fast),
+            )
+            conn.commit()
     except Exception:
-        # telemetry must never break a chat turn
         return
 
 def record_event(root: str | Path, bot_id: str, session_id: str, evt: dict) -> None:
     try:
-        conn = connect(root)
-        conn.execute(
-            "INSERT INTO events(ts,bot_id,session_id,kind,action,note,turn_id) VALUES (?,?,?,?,?,?,?)",
-            (int(evt.get("ts") or time.time()), bot_id, session_id,
-             str(evt.get("kind") or ""), str(evt.get("action") or ""),
-             str(evt.get("note") or "")[:500], str(evt.get("turn_id") or "")),
-        )
-        conn.commit()
+        with _lock(root):
+            conn = connect(root)
+            conn.execute(
+                "INSERT INTO events(ts,bot_id,session_id,kind,action,note,turn_id) VALUES (?,?,?,?,?,?,?)",
+                (int(evt.get("ts") or time.time()), bot_id, session_id,
+                 str(evt.get("kind") or ""), str(evt.get("action") or ""),
+                 str(evt.get("note") or "")[:500], str(evt.get("turn_id") or "")),
+            )
+            conn.commit()
     except Exception:
         return
 
 def record_message(root: str | Path, bot_id: str, session_id: str, rec: dict) -> None:
     try:
         import json
-        conn = connect(root)
-        conn.execute(
-            """INSERT OR REPLACE INTO messages
-               (id,bot_id,session_id,ts,dir,status,sender_id,sender_name,text,media_json,turn_id,kind)
-               VALUES (?,?,?,?,?,?,?,?,?,?,?,?)""",
-            (str(rec.get("id") or ""), bot_id, session_id, int(rec.get("ts") or 0),
-             str(rec.get("dir") or ""), str(rec.get("status") or ""),
-             str(rec.get("sender_id") or ""), str(rec.get("sender_name") or ""),
-             str(rec.get("post_text") or rec.get("raw_text") or ""),
-             json.dumps(rec.get("media") or [], ensure_ascii=False),
-             str(rec.get("turn_id") or ""), str(rec.get("kind") or "chat")),
-        )
-        conn.commit()
+        with _lock(root):
+            conn = connect(root)
+            conn.execute(
+                """INSERT OR REPLACE INTO messages
+                   (id,bot_id,session_id,ts,dir,status,sender_id,sender_name,text,media_json,turn_id,kind)
+                   VALUES (?,?,?,?,?,?,?,?,?,?,?,?)""",
+                (str(rec.get("id") or ""), bot_id, session_id, int(rec.get("ts") or 0),
+                 str(rec.get("dir") or ""), str(rec.get("status") or ""),
+                 str(rec.get("sender_id") or ""), str(rec.get("sender_name") or ""),
+                 str(rec.get("post_text") or rec.get("raw_text") or ""),
+                 json.dumps(rec.get("media") or [], ensure_ascii=False),
+                 str(rec.get("turn_id") or ""), str(rec.get("kind") or "chat")),
+            )
+            conn.commit()
     except Exception:
         return
 
 def stats(root: str | Path) -> dict:
     try:
-        conn = connect(root)
-        turns = conn.execute("SELECT COUNT(*) c, COALESCE(SUM(input_tokens),0) i, COALESCE(SUM(output_tokens),0) o FROM turns").fetchone()
-        events = conn.execute("SELECT COUNT(*) c FROM events").fetchone()
-        messages = conn.execute("SELECT COUNT(*) c FROM messages").fetchone()
-        return {"turns": turns["c"], "input_tokens": turns["i"],
-                "output_tokens": turns["o"], "events": events["c"], "messages": messages["c"]}
+        with _lock(root):
+            conn = connect(root)
+            turns = conn.execute("SELECT COUNT(*) c, COALESCE(SUM(input_tokens),0) i, COALESCE(SUM(output_tokens),0) o FROM turns").fetchone()
+            events = conn.execute("SELECT COUNT(*) c FROM events").fetchone()
+            messages = conn.execute("SELECT COUNT(*) c FROM messages").fetchone()
+            return {"turns": turns["c"], "input_tokens": turns["i"],
+                    "output_tokens": turns["o"], "events": events["c"], "messages": messages["c"]}
     except Exception:
-        return {"turns": 0, "input_tokens": 0, "output_tokens": 0, "events": 0}
+        return {"turns": 0, "input_tokens": 0, "output_tokens": 0, "events": 0, "messages": 0}
 
 def recent_turns(root: str | Path, limit: int = 20) -> list[dict]:
     try:

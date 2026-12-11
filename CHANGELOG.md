@@ -1,5 +1,15 @@
 # Changelog
 
+## v0.12.0 — 2026-12-11
+
+后端标准化：幂等、trace 与数据库锁。
+
+- `infra/migrations/003_idempotency.sql`：外部消息幂等键。
+- `Gateway.ingest` 传递 `external_id`；QQ 官方与 OneBot 均落平台消息 ID。
+- 重复投递只处理一次，返回 `duplicate`，不重复生成/发送。
+- SQLite 连接加进程内锁，record/stats/message 串行提交。
+- 请求中间件生成 `X-Trace-Id`，写入结构化日志。
+- `NewHuman infra stats|backfill` 支持回填。
 ## v0.11.1 — 2026-12-11
 
 SQLite 增加消息索引与迁移回填。

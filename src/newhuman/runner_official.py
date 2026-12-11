@@ -123,6 +123,7 @@ class BotRunner(botpy.Client):
             sender_name=sender_id[-4:] if sender_id else "unknown",
             text=text or label_for(media), media=media,
             mentioned=mentioned, protocol="qq_official", respond=respond,
+            external_id=str(getattr(message, "id", "") or ""),
         )
         await Gateway.ingest(self.app, event)
 

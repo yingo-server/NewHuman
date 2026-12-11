@@ -83,7 +83,15 @@ class App:
         protocol: str = "qq",
         media: list[dict] | None = None,
         respond: bool = True,
+        external_id: str = "",
     ) -> dict | None:
+        if external_id:
+            try:
+                from newhuman.infra.db import claim
+                if not claim(self.settings.data_root, f"{protocol}:{self.bot_id}", external_id):
+                    return {"duplicate": True, "external_id": external_id}
+            except Exception:
+                pass
         self.repo.ensure_group(group_id, protocol)
         media = media or []
         text = (text or "").strip()
