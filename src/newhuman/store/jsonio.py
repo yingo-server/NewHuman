@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import os
 import tempfile
 import threading
@@ -67,6 +68,14 @@ def read_json(path: str | Path, default: Any = None) -> Any:
         try:
             return json.loads(p.read_text(encoding="utf-8"))
         except Exception:
+            # Never let a corrupt file be silently replaced by an empty one.
+            corrupt = p.with_name(f"{p.name}.corrupt-{int(__import__('time').time())}")
+            try:
+                p.replace(corrupt)
+            except OSError:
+                pass
+            logging.getLogger("newhuman.store").error(
+                "corrupt_json file=%s backed_up=%s", p, corrupt.name)
             return default
 
 

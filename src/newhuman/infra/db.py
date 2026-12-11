@@ -98,7 +98,7 @@ def record_turn(root: str | Path, bot_id: str, session_id: str, turn: dict) -> N
                     fast = 1
             decision = str(turn.get("decision") or decision)
             conn.execute(
-                """INSERT OR REPLACE INTO turns
+                """INSERT OR IGNORE INTO turns
                    (turn_id,bot_id,session_id,ts,source,mode,decision,category,model,
                     input_tokens,output_tokens,duration_ms,fast)
                    VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)""",

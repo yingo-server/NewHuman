@@ -1,5 +1,12 @@
 # Changelog
 
+## v0.12.1 — 2026-12-11
+
+后端止血：回合覆盖、发送状态与损坏文件。
+
+- SQLite `turns` 改为 INSERT OR IGNORE，后审 trace 不再覆盖主回合决策和 token。
+- 正常路径状态由投递结果推导：sent / replaced / failed / draft；`own_published` 不再回灌失败消息。
+- JSON 损坏时先备份为 `.corrupt-<ts>` 并记录错误，不再静默清空历史。
 ## v0.12.0 — 2026-12-11
 
 后端标准化：幂等、trace 与数据库锁。

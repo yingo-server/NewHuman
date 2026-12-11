@@ -286,6 +286,9 @@ class Pipeline:
             safe_segments = result.segments[:3] or [final_text]
             if publish:
                 published = await self._send_segments(gid, safe_segments)
+                status = ("replaced" if result.decision == "replace" else "sent") if published else "failed"
+            else:
+                status = "draft"
             rec = (self.repo.add_out(gid, turn_id, status, "chat", trigger_ids,
                                      candidate, final_text, reason=result.reason)
                    if record else {"id": ""})
