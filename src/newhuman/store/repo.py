@@ -283,6 +283,11 @@ class Repo:
     def debug_append(self, gid: str, turn: dict) -> None:
         path = self.gdir(gid) / f"debug-{today()}.json"
         append_json_list(path, "turns", turn)
+        try:
+            from newhuman.infra.db import record_turn
+            record_turn(self.root, self.bot_id, gid, turn)
+        except Exception:
+            pass
 
     # ---------- security ----------
     def security_path(self, gid: str) -> Path:
@@ -295,6 +300,11 @@ class Repo:
     def add_security_event(self, gid: str, evt: dict) -> None:
         evt = {"id": new_id("evt"), "ts": now_ts(), **evt}
         append_json_list(self.security_path(gid), "events", evt)
+        try:
+            from newhuman.infra.db import record_event
+            record_event(self.root, self.bot_id, gid, evt)
+        except Exception:
+            pass
 
     def set_filtered(self, gid: str, sender_id: str, until: int | None, level: str) -> None:
         def mutate(data):

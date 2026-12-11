@@ -116,3 +116,32 @@ def ops_restart(unit: str = "newhuman-web"):
     except Exception as exc:
         raise HTTPException(500, f"重启失败：{str(exc)[:120]}")
     return {"ok": True, "unit": unit}
+
+
+@router.get("/api/system")
+def system_info():
+    from newhuman.infra.db import stats
+    from newhuman.version import VERSION_DISPLAY, __version__
+
+    return {"version": __version__, "display": VERSION_DISPLAY, "db": stats(settings.data_root)}
+
+
+@router.get("/api/health/ready")
+def readiness():
+    from newhuman.infra.db import stats
+    from newhuman.providers import resolve_provider
+
+    db = stats(settings.data_root)
+    try:
+        provider = resolve_provider(settings.data_root, settings, "default")
+        key_ok = bool(provider.get("api_key"))
+    except Exception:
+        key_ok = False
+    return {"ok": key_ok, "db": db, "provider_key": key_ok}
+
+
+@router.get("/api/turns")
+def turns(limit: int = 20):
+    from newhuman.infra.db import recent_turns
+
+    return {"turns": recent_turns(settings.data_root, limit)}

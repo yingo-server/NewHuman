@@ -308,3 +308,15 @@ runner_v11.py                     OneBot v11：群/私聊、图片/文件段
   `secret_env` 在首次启动时迁移到密钥文件，之后不再读取进程环境。
 - 复制整个项目目录（含 `data/`）到同架构主机，运行
   `scripts/run_portable.sh all` 即可重建 venv 并启动。
+
+## 后端基础设施（v0.11.0 起）
+
+```
+src/newhuman/infra/db.py          SQLite WAL、连接池、迁移、查询
+src/newhuman/infra/migrations/    schema 版本
+```
+
+- JSON 仍是会话状态的 source of truth；SQLite 是 turns/events 的可查询索引。
+- `Repo.debug_append` 和 `add_security_event` 做 best-effort 双写，数据库失败不影响回复。
+- `/api/health/ready` 检查 provider key 与 SQLite 计数；`/api/system` 返回版本和库统计；`/api/turns` 提供最近回合。
+- 数据库位于 `data/newhuman.db`，随 `data/` 一起备份和迁移。

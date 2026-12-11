@@ -1,5 +1,14 @@
 # Changelog
 
+## v0.11.0 — 2026-12-11
+
+后端基础设施：SQLite 遥测索引与就绪检查。
+
+- 新增 `src/newhuman/infra/`：SQLite WAL、schema version、迁移文件。
+- `turns` 记录每轮 source/mode/decision/category/model/token/duration/fast。
+- `events` 记录安全与后审事件；JSON 仍是会话状态源，SQLite 是可查询索引。
+- 新增 `/api/system`、`/api/health/ready`、`/api/turns`。
+- 新增数据库回归测试。
 ## v0.10.7 — 2026-12-11
 
 方案树与设置页细节。

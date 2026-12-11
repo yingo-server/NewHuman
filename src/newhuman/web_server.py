@@ -68,7 +68,7 @@ _SENSITIVE_PREFIXES = (
     "/api/groups", "/api/dialogue", "/api/security", "/api/analytics",
     "/api/bots", "/api/providers", "/api/settings", "/api/memos",
     "/api/config", "/api/diagnostics", "/api/logs", "/api/crashes", "/api/ops",
-    "/api/prompts", "/api/models", "/api/overview",
+    "/api/prompts", "/api/models", "/api/overview", "/api/turns",
 )
 
 _AUTH_FAILS: dict[str, tuple[int, float]] = {}
