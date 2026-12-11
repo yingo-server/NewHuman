@@ -12,6 +12,7 @@ import os
 import sqlite3
 import threading
 import time
+from contextlib import contextmanager
 from pathlib import Path
 
 _DB: dict[str, sqlite3.Connection] = {}
@@ -56,6 +57,19 @@ def connect(root: str | Path) -> sqlite3.Connection:
 def _lock(root: str | Path) -> threading.RLock:
     connect(root)
     return _LOCKS[str(db_path(root).resolve())]
+
+@contextmanager
+def tx(root: str | Path):
+    """Exclusive write transaction. Use for multi-table state changes."""
+    with _lock(root):
+        conn = connect(root)
+        conn.execute("BEGIN IMMEDIATE")
+        try:
+            yield conn
+            conn.commit()
+        except Exception:
+            conn.rollback()
+            raise
 
 def claim(root: str | Path, scope: str, key: str) -> bool:
     """Atomically claim an external event; False means already processed."""

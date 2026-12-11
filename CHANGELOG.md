@@ -1,5 +1,17 @@
 # Changelog
 
+## v0.13.0 — 2026-12-11
+
+V2 后端核心：SQLite 主表、服务门面、版本化 API 与 CLI。
+
+- 新增 `core/store.py`：sessions / messages / turns / turn_steps / memos /
+  personas / prompts / jobs / media / audit。
+- 新增 `core/service.py`：统一 Backend 门面与 legacy JSON 迁移。
+- 新增 `/api/v2/*`：health / sessions / messages / persona / memos / audit / jobs。
+- 新增 `NewHuman v2 health|sessions|messages|persona|migrate`。
+- `messages.platform_id` 唯一索引，重复消息返回 duplicate。
+- persona 追加版本；jobs 租约；audit 表。
+- SQLite 010 迁移自动应用。
 ## v0.12.1 — 2026-12-11
 
 后端止血：回合覆盖、发送状态与损坏文件。

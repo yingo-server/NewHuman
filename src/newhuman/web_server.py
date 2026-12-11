@@ -28,6 +28,7 @@ from newhuman.providers import (
     upsert_provider,
 )
 from newhuman.web.routes.ops import router as ops_router
+from newhuman.web.routes.v2 import router as v2_router
 from newhuman.web.state import (
     apps, get_app, notify, require_edit_password, settings, subscribers,
 )
@@ -57,6 +58,7 @@ async def lifespan(_: FastAPI):
 
 app = FastAPI(title="NewHuman", lifespan=lifespan)
 app.include_router(ops_router)
+app.include_router(v2_router)
 
 # Write endpoints that touch behaviour require the edit password.
 # Read-only probes stay open so the UI can diagnose without a password.
@@ -69,7 +71,7 @@ _SENSITIVE_PREFIXES = (
     "/api/groups", "/api/dialogue", "/api/security", "/api/analytics",
     "/api/bots", "/api/providers", "/api/settings", "/api/memos",
     "/api/config", "/api/diagnostics", "/api/logs", "/api/crashes", "/api/ops",
-    "/api/prompts", "/api/models", "/api/overview", "/api/turns",
+    "/api/prompts", "/api/models", "/api/overview", "/api/turns", "/api/v2",
 )
 
 _AUTH_FAILS: dict[str, tuple[int, float]] = {}

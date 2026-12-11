@@ -160,6 +160,33 @@ def config_set(pair: str = typer.Argument(..., help="key=value"), force: bool = 
     typer.echo(f"written={json.dumps(written, ensure_ascii=False)}")
 
 
+@cli.command("v2")
+def v2(action: str = typer.Argument("health"), bot_id: str = typer.Argument(""), session_id: str = typer.Argument(""), text: str = typer.Option("", "--text")):
+    """v2 backend: health|sessions|messages|persona|migrate."""
+    from newhuman.core.service import Backend, migrate_legacy
+
+    s = Settings.from_env()
+    backend = Backend(s)
+    if action == "health":
+        _emit(backend.diagnostics(), False)
+        return
+    if action == "sessions":
+        _emit({"sessions": backend.store.sessions(bot_id)}, False)
+        return
+    if action == "messages" and bot_id and session_id:
+        _emit({"messages": backend.history(bot_id, session_id)}, False)
+        return
+    if action == "persona" and bot_id and session_id:
+        if text:
+            _emit({"persona": backend.set_persona(bot_id, session_id, text)}, False)
+        else:
+            _emit({"persona": backend.persona(bot_id, session_id)}, False)
+        return
+    if action == "migrate":
+        _emit(migrate_legacy(s), False)
+        return
+    _fail("usage: v2 health|sessions [bot]|messages <bot> <session>|persona <bot> <session> [--text ...]|migrate", 2)
+
 @cli.command("infra")
 def infra(action: str = typer.Argument("stats")):
     """inspect or backfill the SQLite telemetry index."""
