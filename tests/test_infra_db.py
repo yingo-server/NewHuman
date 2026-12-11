@@ -1,4 +1,4 @@
-from newhuman.infra.db import connect, recent_turns, record_event, record_turn, stats
+from newhuman.infra.db import connect, recent_turns, record_event, record_message, record_turn, stats
 
 
 def test_sqlite_turn_and_event_index(tmp_path):
@@ -8,8 +8,9 @@ def test_sqlite_turn_and_event_index(tmp_path):
     ]}
     record_turn(tmp_path, "bot", "g1", turn)
     record_event(tmp_path, "bot", "g1", {"kind": "fast_audit", "action": "warn"})
+    record_message(tmp_path, "bot", "g1", {"id": "m1", "ts": 101, "dir": "in", "raw_text": "hi"})
     s = stats(tmp_path)
-    assert s["turns"] == 1 and s["events"] == 1
+    assert s["turns"] == 1 and s["events"] == 1 and s["messages"] == 1
     assert s["input_tokens"] == 12 and s["output_tokens"] == 3
     assert recent_turns(tmp_path, 5)[0]["turn_id"] == "t1"
-    assert connect(tmp_path).execute("SELECT COUNT(*) FROM schema_version").fetchone()[0] == 1
+    assert connect(tmp_path).execute("SELECT MAX(version) FROM schema_version").fetchone()[0] == 2

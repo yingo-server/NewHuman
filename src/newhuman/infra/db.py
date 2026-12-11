@@ -29,9 +29,20 @@ def connect(root: str | Path) -> sqlite3.Connection:
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA journal_mode=WAL")
     conn.execute("PRAGMA busy_timeout=5000")
-    migration = Path(__file__).with_name("migrations") / "001_init.sql"
-    conn.executescript(migration.read_text(encoding="utf-8"))
-    conn.commit()
+    conn.execute("CREATE TABLE IF NOT EXISTS schema_version (version INTEGER NOT NULL)")
+    row = conn.execute("SELECT MAX(version) AS v FROM schema_version").fetchone()
+    current = int(row["v"] or 0)
+    for migration in sorted((Path(__file__).with_name("migrations")).glob("*.sql")):
+        try:
+            version = int(migration.stem.split("_", 1)[0])
+        except ValueError:
+            continue
+        if version <= current:
+            continue
+        conn.executescript(migration.read_text(encoding="utf-8"))
+        conn.execute("INSERT INTO schema_version(version) VALUES (?)", (version,))
+        conn.commit()
+        current = version
     try:
         os.chmod(path, 0o600)
     except OSError:
@@ -92,13 +103,33 @@ def record_event(root: str | Path, bot_id: str, session_id: str, evt: dict) -> N
     except Exception:
         return
 
+def record_message(root: str | Path, bot_id: str, session_id: str, rec: dict) -> None:
+    try:
+        import json
+        conn = connect(root)
+        conn.execute(
+            """INSERT OR REPLACE INTO messages
+               (id,bot_id,session_id,ts,dir,status,sender_id,sender_name,text,media_json,turn_id,kind)
+               VALUES (?,?,?,?,?,?,?,?,?,?,?,?)""",
+            (str(rec.get("id") or ""), bot_id, session_id, int(rec.get("ts") or 0),
+             str(rec.get("dir") or ""), str(rec.get("status") or ""),
+             str(rec.get("sender_id") or ""), str(rec.get("sender_name") or ""),
+             str(rec.get("post_text") or rec.get("raw_text") or ""),
+             json.dumps(rec.get("media") or [], ensure_ascii=False),
+             str(rec.get("turn_id") or ""), str(rec.get("kind") or "chat")),
+        )
+        conn.commit()
+    except Exception:
+        return
+
 def stats(root: str | Path) -> dict:
     try:
         conn = connect(root)
         turns = conn.execute("SELECT COUNT(*) c, COALESCE(SUM(input_tokens),0) i, COALESCE(SUM(output_tokens),0) o FROM turns").fetchone()
         events = conn.execute("SELECT COUNT(*) c FROM events").fetchone()
+        messages = conn.execute("SELECT COUNT(*) c FROM messages").fetchone()
         return {"turns": turns["c"], "input_tokens": turns["i"],
-                "output_tokens": turns["o"], "events": events["c"]}
+                "output_tokens": turns["o"], "events": events["c"], "messages": messages["c"]}
     except Exception:
         return {"turns": 0, "input_tokens": 0, "output_tokens": 0, "events": 0}
 

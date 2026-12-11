@@ -1,5 +1,14 @@
 # Changelog
 
+## v0.11.1 — 2026-12-11
+
+SQLite 增加消息索引与迁移回填。
+
+- `messages` 表：session/ts/dir/status/sender/text/media/turn/kind。
+- `Repo.add_in` / `add_out` best-effort 双写，JSON 仍是会话状态源。
+- 迁移文件按版本执行，002 自动应用到已有库。
+- `NewHuman infra stats|backfill` 可从 JSON 回填历史消息与 debug turns。
+- `/api/system` 返回 messages 计数。
 ## v0.11.0 — 2026-12-11
 
 后端基础设施：SQLite 遥测索引与就绪检查。

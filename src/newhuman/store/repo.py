@@ -214,6 +214,11 @@ class Repo:
         if media:
             rec["media"] = media
         append_json_list(self.message_path(gid), "records", rec)
+        try:
+            from newhuman.infra.db import record_message
+            record_message(self.root, self.bot_id, gid, rec)
+        except Exception:
+            pass
         return rec
 
     def add_out(self, gid: str, turn_id: str | None, status: str, kind: str,
@@ -232,6 +237,11 @@ class Repo:
             "reason": reason,
         }
         append_json_list(self.message_path(gid), "records", rec)
+        try:
+            from newhuman.infra.db import record_message
+            record_message(self.root, self.bot_id, gid, rec)
+        except Exception:
+            pass
         return rec
 
     def messages(self, gid: str, limit: int = 200) -> list[dict]:
