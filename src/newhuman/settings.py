@@ -204,7 +204,14 @@ class Settings(BaseModel):
         data["active"] = name
         self.save_profiles(data)
         profile = data["profiles"][name]
-        values = {k: v for k, v in profile.items() if k in WRITABLE and k != "name"}
+        values = {k: v for k, v in profile.items() if k in WRITABLE}
+        # A profile switch replaces the override layer; it must not leave
+        # fields from the previous profile behind.
+        self.clear_overrides(None)
+        fresh = type(self).from_env()
+        for key in WRITABLE:
+            if hasattr(fresh, key):
+                setattr(self, key, getattr(fresh, key))
         self.write_overrides(values)
         return {"name": name, **profile}
 

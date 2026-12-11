@@ -237,6 +237,17 @@ window.addEventListener("hashchange", () => {
   }
 });
 
+// The console owns its own history. Keep a sentinel so a horizontal swipe /
+// browser back gesture does not discard an unsaved panel.
+try {
+  history.replaceState({ nh: "guard" }, "", location.href);
+  history.pushState({ nh: "guard" }, "", location.href);
+  window.addEventListener("popstate", () => {
+    history.pushState({ nh: "guard" }, "", location.href);
+  });
+} catch { /* history not available */ }
+
+
 bindActions();
 if (isDemo()) {
   document.body.classList.add("demo-mode");

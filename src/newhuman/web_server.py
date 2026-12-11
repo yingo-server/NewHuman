@@ -1002,11 +1002,14 @@ def profiles_list():
 
 @app.post("/api/profiles")
 async def profiles_save(request: Request):
+    from newhuman.settings import WRITABLE
     body = await request.json()
     pid = str(body.get("id") or "").strip()
     if not pid or not all(c.isalnum() or c in "-_" for c in pid):
         raise HTTPException(400, "方案 ID 只能用字母、数字、- _。")
-    values = {k: v for k, v in body.items() if k != "id"}
+    values = {k: v for k, v in body.items() if k not in {"id"}}
+    if not any(k in WRITABLE for k in values):
+        values = {k: getattr(settings, k) for k in WRITABLE if hasattr(settings, k)}
     data = settings.load_profiles()
     data["profiles"][pid] = values
     settings.save_profiles(data)

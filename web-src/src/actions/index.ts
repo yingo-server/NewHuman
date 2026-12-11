@@ -565,12 +565,12 @@ $("view").addEventListener("click", async (e) => {
       viewCache.delete(state.view); await appHooks.render(true); return;
     }
     if (id === "profile-save") {
+      // A profile must be a complete snapshot; partial patches would silently
+      // inherit values from the previously active profile.
       const payload: Record<string, unknown> = {};
       document.querySelectorAll<HTMLInputElement | HTMLSelectElement>("[data-key]").forEach((el) => {
-        const raw = el instanceof HTMLInputElement && el.type === "checkbox"
-          ? String(el.checked) : el.value.trim();
-        const orig = (el.dataset.orig ?? "").trim();
-        if (raw !== orig) payload[el.dataset.key as string] = raw;
+        payload[el.dataset.key as string] = el instanceof HTMLInputElement && el.type === "checkbox"
+          ? el.checked : el.value.trim();
       });
       await post("/api/profiles", { id: state.activeProfile, name: state.activeProfile, ...payload });
       toast(t("settings.profile_save")); return;
