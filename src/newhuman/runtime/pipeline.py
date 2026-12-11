@@ -278,6 +278,7 @@ class Pipeline:
         published = False
         status = "refused"
         final_text = ""
+        safe_segments: list[str] = []
 
         if result.publishable:
             final_text = result.final_text
