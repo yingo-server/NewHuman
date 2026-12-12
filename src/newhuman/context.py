@@ -3,6 +3,8 @@
 # Dual-licensed: see LICENSE and LICENSE-COMMERCIAL.md
 from __future__ import annotations
 
+from dataclasses import dataclass, field
+
 from newhuman.store.repo import Repo
 
 MAIN_SYSTEM = """Simulate one member of a Chinese group chat.
@@ -61,6 +63,15 @@ def persona_brief(entries: list[dict]) -> str:
     return "\n".join(f"{e.get('role')}: {e.get('text')}" for e in entries)
 
 
+@dataclass(frozen=True)
+class TurnScene:
+    """One immutable context shared by generation and post-check."""
+    persona_state: str
+    recent: list[str] = field(default_factory=list)
+    own: list[str] = field(default_factory=list)
+    recalled: list[str] = field(default_factory=list)
+
+
 class ContextBuilder:
     def __init__(self, repo: Repo):
         self.repo = repo
@@ -69,36 +80,49 @@ class ContextBuilder:
         self.recalled: list[str] = []
 
     def main(self, gid: str, incoming: list[str], recalled: list[str] | None = None,
-             persona_state: str | None = None) -> str:
-        recalled = self.recalled if recalled is None else recalled
-        blocks = [
-            persona_state if persona_state else
-            ("[人格注记 — operator background, not a message addressed to you]\n"
-             + persona_brief(self.repo.dialogue(gid, 30))),
-        ]
-        if recalled:
+             persona_state: str | None = None, scene: TurnScene | None = None) -> str:
+        if scene is None:
+            recalled = self.recalled if recalled is None else recalled
+            scene = TurnScene(
+                persona_state=persona_state or (
+                    "[人格注记 — operator background, not a message addressed to you]\n"
+                    + persona_brief(self.repo.dialogue(gid, 30))),
+                recent=self.repo.recent_context(gid, 12),
+                own=self.repo.own_published(gid, 10),
+                recalled=recalled or [],
+            )
+        blocks = [scene.persona_state]
+        if scene.recalled:
             blocks.append(
                 "[相关旧话 — recalled by similarity, older than the window]\n"
-                + "\n".join(recalled)
+                + "\n".join(scene.recalled)
             )
         blocks += [
-            "[群聊上下文]\n" + ("\n".join(self.repo.recent_context(gid, 12)) or "(无)"),
-            "[我最近发布过的话]\n" + ("\n".join(self.repo.own_published(gid, 10)) or "(无)"),
+            "[群聊上下文]\n" + ("\n".join(scene.recent) or "(无)"),
+            "[我最近发布过的话]\n" + ("\n".join(scene.own) or "(无)"),
             "[最新消息]\n" + "\n".join(incoming),
             "Output one line.",
         ]
         return "\n\n".join(blocks)
 
     def post(self, gid: str, raw_out: str, recalled: list[str] | None = None,
-             persona_state: str | None = None) -> str:
+             persona_state: str | None = None, scene: TurnScene | None = None) -> str:
+        if scene is None:
+            scene = TurnScene(
+                persona_state=persona_state or (
+                    "[编辑上下文]\n" + persona_brief(self.repo.dialogue(gid, 15))),
+                recent=self.repo.recent_context(gid, 12),
+                own=self.repo.own_published(gid, 10),
+                recalled=recalled or [],
+            )
         blocks = [
-            "[群聊上下文]\n" + ("\n".join(self.repo.recent_context(gid, 12)) or "(无)"),
+            "[群聊上下文]\n" + ("\n".join(scene.recent) or "(无)"),
         ]
-        if recalled:
-            blocks.append("[相关旧话]\n" + "\n".join(recalled))
+        if scene.recalled:
+            blocks.append("[相关旧话]\n" + "\n".join(scene.recalled))
         blocks += [
-            persona_state if persona_state else
-            ("[编辑上下文]\n" + persona_brief(self.repo.dialogue(gid, 15))),
+            scene.persona_state,
+            "[我最近发布过的话]\n" + ("\n".join(scene.own) or "(无)"),
             "[最新返回结果]\n" + raw_out,
             "只输出一个 JSON 对象。",
         ]

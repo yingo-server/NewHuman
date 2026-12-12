@@ -7,7 +7,7 @@ import asyncio
 import re
 import time
 
-from newhuman.context import EDIT_SYSTEM, MAIN_SYSTEM, ContextBuilder
+from newhuman.context import EDIT_SYSTEM, MAIN_SYSTEM, ContextBuilder, TurnScene
 from newhuman.llm.client import LLMClient
 from newhuman.post.gate import PostGate, PostResult, normalize, split_segments
 from newhuman.runtime.command import LOCKED_REPLY
@@ -136,13 +136,15 @@ class Pipeline:
         usage_total = {"input_tokens": 0, "output_tokens": 0}
         turn_text = (records[-1].get("raw_text") or "") if records else ""
         mode = detect(turn_text) if (self.settings.mode_detection or "auto").lower() == "auto" else "normal"
+        recent_ctx = self.repo.recent_context(gid, 12)
+        own_ctx = self.repo.own_published(gid, 10)
         persona_state = derive_persona_state(
-            self.repo.dialogue(gid, 40), self.repo.recent_context(gid, 12),
-            mode, sender, self.repo.own_published(gid, 8),
+            self.repo.dialogue(gid, 40), recent_ctx, mode, sender, own_ctx,
         )
-
         recalled = await self._recall(gid, records)
-        context_main = self.ctx.main(gid, incoming, recalled, persona_state=persona_state)
+        scene = TurnScene(persona_state=persona_state, recent=recent_ctx,
+                          own=own_ctx, recalled=recalled)
+        context_main = self.ctx.main(gid, incoming, scene=scene)
         images: list[str] = []
         if (self.settings.vision_enabled or "auto").lower() != "off":
             images = await collect_images(records, root=self.repo.root)
@@ -221,7 +223,7 @@ class Pipeline:
             return {"turn_id": turn_id, "decision": "refuse", "reason": "silence"}
 
         steps.append({"kind": "extract", "candidate": candidate})
-        post_context = self.ctx.post(gid, candidate, recalled, persona_state=persona_state)
+        post_context = self.ctx.post(gid, candidate, scene=scene)
 
         if is_fast:
             # Latency principle: publish first, audit after. The audit cannot

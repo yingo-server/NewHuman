@@ -25,3 +25,21 @@ def test_stage_directions_are_removed():
 
 def test_normalize_strips_stage_before_markdown():
     assert normalize("**（冷笑）** 随便") == "随便"
+
+
+def test_main_and_post_share_exact_persona_scene():
+    from newhuman.context import ContextBuilder, TurnScene
+
+    scene = TurnScene(
+        persona_state="[人格状态 — 本轮派生]\n角色框架：你在扮演",
+        recent=["A(1)：在？"],
+        own=["行"],
+        recalled=["(旧) 别废话"],
+    )
+    builder = ContextBuilder(object())
+    main = builder.main("g", ["A(1)：在？"], scene=scene)
+    post = builder.post("g", "候选", scene=scene)
+    for part in ("[人格状态 — 本轮派生]", "[群聊上下文]\nA(1)：在？",
+                 "[我最近发布过的话]\n行", "[相关旧话"):
+        assert part in main
+        assert part in post
