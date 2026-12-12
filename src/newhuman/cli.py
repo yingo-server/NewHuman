@@ -197,6 +197,34 @@ def profile_cmd(action: str = typer.Argument("list"), pid: str = typer.Argument(
         return
     _fail("usage: profile list|use <id>|save <id> --set k=v|delete <id>", 2)
 
+@cli.command("infra")
+def infra(action: str = typer.Argument("stats")):
+    """inspect or backfill the SQLite telemetry index."""
+    from newhuman.infra.db import record_message, record_turn, stats
+    from newhuman.store.repo import iter_bot_repos
+
+    s = Settings.from_env()
+    if action == "stats":
+        _emit(stats(s.data_root), False)
+        return
+    if action != "backfill":
+        _fail("usage: infra stats|backfill", 2)
+    msgs = turns = 0
+    for bot_id, repo in iter_bot_repos(s.data_root):
+        for gid in repo.group_ids():
+            for rec in repo.messages(gid, 100000):
+                record_message(s.data_root, bot_id, gid, rec)
+                msgs += 1
+            for path in sorted(repo.gdir(gid).glob("debug-*.json")):
+                try:
+                    data = json.loads(path.read_text(encoding="utf-8"))
+                except Exception:
+                    continue
+                for turn in data.get("turns", []):
+                    record_turn(s.data_root, bot_id, gid, turn)
+                    turns += 1
+    _emit({"messages": msgs, "turns": turns}, False)
+
 @cli.command()
 def memory(as_json: bool = typer.Option(False, "--json")):
     """report whether embedding search is usable."""

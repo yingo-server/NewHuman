@@ -3,15 +3,20 @@
 """Session read routes. Kept out of web_server so the app shell stays thin."""
 from __future__ import annotations
 
+import asyncio
+import hmac
 import json
+import logging
 from pathlib import Path
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Request
+from fastapi.responses import StreamingResponse
 
 from newhuman.store.repo import iter_bot_repos
 from newhuman.web.state import get_app, notify, settings
 
 router = APIRouter()
+log = logging.getLogger("newhuman.web.groups")
 
 
 @router.get("/api/groups")
@@ -58,12 +63,10 @@ async def chat(bot_id: str, group_id: str, request: Request):
     mode = (body.get("mode") or "chat").lower()
     if not text:
         raise HTTPException(400, "消息不能为空。")
-    if mode == "edit":
-        if not settings.edit_password:
-            raise HTTPException(400, "还没有设置编辑口令，无法改人格。在服务器的环境变量 NEWHUMAN_EDIT_PASSWORD 里设置后重启服务。")
+    if settings.edit_password:
         provided = (request.headers.get("x-edit-password") or body.get("password") or "").strip()
-        if provided != settings.edit_password:
-            raise HTTPException(403, "编辑口令不对，无法改人格。")
+        if not hmac.compare_digest(provided, settings.edit_password):
+            raise HTTPException(403, "编辑口令不对。")
 
     target = get_app(bot_id)
     queue: asyncio.Queue = asyncio.Queue()

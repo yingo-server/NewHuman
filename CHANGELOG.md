@@ -1,5 +1,14 @@
 # Changelog
 
+## v0.16.3 — 2026-12-12
+
+工程审查修复。
+
+- 恢复被误删的 `NewHuman infra stats|backfill`。
+- `/api/groups/.../chat` 所有模式都要求编辑口令，不再允许未认证写入演练上下文。
+- 口令比较改为 `hmac.compare_digest`。
+- 修复拆路由后 `/chat` 缺少 `Request` / `StreamingResponse` / `asyncio` 导入导致的 422。
+
 ## v0.16.2 — 2026-12-12
 
 按学术评估修正人格细节。
