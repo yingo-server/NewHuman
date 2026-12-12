@@ -101,6 +101,13 @@ def cmd_status(app: App) -> None:
     print(f"  data root     {s.data_root}")
     print(f"  first run     {rt.get('first_run_at', 0)}")
     print(f"  starts        {rt.get('starts', 0)}")
+    total_in = total_out = 0
+    groups = app.repo.group_ids()
+    for gid in groups:
+        c = app.repo.count_messages(gid)
+        total_in += c["in_count"]
+        total_out += c["out_count"]
+    print(f"  sessions      {len(groups)}  messages {total_in} in / {total_out} out")
     for unit in ("newhuman-web", "newhuman-qq"):
         try:
             out = subprocess.run(["systemctl", "is-active", unit],
@@ -256,7 +263,7 @@ def cmd_security(app: App) -> None:
 
         seconds = {"1h": 3600, "6h": 21600, "24h": 86400}.get(level, 0)
         until = _t.time() + seconds if seconds else 10 ** 13
-        app.repo.set_filtered(gid, sender, until, "manual")
+        app.repo.set_filtered(gid, sender, until, "permanent" if not seconds else "temp")
         print("  blocked")
     elif action == "unblock":
         sender = _ask("sender id")

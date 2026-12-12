@@ -60,17 +60,20 @@ def chat(group_id: str = "local", text: str = "你好", mode: str = "chat",
     """run one turn from the terminal; never publishes."""
     app = App(Settings.from_env())
     result = asyncio.run(app.web_turn(group_id, text, mode=mode))
-    typer.echo(json.dumps(result, ensure_ascii=False, indent=2))
+    _emit(result, as_json)
 
 
 @cli.command()
 def status(as_json: bool = typer.Option(False, "--json")):
     """show counters and health summary."""
-    app = App(Settings.from_env())
-    stats = app.repo.flush_global_stats()
+    from newhuman.store.repo import Repo
+
+    settings = Settings.from_env()
+    repo = Repo(settings.data_root, "default")
+    stats = repo.flush_global_stats()
     data = {
         "version": __import__("newhuman.version", fromlist=["__version__"]).__version__,
-        "sessions": len(app.repo.groups()),
+        "sessions": len(repo.groups()),
         "messages_in": stats.get("in_count", 0),
         "messages_out": stats.get("out_count", 0),
     }
@@ -80,8 +83,9 @@ def status(as_json: bool = typer.Option(False, "--json")):
 @cli.command("sessions")
 def sessions(bot: str = typer.Option("default", "--bot"), as_json: bool = typer.Option(False, "--json")):
     """list sessions (group and private)."""
-    app = App(Settings.from_env(), bot_id=bot)
-    rows = app.repo.groups()
+    from newhuman.store.repo import Repo
+
+    rows = Repo(Settings.from_env().data_root, bot).groups()
     if as_json:
         typer.echo(json.dumps(rows, ensure_ascii=False, indent=2))
         return
