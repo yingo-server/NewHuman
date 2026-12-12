@@ -1,5 +1,14 @@
 # Changelog
 
+## v0.14.1 — 2026-12-12
+
+跨进程会话租约与路由拆分。
+
+- 新增 `infra/lease.py` 与 `004_session_lease.sql`：同一 bot/session 同时只允许一个回合。
+- Web 演练与 QQ 回复共享同一租约，冲突时返回 `busy`，不再并发改写对话。
+- 租约带 TTL，进程崩溃后可自动过期。
+- 会话读取路由拆到 `web/routes/groups.py`，`web_server.py` 降到约 1195 行。
+- 新增租约回归测试。
 ## v0.14.0 — 2026-12-12
 
 合并 v1/v2，取消影子后端。

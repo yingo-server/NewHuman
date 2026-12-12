@@ -27,6 +27,7 @@ from newhuman.providers import (
     resolve_provider,
     upsert_provider,
 )
+from newhuman.web.routes.groups import router as groups_router
 from newhuman.web.routes.ops import router as ops_router
 from newhuman.web.state import (
     apps, get_app, notify, require_edit_password, settings, subscribers,
@@ -57,6 +58,7 @@ async def lifespan(_: FastAPI):
 
 app = FastAPI(title="NewHuman", lifespan=lifespan)
 app.include_router(ops_router)
+app.include_router(groups_router)
 
 # Write endpoints that touch behaviour require the edit password.
 # Read-only probes stay open so the UI can diagnose without a password.
@@ -657,98 +659,6 @@ def bot_delete(bot_id: str, purge: bool = False):
         raise HTTPException(404, "找不到这个机器人，可能已被删除。")
     apps.pop(bot_id, None)
     return {"ok": True, "purged": purge}
-
-
-# ---------- groups ----------
-
-@app.get("/api/groups")
-def groups():
-    out = []
-    for bot_id, repo in iter_bot_repos(settings.data_root):
-        for g in repo.groups():
-            out.append({**g, "bot_id": bot_id, **repo.count_messages(g["group_id"])})
-    return {"groups": out}
-
-
-@app.post("/api/groups/{bot_id}/{group_id}/note")
-def set_note(bot_id: str, group_id: str, note: str = ""):
-    repo = get_app(bot_id).repo
-    repo.ensure_group(group_id)
-    repo.set_note(group_id, note)
-    notify(group_id)
-    return {"ok": True}
-
-
-@app.get("/api/groups/{bot_id}/{group_id}/messages")
-def messages(bot_id: str, group_id: str, limit: int = 200):
-    repo = get_app(bot_id).repo
-    return {"group": repo.group_meta(group_id), "records": repo.messages(group_id, limit)}
-
-
-@app.get("/api/groups/{bot_id}/{group_id}/turn/{turn_id}")
-def turn_detail(bot_id: str, group_id: str, turn_id: str):
-    import glob
-
-    repo = get_app(bot_id).repo
-    for path in sorted(glob.glob(str(repo.gdir(group_id) / "debug-*.json")), reverse=True):
-        data = json.loads(Path(path).read_text(encoding="utf-8"))
-        for turn in data.get("turns", []):
-            if turn.get("id") == turn_id:
-                return turn
-    raise HTTPException(404, "找不到这一轮对话。")
-
-
-@app.post("/api/groups/{bot_id}/{group_id}/chat")
-async def chat(bot_id: str, group_id: str, request: Request):
-    body = await request.json()
-    text = (body.get("text") or "").strip()
-    mode = (body.get("mode") or "chat").lower()
-    if not text:
-        raise HTTPException(400, "消息不能为空。")
-    if mode == "edit":
-        if not settings.edit_password:
-            raise HTTPException(400, "还没有设置编辑口令，无法改人格。在服务器的环境变量 NEWHUMAN_EDIT_PASSWORD 里设置后重启服务。")
-        provided = (request.headers.get("x-edit-password") or body.get("password") or "").strip()
-        if provided != settings.edit_password:
-            raise HTTPException(403, "编辑口令不对，无法改人格。")
-
-    target = get_app(bot_id)
-    queue: asyncio.Queue = asyncio.Queue()
-
-    async def emit(ev: dict):
-        await queue.put(ev)
-
-    async def run():
-        try:
-            await target.web_turn(group_id, text, mode, emit=emit)
-        except Exception as e:  # noqa: BLE001
-            log.exception("turn failed")
-            await queue.put({"type": "error", "message": "这一轮没有跑完。稍后重试；如果一直这样，请看服务日志。"})
-        finally:
-            await queue.put({"type": "done"})
-
-    task = asyncio.create_task(run())
-
-    async def gen():
-        yield "event: open\ndata: {}\n\n"
-        while True:
-            ev = await queue.get()
-            yield "data: " + json.dumps(ev, ensure_ascii=False) + "\n\n"
-            if ev.get("type") in ("done", "error"):
-                break
-
-    return StreamingResponse(gen(), media_type="text/event-stream",
-                             headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
-
-
-@app.get("/api/analytics/{bot_id}/{group_id}")
-def analytics(bot_id: str, group_id: str):
-    return get_app(bot_id).repo.analytics(group_id)
-
-
-@app.get("/api/dialogue/{bot_id}/{group_id}")
-def dialogue(bot_id: str, group_id: str, limit: int = 30):
-    return {"entries": get_app(bot_id).repo.dialogue(group_id, limit)}
 
 
 # ---------- security / blocklist ----------

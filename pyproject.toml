@@ -3,7 +3,7 @@ package = false
 
 [project]
 name = "newhuman"
-version = "0.14.0"
+version = "0.14.1"
 description = "Group-scoped persona runtime with an independent publication gate"
 requires-python = ">=3.10"
 dependencies = [

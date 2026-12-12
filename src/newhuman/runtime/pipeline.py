@@ -112,6 +112,20 @@ class Pipeline:
     # ---------------- main chat turn ----------------
     async def run_chat(self, gid: str, records: list[dict], emit=None,
                        publish: bool = True, record: bool = True) -> dict:
+        from newhuman.infra.lease import acquire, release
+
+        owner = acquire(self.repo.root, self.repo.bot_id, gid)
+        if owner is None:
+            return {"turn_id": "", "decision": "busy", "final_text": "",
+                    "segments": [], "reason": "session busy", "category": "busy",
+                    "published": False, "trace_id": ""}
+        try:
+            return await self._run_chat_locked(gid, records, emit, publish, record)
+        finally:
+            release(self.repo.root, self.repo.bot_id, gid, owner)
+
+    async def _run_chat_locked(self, gid: str, records: list[dict], emit=None,
+                               publish: bool = True, record: bool = True) -> dict:
         turn_id = new_id("turn")
         trigger_ids = [r["id"] for r in records] if record else []
         incoming = [f"{r['sender_name']}({r['sender_id'][-4:]}): {r['raw_text']}" for r in records]

@@ -330,3 +330,14 @@ v1/v2 并行层已合并。规则：
 - SQLite 仍是可查询索引：messages / turns / events / idempotency，不承接对话状态。
 - persona、memo、prompt、settings 继续以现有存储为唯一来源。
 - `NewHuman infra stats|backfill` 用于索引维护；不再提供 `NewHuman v2`。
+
+### 会话租约
+
+```
+infra/lease.py                  acquire/release
+infra/migrations/004_session_lease.sql
+```
+
+- key 为 `(bot_id, session_id)`，带 TTL。
+- Web 演练与 QQ 回复共享同一租约；冲突返回 `decision="busy"`。
+- 进程崩溃后租约按 TTL 过期，不需要人工清理。
