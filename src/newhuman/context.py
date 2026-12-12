@@ -63,6 +63,22 @@ def persona_brief(entries: list[dict]) -> str:
     return "\n".join(f"{e.get('role')}: {e.get('text')}" for e in entries)
 
 
+def dedupe_context(recent: list[str], latest: list[str]) -> list[str]:
+    """Drop trailing window messages already shown as [最新消息].
+
+    Incoming records are written to the message log before the window is read,
+    so ``recent`` ends with the very lines rendered separately. Keeping both
+    wastes tokens and makes the model treat one sentence as two turns.
+    """
+    if not latest:
+        return list(recent)
+    tails = {m.strip() for m in latest if m and m.strip()}
+    out = list(recent)
+    while out and out[-1].strip() in tails:
+        out.pop()
+    return out
+
+
 @dataclass(frozen=True)
 class TurnScene:
     """One immutable context shared by generation and post-check."""
@@ -100,9 +116,9 @@ class ContextBuilder:
                 + "\n".join(scene.recalled)
             )
         blocks += [
-            "[群聊上下文]\n" + ("\n".join(scene.recent) or "(无)"),
-            "[我最近发布过的话]\n" + ("\n".join(scene.own) or "(无)"),
-            "[最新消息]\n" + "\n".join(incoming),
+            "[群聊上下文 — 最近真实发言]\n" + ("\n".join(dedupe_context(scene.recent, incoming)) or "(无)"),
+            "[我最近发布过的话 — 风格与事实参考]\n" + ("\n".join(scene.own) or "(无)"),
+            "[最新消息 — 只对这一句负责]\n" + "\n".join(incoming),
             "Output one line.",
         ]
         return "\n\n".join(blocks)
@@ -118,14 +134,14 @@ class ContextBuilder:
                 recalled=recalled or [],
             )
         blocks = [
-            "[群聊上下文]\n" + ("\n".join(scene.recent) or "(无)"),
+            "[群聊上下文 — 最近真实发言]\n" + ("\n".join(dedupe_context(scene.recent, scene.latest)) or "(无)"),
         ]
         if scene.recalled:
             blocks.append("[相关旧话]\n" + "\n".join(scene.recalled))
         blocks += [
             scene.persona_state,
-            "[我最近发布过的话]\n" + ("\n".join(scene.own) or "(无)"),
-            "[最新消息]\n" + ("\n".join(scene.latest) or "(无)"),
+            "[我最近发布过的话 — 风格与事实参考]\n" + ("\n".join(scene.own) or "(无)"),
+            "[最新消息 — 只对这一句负责]\n" + ("\n".join(scene.latest) or "(无)"),
             "[最新返回结果]\n" + raw_out,
             "只输出一个 JSON 对象。",
         ]

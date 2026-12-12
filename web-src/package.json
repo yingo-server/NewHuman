@@ -1,7 +1,7 @@
 {
   "name": "newhuman-web",
   "private": true,
-  "version": "0.17.6",
+  "version": "0.17.7",
   "type": "module",
   "scripts": {
     "typecheck": "tsc --noEmit",
