@@ -80,3 +80,19 @@ export function openDialog(title: string, body: string): void {
   dlg.showModal();
   applyI18n(dlg);
 }
+
+export function openDrawer(title: string, body: string): void {
+  document.getElementById("app-drawer")?.remove();
+  const dlg = document.createElement("dialog");
+  dlg.className = "drawer";
+  dlg.id = "app-drawer";
+  dlg.innerHTML = `<h2>${esc(title)}<button class="dialog-close" data-act="drawer-close" aria-label="${t("common.close")}">×</button></h2><div class="drawer-body">${body}</div>`;
+  document.body.appendChild(dlg);
+  dlg.addEventListener("close", () => { if (document.getElementById("app-drawer") === dlg) dlg.remove(); });
+  dlg.addEventListener("click", (e) => {
+    const el = e.target as HTMLElement;
+    if (el.dataset.act === "drawer-close" || el === dlg) dlg.close();
+  });
+  dlg.showModal();
+  applyI18n(dlg);
+}

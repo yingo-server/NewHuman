@@ -5,14 +5,20 @@
 // data-act/data-sub/data-mode and form ids to state transitions.
 
 import { t } from "../i18n";
-import { $, clock, esc, kv, num, openDialog, toast } from "../core/dom";
+import { $, clock, esc, kv, num, openDialog, openDrawer, toast } from "../core/dom";
 import { authHeaders, post, rememberPw, req } from "../core/api";
 import { state, appHooks, viewCache } from "../core/state";
 import { diagnosticsHtml, modelListHtml, refreshModelsHtml } from "../ui/outputs";
-import { botFormHtml } from "../views/bots";
+import { botDetailHtml, botFormHtml } from "../views/bots";
+import { providerDetailHtml } from "../views/providers";
 import { refreshThreadLive } from "../core/live";
 import { sound } from "../core/sound";
 import { demoReply, isDemo } from "../core/demo";
+
+/** Prefer the drawer's output area when an action fires from the detail drawer. */
+function outputBox(fallbackId: string): HTMLElement | null {
+  return document.getElementById("drawer-out") ?? document.getElementById(fallbackId);
+}
 
 function promptLabel(name: string): string {
   if (name === "main") return t("settings.prompt_main");
@@ -164,6 +170,21 @@ document.addEventListener("click", async (e) => {
     // ---- data-act ----
     if (target?.dataset.act) {
       const act = target.dataset.act;
+      if (act === "drawer-close") { (document.getElementById("app-drawer") as HTMLDialogElement | null)?.close(); return; }
+      if (act === "bot-detail") {
+        const id = target.dataset.id || "";
+        const data = await req<any>("/api/bots");
+        const b = (data.bots ?? []).find((x: any) => x.id === id);
+        if (b) openDrawer(t("bots.detail_title"), botDetailHtml(b));
+        return;
+      }
+      if (act === "pv-detail") {
+        const id = target.dataset.id || "";
+        const data = await req<{ providers: any[] }>("/api/providers");
+        const p = (data.providers ?? []).find((x: any) => x.id === id);
+        if (p) openDrawer(t("providers.detail_title"), providerDetailHtml(p));
+        return;
+      }
       if (act === "refresh") { viewCache.delete(state.view); await appHooks.render(true); return; }
       if (act === "jump-latest") {
         const thread = document.getElementById("thread");
@@ -301,7 +322,7 @@ document.addEventListener("click", async (e) => {
       }
       if (act === "pv-test") {
         const pid = target.dataset.id || "default";
-        const box = document.getElementById("provider-out");
+        const box = outputBox("provider-out");
         if (box) { box.hidden = false; box.innerHTML = `<div class="notice">${t("providers.testing", { id: pid })}</div>`; }
         const r = await post<any>("/api/providers/" + encodeURIComponent(pid) + "/probe");
         if (box) box.innerHTML = r.ok
@@ -314,11 +335,12 @@ document.addEventListener("click", async (e) => {
         if (!pid || !window.confirm(t("providers.delete_confirm", { id: pid }))) return;
         await req(`/api/providers/${encodeURIComponent(pid)}`, { method: "DELETE" });
         toast(t("providers.deleted"));
+        (document.getElementById("app-drawer") as HTMLDialogElement | null)?.close();
         viewCache.delete("providers"); await appHooks.render(true); return;
       }
       if (act === "pv-models") {
         const pid = target.dataset.id || "default";
-        const box = document.getElementById("provider-out");
+        const box = outputBox("provider-out");
         if (box) { box.hidden = false; box.innerHTML = `<div class="notice">${t("providers.loading_models")}</div>`; }
         try {
           const data = await req<{ models: any[] }>("/api/models?provider=" + encodeURIComponent(pid));
@@ -370,16 +392,17 @@ document.addEventListener("click", async (e) => {
         const purge = window.confirm(t("bots.purge_confirm"));
         const r = await req<any>(`/api/bots/${encodeURIComponent(id)}?purge=${purge ? "true" : "false"}`, { method: "DELETE" });
         toast(r.ok ? t("bots.deleted") : t("bots.delete_failed"), !r.ok);
+        (document.getElementById("app-drawer") as HTMLDialogElement | null)?.close();
         viewCache.delete("bots"); await appHooks.render(true); return;
       }
       if (act === "provider-dialog-close") { (document.getElementById("provider-dialog") as HTMLDialogElement | null)?.close(); return; }
       if (act === "dialog-close") { (document.getElementById("app-dialog") as HTMLDialogElement | null)?.close(); return; }
       if (act === "bot-cancel") { (document.getElementById("app-dialog") as HTMLDialogElement | null)?.close(); return; }
       if (act === "bot-test") {
-        const box = $("bot-out");
-        box.hidden = false; box.textContent = t("bots.testing");
+        const box = outputBox("bot-out");
+        if (box) { box.hidden = false; box.textContent = t("bots.testing"); }
         const r = await post<any>(`/api/bots/${encodeURIComponent(target.dataset.id || "")}/test`);
-        box.textContent = r.ok ? t("bots.test_ok", { sec: r.expires_in ?? "?" }) : t("bots.test_fail", { msg: r.message || r.error || t("common.unknown_reason") });
+        if (box) box.textContent = r.ok ? t("bots.test_ok", { sec: r.expires_in ?? "?" }) : t("bots.test_fail", { msg: r.message || r.error || t("common.unknown_reason") });
         return;
       }
       if (act === "bot-active" || act === "bot-enabled") {
@@ -533,7 +556,7 @@ document.addEventListener("click", async (e) => {
         base_url: ($("pv-base") as HTMLInputElement).value.trim(),
         api_key: ($("pv-key") as HTMLInputElement).value.trim(),
       };
-      try { await post("/api/providers", body); toast(t("toast.provider_saved")); (document.getElementById("provider-dialog") as HTMLDialogElement | null)?.close(); viewCache.clear(); await appHooks.render(true); }
+      try { await post("/api/providers", body); toast(t("toast.provider_saved")); (document.getElementById("app-drawer") as HTMLDialogElement | null)?.close(); (document.getElementById("provider-dialog") as HTMLDialogElement | null)?.close(); viewCache.clear(); await appHooks.render(true); }
       catch (e) { toast((e as Error).message, true); }
       return;
     }
@@ -559,7 +582,7 @@ document.addEventListener("click", async (e) => {
     }
     if (id === "pv-models") {
       const pid = target!.dataset.id || "default";
-      const out = $("provider-out");
+      const out = outputBox("provider-out") as HTMLElement;
       out.textContent = t("providers.loading_models");
       try {
         const data = await req<{ models: any[] }>("/api/models?provider=" + encodeURIComponent(pid));
@@ -568,7 +591,7 @@ document.addEventListener("click", async (e) => {
       return;
     }
     if (id === "qq-cap") {
-      const out = $("provider-out");
+      const out = outputBox("provider-out") as HTMLElement;
       try { const d = await req<any>("/api/qq/capabilities"); out.textContent = JSON.stringify(d, null, 2); }
       catch (e) { out.textContent = (e as Error).message; }
       return;
@@ -653,7 +676,7 @@ document.addEventListener("click", async (e) => {
       if (secret) body.app_secret = secret;            // blank means "keep existing"
       const r = await post<any>("/api/bots", body);
       state.editingBot = null;
-      if (r.ok) { toast(t("toast.bot_added")); (document.getElementById("app-dialog") as HTMLDialogElement | null)?.close(); viewCache.delete("bots"); await appHooks.render(true); } else toast(t("bots.add_failed", { error: r.error || t("common.unknown_reason") }), true); return;
+      if (r.ok) { toast(t("toast.bot_added")); (document.getElementById("app-drawer") as HTMLDialogElement | null)?.close(); (document.getElementById("app-dialog") as HTMLDialogElement | null)?.close(); viewCache.delete("bots"); await appHooks.render(true); } else toast(t("bots.add_failed", { error: r.error || t("common.unknown_reason") }), true); return;
     }
   } catch (err) {
     toast((err as Error).message, true);

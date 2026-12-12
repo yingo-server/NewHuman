@@ -1,5 +1,14 @@
 # Changelog
 
+## v0.17.3 — 2026-12-12
+
+列表详情抽屉。
+
+- Bots / Providers 列表行改为点击打开右侧详情抽屉；行内按钮收敛到抽屉内。
+- 新增终端风格 .drawer 组件（复用主题变量、滑入动画、prefers-reduced-motion 降级）。
+- 抽屉内动作复用已验证的 data-act handler：编辑/测试/模型/启停/删除；保存或删除成功后自动关闭抽屉。
+- 测试输出优先写入抽屉内输出区，不再写到被遮住的页面容器。
+- 补齐 common.on/off/status、common.details、providers.key_status 中英文案。
 ## v0.17.2 — 2026-12-12
 
 保存逻辑与 CLI 覆盖修复。

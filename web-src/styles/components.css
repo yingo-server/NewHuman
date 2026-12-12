@@ -131,6 +131,48 @@ pre {
 .dialog-close { border: 0; background: transparent; color: var(--muted); font-size: 18px; width: 38px; height: 38px; margin: -6px -8px -6px 0; }
 .dialog-close:hover { color: var(--danger); }
 
+/* Right-side detail drawer, same terminal tokens as .dialog. */
+.drawer:not([open]) { display: none; }
+.drawer[open] {
+  position: fixed;
+  inset: 0 0 0 auto;
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  border: 0;
+  border-left: 1px solid var(--primary);
+  border-radius: 0;
+  padding: 0;
+  width: min(480px, 100vw);
+  height: 100vh;
+  max-height: 100vh;
+  color: var(--text);
+  background: #020b06;
+  box-shadow: -12px 0 40px rgba(0, 5, 2, .7);
+  animation: drawer-in .18s steps(3) both;
+}
+.drawer::backdrop { background: rgba(0, 5, 2, .6); }
+.drawer h2 {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin: 0;
+  padding: 14px 18px;
+  border-bottom: 1px solid var(--line);
+  font-size: 13px;
+  letter-spacing: .12em;
+  text-transform: uppercase;
+}
+.drawer-body { flex: 1 1 auto; padding: 18px; overflow: auto; }
+.drawer-body .kv-list { display: grid; grid-template-columns: 130px minmax(0, 1fr); gap: 9px 12px; margin: 0 0 18px; }
+.drawer-body .kv-list dt { color: var(--muted); font-size: 12px; letter-spacing: .06em; }
+.drawer-body .kv-list dd { margin: 0; color: var(--text-bright); overflow-wrap: anywhere; }
+.drawer-body .toolbar { flex-wrap: wrap; }
+@keyframes drawer-in { from { transform: translateX(100%); } to { transform: translateX(0); } }
+@media (prefers-reduced-motion: reduce) { .drawer[open] { animation: none; } }
+
 .doc p { margin: 0 0 9px; color: var(--muted); }
 .doc b { color: var(--text-bright); }
 
