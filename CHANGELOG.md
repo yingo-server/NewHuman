@@ -1,5 +1,12 @@
 # Changelog
 
+## v0.15.0 — 2026-12-12
+
+HTTP 壳拆分完成。
+
+- `web_server.py` 1285 → 682 行，仅保留应用组装、中间件、静态、SSE 与少量跨域路由。
+- 新增 `web/routes/{bots,memos,security,providers,settings,groups}.py`。
+- 所有路由仍挂在 `/api`，无版本分叉。
 ## v0.14.2 — 2026-12-12
 
 继续拆分 HTTP 壳。
