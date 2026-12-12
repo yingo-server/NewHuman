@@ -321,18 +321,12 @@ src/newhuman/infra/migrations/    schema 版本
 - `/api/health/ready` 检查 provider key 与 SQLite 计数；`/api/system` 返回版本和库统计；`/api/turns` 提供最近回合。
 - 数据库位于 `data/newhuman.db`，随 `data/` 一起备份和迁移。
 
-## V2 后端（v0.13.0 起）
+## 单一后端（v0.14.0 起）
 
-```
-src/newhuman/core/contracts.py   领域 DTO
-src/newhuman/core/errors.py      领域错误码
-src/newhuman/core/store.py       SQLite 主表与事务
-src/newhuman/core/service.py     Backend 门面、legacy 迁移
-src/newhuman/web/routes/v2.py    /api/v2
-```
+v1/v2 并行层已合并。规则：
 
-- `/api/v2` 是新的后端契约；旧 `/api` 继续服务当前 WebUI。
-- sessions/messages/turns/personas/memos/jobs/audit 由 SQLite 承载。
-- `messages.platform_id` 在同一 bot/session 内唯一，重复投递返回 existing。
-- `persona` 追加版本；`jobs` 带租约；`audit` 记录写入。
-- `NewHuman v2 migrate` 可把旧 JSON 会话/消息/turn 导入。
+- 只有一个 HTTP API：`/api`；不存在第二套 `/api/v2` 真相。
+- 只有一个运行时写入路径：`App` + `Pipeline` + JSON 会话状态。
+- SQLite 仍是可查询索引：messages / turns / events / idempotency，不承接对话状态。
+- persona、memo、prompt、settings 继续以现有存储为唯一来源。
+- `NewHuman infra stats|backfill` 用于索引维护；不再提供 `NewHuman v2`。

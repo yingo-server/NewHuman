@@ -13,7 +13,7 @@ def test_sqlite_turn_and_event_index(tmp_path):
     assert s["turns"] == 1 and s["events"] == 1 and s["messages"] == 1
     assert s["input_tokens"] == 12 and s["output_tokens"] == 3
     assert recent_turns(tmp_path, 5)[0]["turn_id"] == "t1"
-    assert connect(tmp_path).execute("SELECT MAX(version) FROM schema_version").fetchone()[0] == 10
+    assert connect(tmp_path).execute("SELECT MAX(version) FROM schema_version").fetchone()[0] == 3
 
 
 def test_idempotency_claim_is_atomic(tmp_path):

@@ -160,61 +160,6 @@ def config_set(pair: str = typer.Argument(..., help="key=value"), force: bool = 
     typer.echo(f"written={json.dumps(written, ensure_ascii=False)}")
 
 
-@cli.command("v2")
-def v2(action: str = typer.Argument("health"), bot_id: str = typer.Argument(""), session_id: str = typer.Argument(""), text: str = typer.Option("", "--text")):
-    """v2 backend: health|sessions|messages|persona|migrate."""
-    from newhuman.core.service import Backend, migrate_legacy
-
-    s = Settings.from_env()
-    backend = Backend(s)
-    if action == "health":
-        _emit(backend.diagnostics(), False)
-        return
-    if action == "sessions":
-        _emit({"sessions": backend.store.sessions(bot_id)}, False)
-        return
-    if action == "messages" and bot_id and session_id:
-        _emit({"messages": backend.history(bot_id, session_id)}, False)
-        return
-    if action == "persona" and bot_id and session_id:
-        if text:
-            _emit({"persona": backend.set_persona(bot_id, session_id, text)}, False)
-        else:
-            _emit({"persona": backend.persona(bot_id, session_id)}, False)
-        return
-    if action == "migrate":
-        _emit(migrate_legacy(s), False)
-        return
-    _fail("usage: v2 health|sessions [bot]|messages <bot> <session>|persona <bot> <session> [--text ...]|migrate", 2)
-
-@cli.command("infra")
-def infra(action: str = typer.Argument("stats")):
-    """inspect or backfill the SQLite telemetry index."""
-    from newhuman.infra.db import record_message, record_turn, stats
-    from newhuman.store.repo import iter_bot_repos
-
-    s = Settings.from_env()
-    if action == "stats":
-        typer.echo(json.dumps(stats(s.data_root), ensure_ascii=False, indent=2))
-        return
-    if action != "backfill":
-        _fail("usage: infra stats|backfill", 2)
-    msgs = turns = 0
-    for bot_id, repo in iter_bot_repos(s.data_root):
-        for gid in repo.group_ids():
-            for rec in repo.messages(gid, 100000):
-                record_message(s.data_root, bot_id, gid, rec)
-                msgs += 1
-            for path in sorted(repo.gdir(gid).glob("debug-*.json")):
-                try:
-                    data = json.loads(path.read_text(encoding="utf-8"))
-                except Exception:
-                    continue
-                for turn in data.get("turns", []):
-                    record_turn(s.data_root, bot_id, gid, turn)
-                    turns += 1
-    typer.echo(json.dumps({"messages": msgs, "turns": turns}, ensure_ascii=False))
-
 @cli.command("profile")
 def profile_cmd(action: str = typer.Argument("list"), pid: str = typer.Argument(""), values: str = typer.Option("", "--set", help="key=value,key=value")):
     """list/use/save/delete custom configuration profiles."""

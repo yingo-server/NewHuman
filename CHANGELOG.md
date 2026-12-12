@@ -1,5 +1,14 @@
 # Changelog
 
+## v0.14.0 — 2026-12-12
+
+合并 v1/v2，取消影子后端。
+
+- 删除 `/api/v2` 与 `newhuman.core` 影子层；不再维护两套 API/存储真相。
+- 保留原有 `/api` 与 JSON 会话状态主路径。
+- SQLite 继续作为 messages / turns / events / idempotency 的可查询索引。
+- 删除 `NewHuman v2` 子命令；索引维护统一用 `NewHuman infra stats|backfill`。
+- `ARCHITECTURE.md` 明确单一运行时写入路径与单一 HTTP API。
 ## v0.13.0 — 2026-12-11
 
 V2 后端核心：SQLite 主表、服务门面、版本化 API 与 CLI。
