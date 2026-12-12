@@ -258,6 +258,7 @@ export const ZH = {
   "settings.profile_use": "启用",
   "settings.profile_save": "保存方案",
   "settings.profile_delete": "删除方案",
+  "settings.profile_delete_done": "方案已删除",
   "settings.profile_name": "方案名称",
   "settings.prompts": "提示词",
   "settings.choose_prompt": "选择提示词",

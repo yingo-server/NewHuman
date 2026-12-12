@@ -67,15 +67,16 @@ export function setLoading(on: boolean): void {
 }
 
 export function openDialog(title: string, body: string): void {
+  document.getElementById("app-dialog")?.remove();
   const dlg = document.createElement("dialog");
   dlg.className = "dialog";
   dlg.innerHTML = `<h2>${esc(title)}<button class="dialog-close" data-act="dialog-close" aria-label="${t("common.close")}">×</button></h2><div class="dialog-body">${body}</div>`;
+  dlg.id = "app-dialog";
   document.body.appendChild(dlg);
-  dlg.addEventListener("close", () => dlg.remove());
+  dlg.addEventListener("close", () => { if (document.getElementById("app-dialog") === dlg) dlg.remove(); });
   dlg.addEventListener("click", (e) => {
     if ((e.target as HTMLElement).dataset.act === "dialog-close") dlg.close();
   });
   dlg.showModal();
   applyI18n(dlg);
-  dlg.id = "app-dialog";
 }

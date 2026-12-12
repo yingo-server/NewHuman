@@ -159,10 +159,10 @@ export async function renderSettings(): Promise<string> {
     memory: memoryPanel,
     ops: opsPanel,
   };
-  const tabBar = `<div class="subtabs">${tabDefs.map(([id, label]) =>
-    `<button data-stab="${id}" class="${state.settingsTab === id ? "on" : ""}">${esc(label)}</button>`).join("")}</div>`;
-  const panelHtml = tabDefs.map(([id]) =>
-    `<section class="settings-panel" data-spanel="${id}"${state.settingsTab === id ? "" : " hidden"}>${panels[id ?? "profiles"]}</section>`).join("");
-  return card(t("settings.title"), `${tabBar}${panelHtml}`) + datalist;
+  const tabBar = `<nav class="subtabs settings-nav" aria-label="${esc(t("settings.title"))}">${tabDefs.map(([id, label]) =>
+    `<button data-stab="${id}" class="${state.settingsTab === id ? "on" : ""}">${esc(label)}</button>`).join("")}</nav>`;
+  const panelHtml = `<div class="settings-panels">${tabDefs.map(([id]) =>
+    `<section class="settings-panel" data-spanel="${id}"${state.settingsTab === id ? "" : " hidden"}>${panels[id ?? "profiles"]}</section>`).join("")}</div>`;
+  return card(t("settings.title"), `<div class="settings-layout">${tabBar}${panelHtml}</div>`) + datalist;
 
 }

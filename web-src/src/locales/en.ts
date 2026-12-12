@@ -258,6 +258,7 @@ export const EN = {
   "settings.profile_use": "Activate",
   "settings.profile_save": "Save profile",
   "settings.profile_delete": "Delete profile",
+  "settings.profile_delete_done": "Profile deleted",
   "settings.profile_name": "Profile name",
   "settings.prompts": "Prompts",
   "settings.choose_prompt": "Choose prompt",

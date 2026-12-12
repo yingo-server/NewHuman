@@ -12,6 +12,8 @@ import asyncio
 import json
 import subprocess
 import sys
+import urllib.error
+import urllib.request
 from pathlib import Path
 
 import typer
@@ -286,6 +288,49 @@ def memo(group_id: str, memo_id: str, approve: bool = True, text: str = ""):
     app = App(Settings.from_env())
     result = app.approve_memo(group_id, memo_id, text or "（未填写）") if approve else app.reject_memo(group_id, memo_id)
     typer.echo(json.dumps(result or {}, ensure_ascii=False, indent=2))
+
+
+@cli.command()
+def api(method: str = typer.Argument("GET"), path: str = typer.Argument("/api/health"), body: str = typer.Option("", "--body"), as_json: bool = typer.Option(False, "--json")):
+    """call a local HTTP endpoint through the running web service."""
+    settings = Settings.from_env()
+    base = f"http://127.0.0.1:{settings.web_port}"
+    url = base + path if path.startswith("/") else f"{base}/{path}"
+    headers: dict[str, str] = {}
+    if settings.edit_password:
+        headers["X-Edit-Password"] = settings.edit_password
+    if body:
+        try:
+            parsed_body = json.loads(body)
+            headers["Content-Type"] = "application/json"
+            data: bytes | None = json.dumps(parsed_body, ensure_ascii=False).encode()
+        except json.JSONDecodeError:
+            headers["Content-Type"] = "text/plain"
+            data = body.encode()
+    else:
+        data = b"{}" if method.upper() in ("POST", "PUT", "DELETE") else None
+    req = urllib.request.Request(url, data=data, headers=headers, method=method.upper())
+    try:
+        with urllib.request.urlopen(req, timeout=30) as resp:
+            status = resp.status
+            text = resp.read().decode()
+    except urllib.error.HTTPError as exc:
+        status = exc.code
+        text = exc.read().decode()
+    except Exception as exc:
+        _fail(f"api request failed: {exc}", 1)
+    try:
+        payload = json.loads(text)
+    except json.JSONDecodeError:
+        payload = text
+    if as_json:
+        _emit({"status": status, "body": payload}, True)
+    else:
+        typer.echo(f"status={status}")
+        if payload not in ("", None):
+            typer.echo(json.dumps(payload, ensure_ascii=False, indent=2) if isinstance(payload, (dict, list)) else str(payload))
+    if status >= 400:
+        _fail(f"api returned HTTP {status}", 1)
 
 
 def main() -> None:

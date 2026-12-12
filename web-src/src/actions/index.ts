@@ -111,7 +111,7 @@ $("view").addEventListener("change", (e) => {
   }
 });
 
-$("view").addEventListener("click", async (e) => {
+document.addEventListener("click", async (e) => {
   const el = e.target as HTMLElement;
   const target = el.closest<HTMLElement>("[data-act],[data-sub],[data-stab],[data-mode]");
 
@@ -359,7 +359,7 @@ $("view").addEventListener("click", async (e) => {
       }
       if (act === "bot-edit") {
         state.editingBot = { id: target.dataset.id, name: target.dataset.name,
-                       app_id: target.dataset.appid,
+                       app_id: target.dataset.appid, protocol: target.dataset.protocol,
                        all_group_messages: target.dataset.all === "1",
                        group_admin: target.dataset.admin === "1" };
         openDialog(t("bots.edit_title"), botFormHtml()); return;
@@ -406,6 +406,7 @@ $("view").addEventListener("click", async (e) => {
         const pid = target.dataset.id || "";
         if (!window.confirm(t("settings.profile_delete"))) return;
         await req(`/api/profiles/${encodeURIComponent(pid)}`, { method: "DELETE" });
+        toast(t("settings.profile_delete_done"));
         viewCache.delete(state.view); await appHooks.render(true); return;
       }
       if (act === "field-reset") {
@@ -539,7 +540,7 @@ $("view").addEventListener("click", async (e) => {
     if (id === "pv-del") {
       const pid = target!.dataset.id || "";
       if (!window.confirm(t("providers.delete_confirm", { id: pid }))) return;
-      try { await fetch("/api/providers/" + encodeURIComponent(pid), { method: "DELETE" }); viewCache.clear(); await appHooks.render(true); }
+      try { await req(`/api/providers/${encodeURIComponent(pid)}`, { method: "DELETE" }); toast(t("providers.deleted")); viewCache.clear(); await appHooks.render(true); }
       catch (e) { toast((e as Error).message, true); }
       return;
     }

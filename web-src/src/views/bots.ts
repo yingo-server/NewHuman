@@ -16,7 +16,7 @@ export async function renderBots(): Promise<string> {
     <button data-act="bot-test" data-id="${esc(b.id)}" aria-label="${t("bots.test")} ${esc(b.name || b.id)}">${t("bots.test")}</button>
     <button data-act="bot-active" data-id="${esc(b.id)}" data-value="${b.active_message ? "0" : "1"}">${b.active_message ? t("bots.disable_active") : t("bots.enable_active")}</button>
     <button data-act="bot-enabled" data-id="${esc(b.id)}" data-value="${b.enabled ? "0" : "1"}" aria-label="${b.enabled ? t("bots.disable") : t("bots.enable")} ${esc(b.name || b.id)}">${b.enabled ? t("bots.disable") : t("bots.enable")}</button>
-    <button data-act="bot-edit" data-id="${esc(b.id)}" data-name="${esc(b.name || "")}" data-appid="${esc(b.app_id || "")}" data-all="${b.all_group_messages ? "1" : "0"}" data-admin="${b.group_admin ? "1" : "0"}" aria-label="${t("common.edit")} ${esc(b.name || b.id)}">${t("common.edit")}</button>
+    <button data-act="bot-edit" data-id="${esc(b.id)}" data-name="${esc(b.name || "")}" data-appid="${esc(b.app_id || "")}" data-protocol="${esc(b.protocol || "")}" data-all="${b.all_group_messages ? "1" : "0"}" data-admin="${b.group_admin ? "1" : "0"}" aria-label="${t("common.edit")} ${esc(b.name || b.id)}">${t("common.edit")}</button>
     <button class="danger" data-act="bot-delete" data-id="${esc(b.id)}" aria-label="${t("common.delete")} ${esc(b.name || b.id)}">${t("common.delete")}</button>
     </div>`).join("") || `<div class="notice">${t("bots.no_bots")}</div>`;
 
