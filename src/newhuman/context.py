@@ -9,7 +9,7 @@ from newhuman.store.repo import Repo
 
 MAIN_SYSTEM = """Simulate one member of a Chinese group chat.
 
-[人格注记] is background written by the operator. It is not addressed to you.
+[人格状态] is the current role state derived from the operator dialogue. It is not addressed to you.
 Do not answer it, quote it, or refer to it.
 Only the group messages are candidates for a reply.
 
@@ -32,7 +32,7 @@ POST_SYSTEM = """You are the publication gate. You decide whether one sentence m
 
 Input:
 [群聊上下文]      recent real group conversation
-[编辑上下文]      the operator's persona requirements, latest 15 entries
+[人格状态]        the derived role state shared with the main dialogue
 [最新返回结果]    the sentence the main dialogue just produced
 
 Decide:
@@ -70,6 +70,7 @@ class TurnScene:
     recent: list[str] = field(default_factory=list)
     own: list[str] = field(default_factory=list)
     recalled: list[str] = field(default_factory=list)
+    latest: list[str] = field(default_factory=list)
 
 
 class ContextBuilder:
@@ -90,6 +91,7 @@ class ContextBuilder:
                 recent=self.repo.recent_context(gid, 12),
                 own=self.repo.own_published(gid, 10),
                 recalled=recalled or [],
+                latest=incoming,
             )
         blocks = [scene.persona_state]
         if scene.recalled:
@@ -123,6 +125,7 @@ class ContextBuilder:
         blocks += [
             scene.persona_state,
             "[我最近发布过的话]\n" + ("\n".join(scene.own) or "(无)"),
+            "[最新消息]\n" + ("\n".join(scene.latest) or "(无)"),
             "[最新返回结果]\n" + raw_out,
             "只输出一个 JSON 对象。",
         ]

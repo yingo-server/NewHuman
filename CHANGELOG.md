@@ -1,5 +1,16 @@
 # Changelog
 
+## v0.16.2 — 2026-12-12
+
+按学术评估修正人格细节。
+
+- 后处理补 `[最新消息]`，润色与 off_topic 判定不再脱离触发语境。
+- 风格从“平均字数”改为最近 3 条真实原句。
+- `replace` 仅在 identity/injection/off_topic 或 systemic 时允许；普通一次性不改写。
+- `strip_stage` 仅删除 ≤6 字的动作括号，保留正常长括号。
+- fast path 后审判 refuse/replace 时标记 `style_negative`，不再进入自身风格样本。
+- 提示词输入说明与真实 payload 对齐（人格状态而非“15 条编辑上下文”）。
+- README 版本从 v0.2.0 校正。
 ## v0.16.1 — 2026-12-12
 
 人格上下文与角色扮演上下文完全共用。

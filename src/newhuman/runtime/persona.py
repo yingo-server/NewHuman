@@ -34,20 +34,11 @@ def _usable(entry: dict) -> bool:
 
 
 def _style(own: list[str]) -> str:
-    lengths = [len(t) for t in own if t]
-    if not lengths:
-        return "还没有稳定样本。"
-    avg = sum(lengths) // len(lengths)
-    sample = " ".join(own[-4:])
-    marks = []
-    if "？" in sample or "?" in sample:
-        marks.append("问句")
-    if "…" in sample or "..." in sample:
-        marks.append("省略号")
-    if "！" in sample or "!" in sample:
-        marks.append("感叹")
-    tail = ("；常用" + "、".join(marks)) if marks else ""
-    return f"平均 {avg} 字{tail}。"
+    samples = [_clean(t) for t in own if t and not _clean(t).startswith(DRILL)]
+    if not samples:
+        return "还没有稳定样本；先观察，不要急着塑造口癖。"
+    picked = samples[-3:]
+    return "最近原句：\n" + "\n".join(f"- {x[:80]}" for x in picked)
 
 
 def _constraints(dialogue: list[dict]) -> list[str]:

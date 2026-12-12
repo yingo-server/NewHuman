@@ -33,11 +33,11 @@ def strip_stage(text: str) -> str:
     """
     out = text or ""
     out = re.sub(r"[（(]([^）)]{1,24})[）)]",
-                 lambda m: "" if _STAGE_ACTION.search(m.group(1)) else m.group(0), out)
+                 lambda m: "" if len(m.group(1)) <= 6 and _STAGE_ACTION.search(m.group(1)) else m.group(0), out)
     out = re.sub(r"【([^】]{1,16})】",
-                 lambda m: "" if _STAGE_ACTION.search(m.group(1)) else m.group(0), out)
+                 lambda m: "" if len(m.group(1)) <= 6 and _STAGE_ACTION.search(m.group(1)) else m.group(0), out)
     out = re.sub(r"(?<!\*)\*([^*\n]{1,24})\*(?!\*)",
-                 lambda m: "" if _STAGE_ACTION.search(m.group(1)) else m.group(0), out)
+                 lambda m: "" if len(m.group(1)) <= 6 and _STAGE_ACTION.search(m.group(1)) else m.group(0), out)
     return out
 
 def normalize(text: str) -> str:
@@ -150,6 +150,14 @@ class PostGate:
             }
             result = retry_result
         result.usage = result.usage if result.usage.get("input_tokens") else data.get("usage", result.usage)
+        # A normal one-off should not be rewritten just because the gate likes
+        # its own phrasing better; that is how a persona gets flattened.
+        if (result.decision == "replace" and result.category == "normal"
+                and result.recurrence == "one_off"):
+            result.decision = "pass"
+            result.final_text = normalize(raw_out)
+            result.segments = split_segments(result.final_text)
+            result.reason = "normal one-off: keep original"
         if result.publishable:
             segments = [normalize(s) for s in result.segments]
             segments = [s for s in segments if s]

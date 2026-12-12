@@ -264,8 +264,17 @@ class Repo:
             if r["dir"] == "out"
             and r["status"] in ("sent", "replaced", "sent_fast")
             and r.get("kind") == "chat"
+            and not r.get("style_negative")
         ]
         return [t for t in texts if t][-limit:]
+
+    def mark_style_negative(self, gid: str, turn_id: str) -> None:
+        """Exclude a sent-fast turn from future style samples."""
+        def mutate(data):
+            for rec in data.get("records", []):
+                if rec.get("dir") == "out" and rec.get("turn_id") == turn_id:
+                    rec["style_negative"] = True
+        update_json(self.message_path(gid), {"schema": 1, "records": []}, mutate)
 
     # ---------- dialogue ----------
     def dialogue_path(self, gid: str) -> Path:

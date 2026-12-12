@@ -143,7 +143,7 @@ class Pipeline:
         )
         recalled = await self._recall(gid, records)
         scene = TurnScene(persona_state=persona_state, recent=recent_ctx,
-                          own=own_ctx, recalled=recalled)
+                          own=own_ctx, recalled=recalled, latest=incoming)
         context_main = self.ctx.main(gid, incoming, scene=scene)
         images: list[str] = []
         if (self.settings.vision_enabled or "auto").lower() != "off":
@@ -374,6 +374,8 @@ class Pipeline:
         try:
             if result.decision == "pass" and not result.needs_memo:
                 return
+            if result.decision in {"refuse", "replace"}:
+                self.repo.mark_style_negative(gid, turn_id)
             action = str(self.settings.fast_path_audit or "warn+memo").strip().lower()
             if "warn" in action:
                 self.repo.add_security_event(gid, {
