@@ -1,5 +1,13 @@
 # Changelog
 
+## v0.17.6 — 2026-12-12
+
+测试补齐：HTTP 端到端与跨进程并发。
+
+- 新增 test_api_e2e.py：用 FastAPI TestClient 驱动真实路由栈（中间件/口令/router/repo），覆盖 health/version、写接口口令守卫、groups/messages、bot CRUD、提示词读写重置、设置补丁与单键重置、口令端点 CLI-only、供应商 CRUD 共 8 项。
+- 新增 test_concurrency.py：两个独立 OS 进程竞争同一会话租约，验证互斥、释放后可重入；5 进程并发写消息验证 JSON 不损坏且全部落盘。
+- E2E fixture 按测试隔离 data_root 与 web state，连续多次运行稳定。
+- 测试总数 60 → 81，全部通过。
 ## v0.17.5 — 2026-12-12
 
 编辑口令改为 CLI 专属，WebUI 只给指引。
