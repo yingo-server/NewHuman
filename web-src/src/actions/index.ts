@@ -7,7 +7,7 @@
 import { t } from "../i18n";
 import { $, clock, esc, kv, num, openDialog, openDrawer, toast } from "../core/dom";
 import { authHeaders, post, rememberPw, req } from "../core/api";
-import { state, appHooks, viewCache } from "../core/state";
+import { state, appHooks, viewCache, syncHash } from "../core/state";
 import { diagnosticsHtml, modelListHtml, refreshModelsHtml } from "../ui/outputs";
 import { botDetailHtml, botFormHtml } from "../views/bots";
 import { providerDetailHtml } from "../views/providers";
@@ -103,15 +103,26 @@ $("view").addEventListener("change", (e) => {
     })();
     return;
   }
+  if (el.id === "msg-search") {
+    state.msgQuery = el.value.trim();
+    state.msgOffset = 0;
+    viewCache.delete("groups");
+    void appHooks.render();
+    return;
+  }
   if (el.id === "bot-select") {
     state.bot = el.value;
     state.group = "";
+    state.msgOffset = 0;
+    syncHash();
     viewCache.delete("groups");
     void appHooks.render();
     return;
   }
   if (el.id === "group-select") {
     state.group = el.value;
+    state.msgOffset = 0;
+    syncHash();
     viewCache.delete("groups");
     void appHooks.render();
   }
@@ -137,6 +148,7 @@ document.addEventListener("click", async (e) => {
   }
   if (target?.dataset.sub) {
     state.subpane = (target.dataset.sub as typeof state.subpane) ?? "transcript";
+    syncHash();
     const host = $("view");
     host.querySelectorAll("[data-pane]").forEach((p) => {
       (p as HTMLElement).hidden = p.getAttribute("data-pane") !== target.dataset.sub;
@@ -171,6 +183,20 @@ document.addEventListener("click", async (e) => {
     if (target?.dataset.act) {
       const act = target.dataset.act;
       if (act === "drawer-close") { (document.getElementById("app-drawer") as HTMLDialogElement | null)?.close(); return; }
+      if (act === "msg-search-clear") {
+        state.msgQuery = "";
+        state.msgOffset = 0;
+        viewCache.delete("groups");
+        await appHooks.render();
+        return;
+      }
+      if (act === "msg-page-prev" || act === "msg-page-next") {
+        const step = state.msgLimit * (act === "msg-page-next" ? 1 : -1);
+        state.msgOffset = Math.max(0, state.msgOffset + step);
+        viewCache.delete("groups");
+        await appHooks.render();
+        return;
+      }
       if (act === "bot-detail") {
         const id = target.dataset.id || "";
         const data = await req<any>("/api/bots");
@@ -187,6 +213,9 @@ document.addEventListener("click", async (e) => {
       }
       if (act === "refresh") { viewCache.delete(state.view); await appHooks.render(true); return; }
       if (act === "jump-latest") {
+        state.msgOffset = 0;
+        viewCache.delete("groups");
+        await appHooks.render(true);
         const thread = document.getElementById("thread");
         if (thread) thread.scrollIntoView({ block: state.order === "desc" ? "start" : "end" });
         return;

@@ -248,6 +248,28 @@ class Repo:
         data = read_json(self.message_path(gid), {"schema": 1, "records": []})
         return data.get("records", [])[-limit:]
 
+    def messages_page(self, gid: str, offset: int = 0, limit: int = 200,
+                      query: str = "") -> dict:
+        """Paginate newest-first with an optional case-insensitive text search.
+
+        ``offset`` counts from the newest record. Returns the selected page and
+        the total number of matching records so the UI can page without loading
+        the entire history into the browser.
+        """
+        data = read_json(self.message_path(gid), {"schema": 1, "records": []})
+        records = data.get("records", [])
+        if query:
+            q = query.casefold()
+            records = [r for r in records if q in str(
+                r.get("raw_text") or r.get("post_text") or r.get("reason") or ""
+            ).casefold()
+                or q in str(r.get("sender_name") or r.get("sender_id") or "").casefold()]
+        total = len(records)
+        newest_first = list(reversed(records))
+        start = max(0, offset)
+        page = newest_first[start:start + max(1, limit)]
+        return {"records": list(reversed(page)), "total": total, "offset": start, "limit": limit}
+
     def recent_context(self, gid: str, limit: int = 12) -> list[str]:
         out: list[str] = []
         for rec in self.messages(gid, 200)[-limit * 2:]:

@@ -38,9 +38,11 @@ def set_note(bot_id: str, group_id: str, note: str = ""):
 
 
 @router.get("/api/groups/{bot_id}/{group_id}/messages")
-def messages(bot_id: str, group_id: str, limit: int = 200):
+def messages(bot_id: str, group_id: str, limit: int = 200,
+             offset: int = 0, query: str = ""):
     repo = get_app(bot_id).repo
-    return {"group": repo.group_meta(group_id), "records": repo.messages(group_id, limit)}
+    page = repo.messages_page(group_id, offset=offset, limit=limit, query=query)
+    return {"group": repo.group_meta(group_id), **page}
 
 
 @router.get("/api/groups/{bot_id}/{group_id}/turn/{turn_id}")

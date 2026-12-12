@@ -55,10 +55,10 @@ function bubble(m: any): string {
   </div>`;
 }
 
-export function threadHtml(records: any[]): string {
+export function threadHtml(records: any[], emptyMsg?: string): string {
   const recs = [...(records ?? [])];
   if (state.order === "desc") recs.reverse();
-  return recs.map(bubble).join("") || `<div class="notice">${t("chats.no_messages")}</div>`;
+  return recs.map(bubble).join("") || `<div class="notice">${esc(emptyMsg || t("chats.no_messages"))}</div>`;
 }
 export async function renderChats(): Promise<string> {
   const [allGroups, botList] = await Promise.all([
@@ -75,14 +75,31 @@ export async function renderChats(): Promise<string> {
   }
   if (!state.group) return card(t("chats.title"), `${picker(bs, gs)}`);
   const B = encodeURIComponent(state.bot), G = encodeURIComponent(state.group);
+  const q = new URLSearchParams({
+    limit: String(state.msgLimit), offset: String(state.msgOffset),
+  });
+  if (state.msgQuery) q.set("query", state.msgQuery);
   const [msgs, dlg, sc, an] = await Promise.all([
-    req<any>(`/api/groups/${B}/${G}/messages?limit=200`).catch(() => ({ records: [] })),
+    req<any>(`/api/groups/${B}/${G}/messages?${q}`).catch(() => ({ records: [], total: 0 })),
     req<any>(`/api/dialogue/${B}/${G}?limit=100`).catch(() => ({ entries: [] })),
     req<any>(`/api/security/${B}/${G}`).catch(() => ({ filtered: [], events: [] })),
     req<any>(`/api/analytics/${B}/${G}`).catch(() => ({})),
   ]);
 
-  const transcript = threadHtml(msgs.records ?? []);
+  const total = Number(msgs.total ?? msgs.records?.length ?? 0);
+  const from = total ? state.msgOffset + 1 : 0;
+  const to = Math.min(state.msgOffset + (msgs.records?.length ?? 0), total);
+  const hasPrev = state.msgOffset > 0;
+  const hasNext = state.msgOffset + (msgs.records?.length ?? 0) < total;
+
+  const transcript = threadHtml(msgs.records ?? [], state.msgQuery ? t("chats.no_results") : undefined);
+  const searchBar = `<div class="toolbar" style="margin:0 0 10px;flex-wrap:wrap">
+    <input id="msg-search" type="search" value="${esc(state.msgQuery)}" placeholder="${esc(t("chats.search_ph"))}" style="flex:1 1 220px;min-width:160px">
+    ${state.msgQuery ? `<button class="small" data-act="msg-search-clear">${t("chats.clear_search")}</button>` : ""}
+    <span class="muted mono" style="font-size:12px">${t("chats.page_info", { from: String(from), to: String(to), total: String(total) })}</span>
+    <button class="small" data-act="msg-page-prev"${hasPrev ? "" : " disabled"}>${t("chats.page_prev")}</button>
+    <button class="small" data-act="msg-page-next"${hasNext ? "" : " disabled"}>${t("chats.page_next")}</button>
+  </div>`;
 
   const persona = (dlg.entries ?? []).map((e: any) =>
     `<div class="msg ${e.role === "operator" ? "in" : "out"}">
@@ -124,6 +141,7 @@ export async function renderChats(): Promise<string> {
       <button data-sub="stats" class="${state.subpane === "stats" ? "on" : ""}">${t("chats.tab_stats")}</button>
     </div>
     <div data-pane="transcript"${state.subpane === "transcript" ? "" : " hidden"}>
+      ${searchBar}
       <div class="toolbar">
         <button class="small" data-act="jump-latest">${t("chats.jump_latest")}</button>
         <button class="small" data-act="toggle-order">${state.order === "asc" ? t("chats.newest_first") : t("chats.oldest_first")}</button>

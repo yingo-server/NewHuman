@@ -8,7 +8,7 @@
 import { applyI18n, langPref, setLangPref, t } from "./i18n";
 import { $, card, nearBottom, num, scrollBottom, sec, setLoading, toast } from "./core/dom";
 import { cached, editPw, req } from "./core/api";
-import { state, VIEWS, cache, viewCache, appHooks, type ViewName } from "./core/state";
+import { state, VIEWS, cache, viewCache, appHooks, syncHash, type ViewName } from "./core/state";
 import { renderOverview } from "./views/overview";
 import { renderChats } from "./views/chats";
 import { renderBots } from "./views/bots";
@@ -27,6 +27,26 @@ const NAV_LABEL: Record<ViewName, "nav.overview" | "nav.chats" | "nav.bots" | "n
   rules: "nav.settings", docs: "nav.guide",
 };
 
+const VALID_VIEWS: ViewName[] = ["run", "groups", "bots", "providers", "rules", "docs"];
+
+/** Parse #/view or #/groups/<bot>/<group>/<subpane> into app state. */
+function applyHash(): ViewName | null {
+  const m = /^#\/([a-z]+)(?:\/([^/]+)\/([^/]+)(?:\/([a-z]+))?)?/.exec(location.hash);
+  if (!m || !VALID_VIEWS.includes(m[1] as ViewName)) return null;
+  state.view = m[1] as ViewName;
+  if (m[1] === "groups" && m[2] && m[3]) {
+    try {
+      state.bot = decodeURIComponent(m[2]);
+      state.group = decodeURIComponent(m[3]);
+      state.msgOffset = 0;
+    } catch { /* keep current selection */ }
+    if (m[4] && ["transcript", "persona", "security", "stats"].includes(m[4])) {
+      state.subpane = m[4] as typeof state.subpane;
+    }
+  }
+  return state.view;
+}
+
 function nav(): void {
   $("nav").innerHTML = VIEWS.map((id) =>
     `<button data-nav="${id}" class="${id === state.view ? "on" : ""}">${t(NAV_LABEL[id])}</button>`).join("");
@@ -36,7 +56,7 @@ $("nav").addEventListener("click", async (e) => {
   const el = (e.target as HTMLElement).closest<HTMLElement>("[data-nav]");
   if (!el) return;
   state.view = el.dataset.nav as ViewName;
-  try { history.replaceState(null, "", "#/" + state.view); } catch { /* ignore */ }
+  syncHash();
   await render();
   if (state.view === "groups" && state.subpane === "transcript") {
     scrollBottom();
@@ -127,6 +147,7 @@ async function render(force = false): Promise<void> {
     host.classList.add("view-in");
     animateCounters(host);
     state.lastView = state.view;
+    if (target === "groups") syncHash();
     if (keepBottom) { scrollBottom(); requestAnimationFrame(scrollBottom); }
     else if (keepY > 0) se.scrollTop = Math.min(keepY, se.scrollHeight);
   } catch (err) {
@@ -229,10 +250,8 @@ function prefetch(): void {
 // ---------- 启动 ----------
 
 window.addEventListener("hashchange", () => {
-  const m = /^#\/([a-z]+)/.exec(location.hash);
-  const valid: ViewName[] = ["run", "groups", "bots", "providers", "rules", "docs"];
-  if (m && valid.includes(m[1] as ViewName) && m[1] !== state.view) {
-    state.view = m[1] as ViewName;
+  if (applyHash()) {
+    viewCache.delete("groups"); // selection may have changed via deep link
     void render();
   }
 });
@@ -262,9 +281,7 @@ document.addEventListener("pointerdown", (e) => {
 }, true);
 // 深链接：刷新 / 收藏 / 分享后停留在同一页
 (function restoreViewFromHash() {
-  const m = /^#\/([a-z]+)/.exec(location.hash);
-  const valid = ["run", "groups", "bots", "providers", "rules", "docs"];
-  if (m && valid.includes(m[1] ?? "")) state.view = m[1] as ViewName;
+  applyHash();
 })();
 void render();
 window.addEventListener("load", () => setTimeout(prefetch, 800));

@@ -8,9 +8,11 @@ import { threadHtml } from "../views/chats";
 
 export async function refreshThreadLive(force = false): Promise<void> {
   if (state.view !== "groups" || state.subpane !== "transcript" || !state.bot || !state.group || (state.sending && !force) || document.hidden || state.liveBusy) return;
+  if (state.msgQuery || state.msgOffset > 0) return; // historical page / search: don't overwrite with the latest
   state.liveBusy = true;
   try {
-    const msgs = await req<any>(`/api/groups/${encodeURIComponent(state.bot)}/${encodeURIComponent(state.group)}/messages?limit=200`);
+    const q = new URLSearchParams({ limit: String(state.msgLimit), offset: "0" });
+    const msgs = await req<any>(`/api/groups/${encodeURIComponent(state.bot)}/${encodeURIComponent(state.group)}/messages?${q}`);
     const box = document.getElementById("thread");
     if (!box) return;
     if (box.querySelector("details[open], .msg-text.expanded")) return;
