@@ -200,3 +200,9 @@
 .tree-node.active { border-left-color: var(--primary); background: rgba(57,255,136,.06); }
 .tree-node span { flex: 1; }
 .tree-node small { color: var(--dim); }
+
+.subtabs { display: flex; gap: 4px; overflow-x: auto; margin: 0 0 12px; border-bottom: 1px solid var(--line); }
+.subtabs button { flex: 0 0 auto; width: auto; border: 0; border-bottom: 2px solid transparent; padding: 8px 12px; background: transparent; color: var(--muted); }
+.subtabs button.on { color: var(--primary); border-bottom-color: var(--primary); text-shadow: var(--glow); }
+.settings-panel[hidden] { display: none; }
+.settings-panel > .card { margin-bottom: 10px; }

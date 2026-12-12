@@ -153,7 +153,10 @@ def config_set(pair: str = typer.Argument(..., help="key=value"), force: bool = 
     if isinstance(current, bool):
         value = raw.lower() in {"1", "true", "yes", "on"}
     elif isinstance(current, (int, float)):
-        value = type(current)(raw)
+        try:
+            value = type(current)(raw)
+        except ValueError:
+            _fail(f"invalid value for {key}: {raw}", 2)
     else:
         value = raw
     written = s.write_overrides({key: value})
@@ -176,6 +179,8 @@ def profile_cmd(action: str = typer.Argument("list"), pid: str = typer.Argument(
         typer.echo(json.dumps(result, ensure_ascii=False))
         return
     if action == "save" and pid:
+        if not values.strip():
+            _fail("refusing to save an empty profile; pass --set key=value", 2)
         payload: dict = {}
         for pair in [x for x in values.split(",") if x]:
             if "=" not in pair:

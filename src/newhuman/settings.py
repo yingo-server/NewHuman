@@ -322,5 +322,7 @@ class Settings(BaseModel):
             debounce_seconds=float(envc("NEWHUMAN_DEBOUNCE", "3")),
             web_port=int(envc("NEWHUMAN_WEB_PORT", "3005")),
         )
+        if not os.getenv("NEWHUMAN_PROMPT_DIR"):
+            instance.prompt_dir = str(Path(instance.data_root) / "prompts")
         instance.apply_overrides()
         return instance

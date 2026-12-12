@@ -30,7 +30,7 @@ MENU = [
     ("7", "security", "blocklist: list / block / unblock"),
     ("8", "prompt", "view or edit a prompt"),
     ("9", "params", "runtime parameters"),
-    ("10", "talk", "append one line to persona"),
+    ("10", "talk", "edit persona in natural language"),
     ("11", "logs", "recent system log"),
     ("12", "providers", "list providers and models"),
     ("13", "memory", "probe / rebuild vector memory"),
@@ -139,15 +139,19 @@ def cmd_bots(app: App) -> None:
             flags.append("disabled")
         print(f"  {b['id']:<14} {b.get('protocol', ''):<14} "
               f"{b.get('app_id', ''):<14} {' '.join(flags)}")
-    if _ask("test which bot (blank = skip)") and bots:
-        choice = bots[0]["id"]
+    choice = _ask("test which bot id (blank = skip)")
+    if choice:
+        bot = next((b for b in bots if b["id"] == choice), None)
+        if not bot:
+            print("  unknown bot")
+            return
         import httpx
 
         try:
             r = httpx.post(
                 "https://bots.qq.com/app/getAppAccessToken",
-                json={"appId": bots[0].get("app_id", ""),
-                      "clientSecret": _secret_for(app, bots[0])},
+                json={"appId": bot.get("app_id", ""),
+                      "clientSecret": _secret_for(app, bot)},
                 timeout=10,
             )
             data = r.json()
@@ -194,24 +198,35 @@ def cmd_drill(app: App) -> None:
 
 
 def cmd_memos(app: App) -> None:
-    memos = app.repo.all_pending_memos()
+    from newhuman.store.repo import all_pending_memos
+
+    memos = all_pending_memos(app.settings.data_root)
     if not memos:
         print("  no pending approvals")
         return
     for m in memos:
-        print(f"  {m['group_id']:<36} {m['id']}  {m.get('problem', '')[:60]}")
+        print(f"  {m.get('bot_id', 'default'):<10} {m['group_id']:<36} {m['id']}  {m.get('reason', '')[:60]}")
     action = _ask("approve / reject / skip", "skip")
     if action not in {"approve", "reject"}:
         return
     memo_id = _ask("memo id")
-    gid = _ask("group id")
+    target = next((m for m in memos if m["id"] == memo_id), None)
+    if not target:
+        print("  no such pending memo")
+        return
+    target_app = app if target.get("bot_id", app.bot_id) == app.bot_id else App(app.settings, bot_id=target.get("bot_id", "default"))
+    gid = target["group_id"]
     if action == "approve":
         text = _ask("text to write into persona", "（未填写）")
-        app.approve_memo(gid, memo_id, text)
-        print("  approved")
+        if target_app.approve_memo(gid, memo_id, text):
+            print("  approved")
+        else:
+            print("  approve failed: memo is gone or already resolved")
     else:
-        app.reject_memo(gid, memo_id)
-        print("  rejected")
+        if target_app.reject_memo(gid, memo_id):
+            print("  rejected")
+        else:
+            print("  reject failed: memo is gone or already resolved")
 
 
 def cmd_security(app: App) -> None:
@@ -240,8 +255,8 @@ def cmd_security(app: App) -> None:
         import time as _t
 
         seconds = {"1h": 3600, "6h": 21600, "24h": 86400}.get(level, 0)
-        until = _t.time() + seconds if seconds else 0
-        app.repo.set_filtered(gid, sender, until or None, "manual")
+        until = _t.time() + seconds if seconds else 10 ** 13
+        app.repo.set_filtered(gid, sender, until, "manual")
         print("  blocked")
     elif action == "unblock":
         sender = _ask("sender id")
@@ -264,6 +279,8 @@ def cmd_prompt(app: App) -> None:
     print("--- end ---")
     action = _ask("edit / reset / skip", "skip")
     if action == "edit":
+        if not _guard(app):
+            return
         print("  paste new text, end with a single line containing .")
         lines = []
         while True:
@@ -274,9 +291,11 @@ def cmd_prompt(app: App) -> None:
             if line.strip() == ".":
                 break
             lines.append(line)
-        if not _guard(app):
+        text = "\n".join(lines).strip()
+        if not text:
+            print("  empty prompt ignored")
             return
-        store.set(f"{name}.txt", "\n".join(lines))
+        store.set(f"{name}.txt", text)
         print("  saved; next generation uses it")
     elif action == "reset":
         if not _guard(app):
@@ -306,9 +325,15 @@ def cmd_params(app: App) -> None:
             continue
         try:
             current = getattr(s, key)
-            values[key] = type(current)(raw) if not isinstance(current, bool) else raw in {"1", "true", "yes"}
+            if isinstance(current, bool):
+                values[key] = raw.strip().lower() in {"1", "true", "yes", "on"}
+            elif isinstance(current, (int, float)):
+                values[key] = type(current)(raw)
+            else:
+                values[key] = raw
         except Exception:
-            values[key] = raw
+            print(f"  skipped {key}: invalid value {raw!r}")
+            continue
     written = s.write_overrides(values)
     print(f"  written: {written}")
 
@@ -343,35 +368,17 @@ def cmd_logs(app: App) -> None:
 def cmd_restart() -> None:
     for unit in ("newhuman-web", "newhuman-qq"):
         try:
-            subprocess.run(["systemctl", "restart", unit], check=False, timeout=30)
+            subprocess.run(["systemctl", "restart", unit], check=True, timeout=30)
             print(f"  restarted {unit}")
         except Exception as e:  # noqa: BLE001
             print(f"  {unit}: {e}")
 
 
-HANDLERS = {
-    "1": cmd_status,
-    "2": cmd_groups,
-    "3": cmd_bots,
-    "4": cmd_health,
-    "5": cmd_drill,
-    "6": cmd_memos,
-    "7": cmd_security,
-    "8": cmd_prompt,
-    "9": cmd_params,
-    "10": cmd_talk,
-    "11": cmd_logs,
-    "12": cmd_providers,
-    "13": cmd_memory,
-    "14": cmd_ops,
-    "15": cmd_reset,
-}
-
 
 
 def cmd_providers(app: App) -> None:
     from newhuman.providers import load_providers
-    ps = load_providers(app.settings.data_root, app.settings)
+    ps = load_providers(app.settings.data_root)
     print("  configured providers:")
     for p in ps:
         print(f"    {p.get('id',''):<12} {p.get('name',''):<16} {p.get('base_url','')}")
@@ -405,6 +412,7 @@ def cmd_memory(app: App) -> None:
 
 
 def cmd_ops(app: App) -> None:
+    from newhuman.store.repo import load_bots
     from newhuman.version import VERSION_DISPLAY, COPYRIGHT
     print(f"  {VERSION_DISPLAY}")
     print(f"  {COPYRIGHT}")
@@ -427,6 +435,25 @@ def cmd_reset(app: App) -> None:
         print(f"  cleared: {app.settings.clear_overrides(None)}")
     else:
         print("  nothing changed")
+
+
+HANDLERS = {
+    "1": cmd_status,
+    "2": cmd_groups,
+    "3": cmd_bots,
+    "4": cmd_health,
+    "5": cmd_drill,
+    "6": cmd_memos,
+    "7": cmd_security,
+    "8": cmd_prompt,
+    "9": cmd_params,
+    "10": cmd_talk,
+    "11": cmd_logs,
+    "12": cmd_providers,
+    "13": cmd_memory,
+    "14": cmd_ops,
+    "15": cmd_reset,
+}
 
 
 def main() -> None:

@@ -19,6 +19,7 @@ export interface AppState {
   liveBusy: boolean;
   lastView: ViewName | null;
   editingBot: any;
+  settingsTab: string;
   editingProvider: any;
   profiles: any[];
   activeProfile: string;
@@ -37,6 +38,10 @@ export const state: AppState = {
   liveBusy: false,
   lastView: null,
   editingBot: null,
+  settingsTab: (() => {
+    try { return localStorage.getItem("newhuman.settingsTab") || "profiles"; }
+    catch { return "profiles"; }
+  })(),
   editingProvider: null,
   profiles: [],
   activeProfile: "default",

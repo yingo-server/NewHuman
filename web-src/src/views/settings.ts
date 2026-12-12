@@ -61,6 +61,15 @@ export async function renderSettings(): Promise<string> {
     default: t("settings.source_default"),
   };
 
+  const tabDefs = [
+    ["profiles", t("settings.tab_profiles")],
+    ["prompts", t("settings.tab_prompts")],
+    ["models", t("settings.tab_models")],
+    ["memory", t("settings.tab_memory")],
+    ["ops", t("settings.tab_ops")],
+  ];
+  if (!tabDefs.some(([id]) => id === state.settingsTab)) state.settingsTab = "profiles";
+
   const fieldRow = (x: any): string => {
     const badge = `<span class="src src-${x.source}">${SOURCE[x.source] ?? x.source}</span>`;
     const restart = x.restart ? `<span class="src src-restart">${t("settings.restart_badge")}</span>` : "";
@@ -109,32 +118,51 @@ export async function renderSettings(): Promise<string> {
     </div>
     <div class="toolbar"><button id="profile-new">${t("settings.profile_new")}</button><button id="profile-save">${t("settings.profile_save")}</button></div>`);
 
-  return profileCard + card(t("settings.prompts"), `
+  const promptsCard = card(t("settings.prompts"), `
       <label class="field"><span>${t("settings.choose_prompt")}</span><select id="prompt-name">
         <option value="main">${t("settings.prompt_main")}</option><option value="post">${t("settings.prompt_post")}</option><option value="edit">${t("settings.prompt_edit")}</option>
       </select></label>
       <p class="muted">${t("settings.prompt_help")}</p>
       <label class="field"><span>${t("settings.prompt_content")}</span>
-      <textarea id="prompt-text" rows="10">${esc(initialPrompt.text ?? "")}</textarea></label>
-      <div class="toolbar"><button id="prompt-load">${t("settings.load_prompt")}</button><button id="prompt-save" class="primary">${t("settings.save_prompt")}</button><button id="prompt-reset" class="danger">${t("settings.reset_prompt")}</button></div>`)
-    + groupCard(t("settings.models_api"), "models",
+      <textarea id="prompt-text" rows="14">${esc(initialPrompt.text ?? "")}</textarea></label>
+      <div class="toolbar"><button id="prompt-load">${t("settings.load_prompt")}</button><button id="prompt-save" class="primary">${t("settings.save_prompt")}</button><button id="prompt-reset" class="danger">${t("settings.reset_prompt")}</button></div>`);
+
+  const modelsPanel = groupCard(t("settings.models_api"), "models",
         `<div class="toolbar"><button id="settings-save" class="primary">${t("settings.save_params")}</button><button data-act="probe-model">${t("settings.test_model")}</button></div><div id="settings-probe" class="output" hidden></div>`)
-    + groupCard(t("settings.memory"), "memory", `
-        <p class="muted">${t("settings.memory_help")}</p>
-        <div class="toolbar"><button data-act="memprobe">${t("settings.test_embedding")}</button><button data-act="memrebuild">${t("settings.rebuild_index")}</button></div>`)
     + groupCard(t("settings.modes"), "modes",
         `<p class="muted">${t("settings.modes_help")}</p>
         <div class="toolbar"><button id="settings-save-3">${t("settings.save_params")}</button></div>`)
     + groupCard(t("settings.chat_behavior"), "chat",
-        `<div class="toolbar"><button id="settings-save-2">${t("settings.save_params")}</button></div>`)
-    + passwordCard
+        `<div class="toolbar"><button id="settings-save-2">${t("settings.save_params")}</button></div>`);
+
+  const memoryPanel = groupCard(t("settings.memory"), "memory", `
+        <p class="muted">${t("settings.memory_help")}</p>
+        <div class="toolbar"><button data-act="memprobe">${t("settings.test_embedding")}</button><button data-act="memrebuild">${t("settings.rebuild_index")}</button></div>`);
+
+  const opsPanel = passwordCard
     + card(t("settings.ops"), `<div id="ops-body" class="kv">${opsHtml(ops, health, crashes)}</div>
         <div class="toolbar"><button data-act="ops-load">${t("common.refresh")}</button><button data-act="logs-peek">${t("settings.logs")}</button>
           <button data-act="diagnostics">${t("settings.diagnostics")}</button><button data-act="audit">${t("settings.audit")}</button>
           <button data-act="config-export">${t("settings.export")}</button></div>
+        <label class="field"><span>${t("settings.import")}</span><input id="config-file" type="file" accept="application/json"><small>${t("settings.import_help")}</small></label>
+        <div class="toolbar"><button data-act="config-import">${t("settings.import")}</button></div>
         <div class="toolbar"><button data-act="restart-web" class="danger">${t("settings.restart_web")}</button>
           <button data-act="restart-qq" class="danger">${t("settings.restart_qq")}</button></div>
         <pre id="ops-log" hidden></pre><div id="ops-extra" class="output" hidden></div>`)
     + card(t("settings.pending_memos"), memoRows)
-    + card(t("settings.danger"), `<div class="toolbar"><button class="danger" data-act="settings-reset-all">${t("settings.clear_overrides")}</button></div>`) + datalist;
+    + card(t("settings.danger"), `<div class="toolbar"><button class="danger" data-act="settings-reset-all">${t("settings.clear_overrides")}</button></div>`);
+
+  const panels: Record<string, string> = {
+    profiles: profileCard,
+    prompts: promptsCard,
+    models: modelsPanel,
+    memory: memoryPanel,
+    ops: opsPanel,
+  };
+  const tabBar = `<div class="subtabs">${tabDefs.map(([id, label]) =>
+    `<button data-stab="${id}" class="${state.settingsTab === id ? "on" : ""}">${esc(label)}</button>`).join("")}</div>`;
+  const panelHtml = tabDefs.map(([id]) =>
+    `<section class="settings-panel" data-spanel="${id}"${state.settingsTab === id ? "" : " hidden"}>${panels[id ?? "profiles"]}</section>`).join("");
+  return card(t("settings.title"), `${tabBar}${panelHtml}`) + datalist;
+
 }

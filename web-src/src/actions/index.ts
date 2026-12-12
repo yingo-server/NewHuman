@@ -113,9 +113,22 @@ $("view").addEventListener("change", (e) => {
 
 $("view").addEventListener("click", async (e) => {
   const el = e.target as HTMLElement;
-  const target = el.closest<HTMLElement>("[data-act],[data-sub],[data-mode]");
+  const target = el.closest<HTMLElement>("[data-act],[data-sub],[data-stab],[data-mode]");
 
   // 子标签切换
+  if (target?.dataset.stab) {
+    const id = target.dataset.stab || "profiles";
+    state.settingsTab = id;
+    try { localStorage.setItem("newhuman.settingsTab", id); } catch { /* ignore */ }
+    const root = target.closest(".card") || document;
+    root.querySelectorAll<HTMLElement>("[data-spanel]").forEach((p) => {
+      p.hidden = p.dataset.spanel !== id;
+    });
+    root.querySelectorAll<HTMLElement>("[data-stab]").forEach((b) => {
+      b.classList.toggle("on", b.dataset.stab === id);
+    });
+    return;
+  }
   if (target?.dataset.sub) {
     state.subpane = (target.dataset.sub as typeof state.subpane) ?? "transcript";
     const host = $("view");
@@ -322,6 +335,18 @@ $("view").addEventListener("click", async (e) => {
           [t("providers.qq_group_at"), d.group_at_messages ? t("common.yes") : t("common.no")],
           [t("providers.qq_all_group"), d.all_group_messages ? t("common.yes") : t("common.no")],
         ]) + `<div class="notice" style="margin-top:8px">${esc(d.note)}</div>`;
+        return;
+      }
+      if (act === "config-import") {
+        const input = document.getElementById("config-file") as HTMLInputElement | null;
+        const file = input?.files?.[0];
+        if (!file) { toast(t("settings.import_empty"), true); return; }
+        let data: any;
+        try { data = JSON.parse(await file.text()); }
+        catch { toast(t("settings.import_bad"), true); return; }
+        if (!window.confirm(t("settings.import_confirm"))) return;
+        const r = await post<any>("/api/config/import", data);
+        toast(t("settings.import_done", { n: Object.values(r.applied ?? {}).reduce((a: number, b: any) => a + Number(b || 0), 0) }));
         return;
       }
       if (act === "unblock") {
@@ -565,9 +590,11 @@ $("view").addEventListener("click", async (e) => {
       viewCache.delete(state.view); await appHooks.render(true); return;
     }
     if (id === "profile-save") {
-      // A profile must be a complete snapshot; partial patches would silently
-      // inherit values from the previously active profile.
+      // Profiles are complete snapshots. Fill from the server first, then
+      // overlay the active settings tab, so switching tabs cannot drop fields.
+      const snapshot = await req<any>("/api/settings");
       const payload: Record<string, unknown> = {};
+      for (const f of snapshot.fields ?? []) payload[f.key] = f.value;
       document.querySelectorAll<HTMLInputElement | HTMLSelectElement>("[data-key]").forEach((el) => {
         payload[el.dataset.key as string] = el instanceof HTMLInputElement && el.type === "checkbox"
           ? el.checked : el.value.trim();
@@ -593,7 +620,8 @@ $("view").addEventListener("click", async (e) => {
       });
       saveBtns.forEach((b) => { b.disabled = true; b.textContent = t("settings.saving"); });
       const payload: Record<string, unknown> = {};
-      document.querySelectorAll<HTMLInputElement | HTMLSelectElement>("[data-key]").forEach((el) => {
+      const panel = document.querySelector<HTMLElement>(".settings-panel:not([hidden])");
+      (panel ?? document).querySelectorAll<HTMLInputElement | HTMLSelectElement>("[data-key]").forEach((el) => {
         const raw = el instanceof HTMLInputElement && el.type === "checkbox"
           ? String(el.checked) : el.value.trim();
         const orig = (el.dataset.orig ?? "").trim();

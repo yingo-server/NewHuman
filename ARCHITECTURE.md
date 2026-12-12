@@ -1,6 +1,6 @@
 # NewHuman 架构
 
-> 适用于 v0.2.x。字段规范见 `SCHEMA.md`；理论背景见 `start.md`。
+> 适用于 v0.17.0。字段规范见 `SCHEMA.md`；理论背景见 `start.md`。
 
 ## 1. 定位
 

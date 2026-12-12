@@ -97,7 +97,7 @@ async function render(force = false): Promise<void> {
   nav();
   const host = $("view");
   const se = document.scrollingElement || document.documentElement;
-  const keepY = se.scrollTop;
+  const keepY = state.lastView === state.view ? se.scrollTop : 0;
   const enterGroups = state.view === "groups" && state.lastView !== state.view && state.subpane === "transcript";
   const keepBottom = state.view === "groups" && state.subpane === "transcript" && (nearBottom() || enterGroups);
   if (!isDemo() && !editPw()) {
