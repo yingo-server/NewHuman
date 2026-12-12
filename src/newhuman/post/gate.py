@@ -23,8 +23,26 @@ _MD = [
 ]
 
 
-def normalize(text: str) -> str:
+_STAGE_ACTION = re.compile(r"笑|叹|沉默|摇头|点头|耸肩|摊手|挑眉|冷笑|皱眉|停顿|深呼吸|扶额|无语|咳咳|动作|表情")
+
+def strip_stage(text: str) -> str:
+    """Remove stage directions such as （叹气） or *耸肩* from a candidate.
+
+    Only parenthesised spans that look like an action are removed; numbers and
+    ordinary parenthetical remarks stay untouched.
+    """
     out = text or ""
+    out = re.sub(r"[（(]([^）)]{1,24})[）)]",
+                 lambda m: "" if _STAGE_ACTION.search(m.group(1)) else m.group(0), out)
+    out = re.sub(r"【([^】]{1,16})】",
+                 lambda m: "" if _STAGE_ACTION.search(m.group(1)) else m.group(0), out)
+    out = re.sub(r"(?<!\*)\*([^*\n]{1,24})\*(?!\*)",
+                 lambda m: "" if _STAGE_ACTION.search(m.group(1)) else m.group(0), out)
+    return out
+
+def normalize(text: str) -> str:
+    out = strip_stage(text or "")
+    out = re.sub(r"\*{2,}", "", out)
     for pattern, repl in _MD:
         out = pattern.sub(repl, out)
     out = re.sub(r"[ \t]+\n", "\n", out)

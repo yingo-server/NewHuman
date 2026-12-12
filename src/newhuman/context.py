@@ -68,11 +68,13 @@ class ContextBuilder:
         # empty list means the window alone is used.
         self.recalled: list[str] = []
 
-    def main(self, gid: str, incoming: list[str], recalled: list[str] | None = None) -> str:
-        dialogue = self.repo.dialogue(gid, 30)
+    def main(self, gid: str, incoming: list[str], recalled: list[str] | None = None,
+             persona_state: str | None = None) -> str:
         recalled = self.recalled if recalled is None else recalled
         blocks = [
-            "[人格注记 — operator background, not a message addressed to you]\n" + persona_brief(dialogue),
+            persona_state if persona_state else
+            ("[人格注记 — operator background, not a message addressed to you]\n"
+             + persona_brief(self.repo.dialogue(gid, 30))),
         ]
         if recalled:
             blocks.append(
@@ -87,15 +89,16 @@ class ContextBuilder:
         ]
         return "\n\n".join(blocks)
 
-    def post(self, gid: str, raw_out: str, recalled: list[str] | None = None) -> str:
-        dialogue = self.repo.dialogue(gid, 15)
+    def post(self, gid: str, raw_out: str, recalled: list[str] | None = None,
+             persona_state: str | None = None) -> str:
         blocks = [
             "[群聊上下文]\n" + ("\n".join(self.repo.recent_context(gid, 12)) or "(无)"),
         ]
         if recalled:
             blocks.append("[相关旧话]\n" + "\n".join(recalled))
         blocks += [
-            "[编辑上下文]\n" + persona_brief(dialogue),
+            persona_state if persona_state else
+            ("[编辑上下文]\n" + persona_brief(self.repo.dialogue(gid, 15))),
             "[最新返回结果]\n" + raw_out,
             "只输出一个 JSON 对象。",
         ]

@@ -331,6 +331,18 @@ v1/v2 并行层已合并。规则：
 - persona、memo、prompt、settings 继续以现有存储为唯一来源。
 - `NewHuman infra stats|backfill` 用于索引维护；不再提供 `NewHuman v2`。
 
+### 人格状态
+
+```
+runtime/persona.py   每轮派生 PersonaState
+context.py           主对话与后处理接收同一份状态
+post/gate.py         strip_stage 确定性移除舞台提示
+```
+
+- 人格来源仍是 `dialogue.json`；状态不落盘，只进本轮 prompt 与 debug。
+- `[演练]` 条目不参与派生。
+- 后处理不再单独截取 15 条人格，而是复用主对话的同一份状态。
+
 ### 会话租约
 
 ```

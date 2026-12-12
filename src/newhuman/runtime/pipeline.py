@@ -13,6 +13,7 @@ from newhuman.post.gate import PostGate, PostResult, normalize, split_segments
 from newhuman.runtime.command import LOCKED_REPLY
 from newhuman.runtime.media import collect_images
 from newhuman.runtime.modes import detect, fast_modes
+from newhuman.runtime.persona import derive as derive_persona_state
 from newhuman.settings import Settings
 from newhuman.store.prompt_store import PromptStore
 from newhuman.store.repo import Repo, new_id, now_ts
@@ -133,14 +134,20 @@ class Pipeline:
         sender = records[-1]["sender_id"] if len(senders) == 1 and records else ""
         steps: list[dict] = [{"kind": "in", "texts": [r["raw_text"] for r in records]}]
         usage_total = {"input_tokens": 0, "output_tokens": 0}
+        turn_text = (records[-1].get("raw_text") or "") if records else ""
+        mode = detect(turn_text) if (self.settings.mode_detection or "auto").lower() == "auto" else "normal"
+        persona_state = derive_persona_state(
+            self.repo.dialogue(gid, 40), self.repo.recent_context(gid, 12),
+            mode, sender, self.repo.own_published(gid, 8),
+        )
 
         recalled = await self._recall(gid, records)
-        context_main = self.ctx.main(gid, incoming, recalled)
+        context_main = self.ctx.main(gid, incoming, recalled, persona_state=persona_state)
         images: list[str] = []
         if (self.settings.vision_enabled or "auto").lower() != "off":
             images = await collect_images(records, root=self.repo.root)
         steps.append({"kind": "context", "main_chars": len(context_main),
-                      "recalled": recalled,
+                      "recalled": recalled, "persona_chars": len(persona_state),
                       "images": len(images)})
 
         if emit:
@@ -150,8 +157,6 @@ class Pipeline:
             if emit:
                 await emit({"type": "delta", "stage": "main", "text": text})
 
-        turn_text = (records[-1].get("raw_text") or "") if records else ""
-        mode = detect(turn_text) if (self.settings.mode_detection or "auto").lower() == "auto" else "normal"
         is_fast = mode in fast_modes(self.settings)
         if mode == "flame":
             model = self.settings.flame_model or self.settings.main_model
@@ -216,7 +221,7 @@ class Pipeline:
             return {"turn_id": turn_id, "decision": "refuse", "reason": "silence"}
 
         steps.append({"kind": "extract", "candidate": candidate})
-        post_context = self.ctx.post(gid, candidate, recalled)
+        post_context = self.ctx.post(gid, candidate, recalled, persona_state=persona_state)
 
         if is_fast:
             # Latency principle: publish first, audit after. The audit cannot
