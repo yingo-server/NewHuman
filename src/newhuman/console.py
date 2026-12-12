@@ -11,10 +11,12 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
 import subprocess
+from pathlib import Path
 
 from newhuman.app import App
-from newhuman.settings import Settings, WRITABLE
+from newhuman.settings import Settings, WRITABLE, resolve_env_file
 from newhuman.store.prompt_store import PromptStore
 from newhuman.version import VERSION_DISPLAY
 
@@ -37,6 +39,7 @@ MENU = [
     ("14", "ops", "version / health / settings"),
     ("15", "reset", "clear one/all overrides"),
     ("16", "restart", "restart both units"),
+    ("17", "password", "change edit password (=>> .env)"),
     ("0", "quit", ""),
 ]
 
@@ -174,6 +177,65 @@ def _secret_for(app: App, bot: dict) -> str:
     from newhuman.store.repo import read_bot_secret
 
     return read_bot_secret(app.settings.data_root, bot)
+
+
+def write_edit_password(path: Path, new: str) -> bool:
+    """Set NEWHUMAN_EDIT_PASSWORD in a .env file atomically, mode 600.
+
+    Returns False when the file cannot be read or written.
+    """
+    key = "NEWHUMAN_EDIT_PASSWORD"
+    value = new.strip()
+    if any(c in value for c in " #'\""):
+        value = '"' + value.replace('"', '\\"') + '"'
+    try:
+        lines = path.read_text(encoding="utf-8").splitlines() if path.is_file() else []
+    except OSError:
+        return False
+    replaced = False
+    out: list[str] = []
+    for line in lines:
+        stripped = line.strip()
+        if stripped.startswith(key + "=") or stripped.startswith("export " + key + "="):
+            prefix = "export " if stripped.startswith("export ") else ""
+            out.append(f"{prefix}{key}={value}")
+            replaced = True
+        else:
+            out.append(line)
+    if not replaced:
+        out.append(f"{key}={value}")
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = path.with_suffix(path.suffix + ".tmp")
+        tmp.write_text("\n".join(out) + "\n", encoding="utf-8")
+        os.chmod(tmp, 0o600)
+        os.replace(tmp, path)
+    except OSError:
+        return False
+    return True
+
+
+def cmd_password(app: App) -> None:
+    """Change NEWHUMAN_EDIT_PASSWORD in the .env file, then ask for a restart."""
+    import getpass
+
+    if not _guard(app):
+        return
+    new = getpass.getpass("  new edit password (empty to cancel): ").strip()
+    if not new:
+        print("  cancelled")
+        return
+    again = getpass.getpass("  repeat new password: ").strip()
+    if new != again:
+        print("  passwords do not match")
+        return
+    path = resolve_env_file()
+    if not write_edit_password(path, new):
+        print(f"  cannot write {path}")
+        return
+    app.settings.edit_password = new  # effective in this process
+    print(f"  edit password updated in {path} (mode 600)")
+    print("  restart the web service for running processes to pick it up.")
 
 
 def cmd_health(app: App) -> None:
@@ -460,6 +522,7 @@ HANDLERS = {
     "13": cmd_memory,
     "14": cmd_ops,
     "15": cmd_reset,
+    "17": cmd_password,
 }
 
 

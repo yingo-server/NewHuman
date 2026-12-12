@@ -183,6 +183,14 @@ document.addEventListener("click", async (e) => {
     if (target?.dataset.act) {
       const act = target.dataset.act;
       if (act === "drawer-close") { (document.getElementById("app-drawer") as HTMLDialogElement | null)?.close(); return; }
+      if (act === "password-cli-hint") {
+        openDialog(t("settings.pw_change"),
+          `<div class="notice">${esc(t("settings.pw_cli_hint"))}</div>
+           <pre class="mono" style="margin-top:10px">newhuman console
+  → [17] password</pre>
+           <div class="toolbar"><button data-act="dialog-close" class="primary">${t("common.close")}</button></div>`);
+        return;
+      }
       if (act === "msg-search-clear") {
         state.msgQuery = "";
         state.msgOffset = 0;

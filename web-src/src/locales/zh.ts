@@ -255,6 +255,8 @@ export const ZH = {
   "settings.restart_badge": "需重启",
   "settings.reset_default": "恢复默认",
   "settings.security": "安全与权限",
+  "settings.pw_change": "修改编辑口令",
+  "settings.pw_cli_hint": "编辑口令只能在服务器本地终端菜单中修改，WebUI 不提供改口令入口。请在服务器上运行 newhuman console，选择 [17] password 完成修改，然后重启 Web 服务。",
   "settings.pw_set": "已设置",
   "settings.pw_unset": "未设置",
   "settings.key_set": "已配置",

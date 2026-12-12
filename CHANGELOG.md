@@ -1,5 +1,13 @@
 # Changelog
 
+## v0.17.5 — 2026-12-12
+
+编辑口令改为 CLI 专属，WebUI 只给指引。
+
+- CLI 菜单新增 [17] password：验证旧口令后改 NEWHUMAN_EDIT_PASSWORD，原子写入 .env（mode 600），自动处理含空格/特殊字符的值，提示重启生效。
+- WebUI 设置页口令卡片新增「修改编辑口令」按钮，点击弹出指引弹窗（newhuman console → [17] password），不提供改口令入口。
+- /api/settings/password 由恒 400 改为 405，返回明确 CLI 指引，语义与策略一致。
+- 抽出 write_edit_password() 并新增 5 个单测（新增/替换/export 形式/特殊字符/权限）。
 ## v0.17.4 — 2026-12-12
 
 会话检索、分页与深链。

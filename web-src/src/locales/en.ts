@@ -255,6 +255,8 @@ export const EN = {
   "settings.restart_badge": "restart needed",
   "settings.reset_default": "Reset",
   "settings.security": "Security & access",
+  "settings.pw_change": "Change edit password",
+  "settings.pw_cli_hint": "The edit password can only be changed from the local terminal console, not from this WebUI. Run `newhuman console` on the server, choose [17] password, then restart the web service.",
   "settings.pw_set": "Set",
   "settings.pw_unset": "Not set",
   "settings.key_set": "Configured",

@@ -71,6 +71,20 @@ RESTART_REQUIRED = {k for k, v in FIELDS.items() if v.get("restart")}
 
 
 
+def resolve_env_file() -> Path:
+    """Return the .env file the running app reads, for writing the edit password.
+
+    Mirrors the candidate order used by ``_load_dotenv``.
+    """
+    explicit = os.getenv("NEWHUMAN_ENV_FILE")
+    if explicit:
+        return Path(explicit)
+    cwd_env = Path.cwd() / ".env"
+    if cwd_env.is_file():
+        return cwd_env
+    return Path(__file__).resolve().parents[2] / ".env"
+
+
 def _load_dotenv() -> None:
     """Populate os.environ from .env without overriding existing variables."""
     from pathlib import Path

@@ -104,6 +104,7 @@ export async function renderSettings(): Promise<string> {
       <div><span>${t("lock.password")}</span><b>${settings.has_password ? t("settings.pw_set") : t("settings.pw_unset")}</b></div>
       <div><span>API Key</span><b>${settings.has_api_key ? t("settings.key_set") : t("settings.key_unset")}</b></div>
     </div>
+    <div class="toolbar"><button data-act="password-cli-hint">${t("settings.pw_change")}</button></div>
     ${settings.has_password ? "" : `<div class="notice warn" style="margin-top:10px">${t("settings.no_pw_warning")}</div>`}`);
 
   const profileCard = card(t("settings.profiles"), `

@@ -130,10 +130,10 @@ async def update_settings(request: Request):
 
 @router.post("/api/settings/password")
 def set_password(password: str = ""):
-    """Edit password is deliberately env-only; report where to set it."""
+    """Edit password is CLI-only by policy; report the supported path."""
     raise HTTPException(
-        400,
-        "编辑口令只能通过环境变量 NEWHUMAN_EDIT_PASSWORD 设置，改后重启服务。",
+        405,
+        "编辑口令不支持通过 API 修改。请在本机终端运行 `newhuman console`，选择 [17] password 修改，然后重启服务。",
     )
 
 
