@@ -93,7 +93,7 @@ class App:
                     return {"duplicate": True, "external_id": external_id}
             except Exception:
                 pass
-        self.repo.ensure_group(group_id, protocol)
+        await asyncio.to_thread(self.repo.ensure_group, group_id, protocol)
         media = media or []
         text = (text or "").strip()
         if not text and not media:
@@ -103,26 +103,27 @@ class App:
         # command layer: before debounce, never enters any context
         if is_help(text) and not media:
             body = help_text(group_id, sender_id)
-            self.repo.add_in(group_id, None, sender_id, sender_name, text)
-            self.repo.add_out(group_id, None, "sent", "command", [], body, None)
-            self.repo.add_stats(group_id, 1, 1, None)
+            await asyncio.to_thread(self.repo.add_in, group_id, None, sender_id, sender_name, text)
+            await asyncio.to_thread(self.repo.add_out, group_id, None, "sent", "command", [], body, None)
+            await asyncio.to_thread(self.repo.add_stats, group_id, 1, 1, None)
             await self._send(group_id, body)
             self.changed(group_id)
             return {"command": "help"}
 
         if self.pipeline.locked_reply_needed(group_id, sender_id):
-            self.repo.add_in(group_id, None, sender_id, sender_name, text, rate_limited=True, media=media)
-            self.repo.add_stats(group_id, 1, 0, None)
+            await asyncio.to_thread(self.repo.add_in, group_id, None, sender_id, sender_name, text, rate_limited=True, media=media)
+            await asyncio.to_thread(self.repo.add_stats, group_id, 1, 0, None)
             if mentioned:
-                self.repo.add_out(group_id, None, "sent", "command", [], LOCKED_REPLY, None)
+                await asyncio.to_thread(self.repo.add_out, group_id, None, "sent", "command", [], LOCKED_REPLY, None)
                 await self._send(group_id, LOCKED_REPLY)
             self.changed(group_id)
             return {"locked": True}
 
         allowed = self.limiter.allow(group_id, sender_id)
-        record = self.repo.add_in(group_id, None, sender_id, sender_name, text,
-                                  rate_limited=not allowed, media=media)
-        self.repo.add_stats(group_id, 1, 0, None)
+        record = await asyncio.to_thread(
+            self.repo.add_in, group_id, None, sender_id, sender_name, text,
+            rate_limited=not allowed, media=media)
+        await asyncio.to_thread(self.repo.add_stats, group_id, 1, 0, None)
 
         if not respond:
             if self.settings.memory_mode not in {"off", "window"}:
@@ -130,7 +131,7 @@ class App:
             return {"recorded": True, "message_id": record["id"]}
 
         if not allowed:
-            self.repo.add_security_event(group_id, {
+            await asyncio.to_thread(self.repo.add_security_event, group_id, {
                 "sender_id": sender_id, "kind": "rate_limited",
                 "action": "suppress", "turn_id": None,
                 "note": "trigger suppressed, kept in context",
@@ -148,13 +149,13 @@ class App:
     # ---------------- web ----------------
     async def web_turn(self, group_id: str, text: str, mode: str = "chat", emit=None) -> dict:
         """Web-side turn. Never publishes to QQ, but always joins the shared context."""
-        self.repo.ensure_group(group_id, "web")
+        await asyncio.to_thread(self.repo.ensure_group, group_id, "web")
         if mode == "edit":
             return await self.pipeline.run_edit(group_id, text, emit=emit)
 
         # The drill message enters the main dialogue so the next turn, from any
         # source, sees it. Only the outbound publish is suppressed.
-        self.repo.append_dialogue(group_id, "operator", f"[演练] {text}")
+        await asyncio.to_thread(self.repo.append_dialogue, group_id, "operator", f"[演练] {text}")
 
         record = {
             "id": f"web_{int(time.time() * 1000)}",

@@ -1,5 +1,10 @@
 # Changelog
 
+## v0.17.12 — 2026-12-12
+
+- 入口入库路径（ensure_group / add_in / add_out / add_stats / add_security_event / 演练 dialogue）移入线程池，降低事件循环阻塞。
+- 新增脚本语法测试（7 个入口全部 bash -n）；CI portable job 覆盖 deploy/release/fetch-dist/install/bin，并真正断言 Python >= 3.10。
+- 测试总数 101 → 108。
 ## v0.17.11 — 2026-12-12
 
 - CLI 写命令的口令闸不再从 NEWHUMAN_EDIT_PASSWORD 读（加载时已注入环境，会造成永远放行），改为只认 --password / NEWHUMAN_CLI_PASSWORD，并明确本机 shell 为信任边界。

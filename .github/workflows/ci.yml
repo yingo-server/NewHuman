@@ -54,6 +54,9 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Shell syntax
-        run: bash -n scripts/run_portable.sh scripts/check_all.sh
+        run: |
+          bash -n scripts/run_portable.sh scripts/check_all.sh
+          bash -n scripts/deploy.sh scripts/release.sh
+          bash -n web-src/fetch-dist.sh install.sh bin/NewHuman
       - name: Python version gate
-        run: python3 -c 'import sys; print(sys.version)'
+        run: python3 -c 'import sys; assert sys.version_info >= (3,10), sys.version; print(sys.version)'
