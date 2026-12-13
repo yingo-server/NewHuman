@@ -560,8 +560,10 @@ async def health_probe():
         )
         content = (res.get("content") if isinstance(res, dict) else str(res)) or ""
         return {"ok": bool(content), "model": settings.post_model, "reply": content.strip()[:40]}
-    except Exception as e:  # noqa: BLE001
-        return {"ok": False, "model": settings.post_model, "error": str(e)[:300]}
+    except Exception:  # noqa: BLE001
+        log.exception("health probe failed")
+        return {"ok": False, "model": settings.post_model,
+                "error": "模型调用失败，请查看服务日志。"}
 
 
 # ---------- validation, probes, audit, diagnostics, ops ----------
@@ -602,9 +604,10 @@ async def provider_probe(provider_id: str):
     try:
         resp = await client.models.list()
         ids = sorted({m.id for m in resp.data if getattr(m, "id", None)})
-    except Exception as exc:
+    except Exception:  # noqa: BLE001
+        log.exception("provider probe failed provider=%s", p["id"])
         return {"ok": False, "provider": p["id"],
-                "error": f"没能连上供应商：{str(exc)[:160]}"}
+                "error": "没能连上供应商，请检查 Base URL 与密钥（详见服务日志）。"}
     sample = ids[:5]
     caps = {mid: detect_capabilities(mid) for mid in sample}
     return {"ok": True, "provider": p["id"], "model_count": len(ids),

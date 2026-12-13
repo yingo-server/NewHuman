@@ -37,20 +37,22 @@ def _fail(message: str, code: int = 1) -> None:
     typer.echo(f"error: {message}", err=True)
     raise typer.Exit(code)
 
-def _authorize_write(settings: Settings, password: str = "", *, non_interactive: bool = False) -> None:
-    """Gate a CLI write on the edit password, matching the web/console model.
+def _authorize_write(settings: Settings, password: str = "") -> None:
+    """Guardrail for CLI writes when an edit password is configured.
 
-    The password may come from --password or NEWHUMAN_EDIT_PASSWORD. When no
-    password is configured the write is allowed (local trust boundary). When one
-    is configured and none is supplied, refuse rather than silently proceeding.
+    The secret is taken from ``--password`` or ``NEWHUMAN_CLI_PASSWORD`` only —
+    never from ``NEWHUMAN_EDIT_PASSWORD`` itself, otherwise the check would
+    always pass because settings loading already copied it into the environment.
+    This is a guardrail against accidental writes, not a security boundary: a
+    local shell can read .env anyway.
     """
     if not settings.edit_password:
         return
     import hmac
     import os
-    provided = (password or os.getenv("NEWHUMAN_EDIT_PASSWORD") or "").strip()
+    provided = (password or os.getenv("NEWHUMAN_CLI_PASSWORD") or "").strip()
     if not provided:
-        _fail("this write needs the edit password; pass --password or set NEWHUMAN_EDIT_PASSWORD", 3)
+        _fail("this write needs --password (or NEWHUMAN_CLI_PASSWORD)", 3)
     if not hmac.compare_digest(provided, settings.edit_password):
         _fail("edit password is wrong", 3)
 

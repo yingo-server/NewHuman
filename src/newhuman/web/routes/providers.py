@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 
 from fastapi import APIRouter, HTTPException, Request
 
@@ -15,6 +16,7 @@ from newhuman.providers import (
 from newhuman.web.state import settings
 
 router = APIRouter()
+log = logging.getLogger("newhuman.web.providers")
 
 @router.get("/api/providers")
 def providers_list():
@@ -75,8 +77,9 @@ async def models_list(provider: str = "default"):
     try:
         resp = await client.models.list()
         ids = sorted({m.id for m in resp.data if getattr(m, "id", None)})
-    except Exception as exc:
-        raise HTTPException(400, f"没能获取模型列表：{str(exc)[:160]}")
+    except Exception:  # noqa: BLE001
+        log.exception("model list failed provider=%s", p["id"])
+        raise HTTPException(400, "没能获取模型列表，请检查 Base URL 与密钥（详见服务日志）。")
     return {"provider": p["id"], "models": [
         {"id": mid, "capabilities": detect_capabilities(mid)} for mid in ids
     ]}

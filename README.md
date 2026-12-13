@@ -2,7 +2,7 @@
 
 以人格连续性为核心的群聊机器人运行时。
 
-> **版本** v0.17.10 · **许可** 双许可：AGPL-3.0-or-later / 商业授权
+> **版本** v0.17.11 · **许可** 双许可：AGPL-3.0-or-later / 商业授权
 
 ## 它解决什么
 
@@ -28,6 +28,8 @@ uv run python -m newhuman.cli chat local "小林：今天上班好累"
 ```
 
 > 本项目不安装 console script（`package = false`），命令统一用 `python -m` 调用。
+
+> 本机 CLI 视为信任边界。设置编辑口令后，改配置的写命令（`set` / `profile save|use|delete` / `memo`）需要额外传 `--password`（或设 `NEWHUMAN_CLI_PASSWORD`）；只读命令不需要。
 
 QQ 侧：
 
