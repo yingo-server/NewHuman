@@ -1,5 +1,8 @@
 # Changelog
 
+## v0.17.13 — 2026-12-12
+
+- 修复 CI 缓存配置：移除不存在的 uv.lock 依赖 glob，web 缓存改用存在的 package-lock.json。
 ## v0.17.12 — 2026-12-12
 
 - 入口入库路径（ensure_group / add_in / add_out / add_stats / add_security_event / 演练 dialogue）移入线程池，降低事件循环阻塞。
