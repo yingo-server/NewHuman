@@ -43,7 +43,7 @@ jobs:
         env:
           NEWHUMAN_ADMIN_PASSWORD: test-pass
           NEWHUMAN_SECRET_KEY: test-secret
-          NEWHUMAN_FERNET_KEY: Zm9vYmFyYmF6cXV4Zm9vYmFyYmF6cXV4Zm9vYmFyYmE=
+          NEWHUMAN_FERNET_KEY: MDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDA=
         run: pytest -q
 
   web:

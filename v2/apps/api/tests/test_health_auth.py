@@ -4,7 +4,6 @@ from __future__ import annotations
 
 from httpx import AsyncClient
 
-from tests.conftest import auth  # noqa: F401
 
 
 async def test_health_ok(client: AsyncClient) -> None:
