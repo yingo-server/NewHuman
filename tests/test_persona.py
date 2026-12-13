@@ -83,6 +83,15 @@ def test_dedupe_context_only_drops_trailing_duplicates():
     assert dedupe_context(recent, ["无关"]) == recent
 
 
+def test_dedupe_context_handles_colon_mismatch():
+    # Window uses full-width colon, latest batch uses ASCII colon (as produced
+    # by repo.recent_context vs pipeline.incoming). Both must still match.
+    from newhuman.context import dedupe_context
+    recent = ["小林(1234)：今天好累", "小林(1234)：在？"]
+    latest = ["小林(1234): 在？"]
+    assert dedupe_context(recent, latest) == ["小林(1234)：今天好累"]
+
+
 @pytest.mark.asyncio
 async def test_normal_one_off_replace_is_downgraded(fake_llm):
     from newhuman.post.gate import PostGate

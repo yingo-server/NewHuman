@@ -278,6 +278,8 @@ def cmd_memos(app: App) -> None:
     action = _ask("approve / reject / skip", "skip")
     if action not in {"approve", "reject"}:
         return
+    if not _guard(app):
+        return
     memo_id = _ask("memo id")
     target = next((m for m in memos if m["id"] == memo_id), None)
     if not target:
@@ -455,6 +457,8 @@ def cmd_providers(app: App) -> None:
     for k in ("main_provider","post_provider","edit_provider","embed_provider"):
         print(f"    {k:<18}{getattr(app.settings,k,'')}")
     if _ask("refresh model list now? [y/N]") in {"y","yes"}:
+        if not _guard(app):
+            return
         from newhuman.providers import refresh_models
         r = refresh_models(app.settings.data_root, app.settings)
         print(f"  refreshed: {r}")

@@ -43,7 +43,7 @@ export const card = (title: string, body: string): string =>
 
 export const kv = (rows: Array<[string, string]>, cls = ""): string =>
   `<div class="kv ${cls}">${rows.map(([k, v]) =>
-    `<div><span>${esc(k)}</span><b>${v}</b></div>`).join("")}</div>`;
+    `<div><span>${esc(k)}</span><b>${esc(v)}</b></div>`).join("")}</div>`;
 
 export function nearBottom(): boolean {
   const se = document.scrollingElement || document.documentElement;

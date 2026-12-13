@@ -1,5 +1,33 @@
 # Changelog
 
+## v0.17.8 — 2026-12-12
+
+全栈深度审查后的安全与正确性修复。
+
+安全：
+- 未设置编辑口令时，非本机的写操作与敏感读（日志/配置导出/诊断/群内容）一律拒绝；默认安装不再对 0.0.0.0 全开放。
+- /ws WebSocket 加口令校验；未设口令时只允许回环，避免泄露 group_id。
+- /api/config/import 复用 /api/settings 的完整校验（枚举/范围/类型），非法值返回 400 而非写入；provider id 补字符集校验。
+- CLI 写命令（set / profile use|save|delete / memo）统一要求编辑口令（--password 或环境变量），不再用弱 --force。
+- console 的 memo 审批与模型刷新补 _guard。
+
+前端：
+- opsHtml 的 checks/crash、pv-test 的 pid/error 全部 esc()，消除潜在存储型 XSS。
+- kv() value 统一转义，并去掉调用方重复 esc。
+- 锁屏改用受保护端点验证口令（先查 health 是否设了口令），任意非空口令不再能进入。
+
+运行时/存储：
+- 修复 dedupe_context：窗口用全角冒号、最新消息用半角冒号，原先去重实际失效；现按归一化行比较，并让 TurnScene 场景真正去重。
+- post 审计 token 不再重复计入统计。
+- recent_context / count_messages 只把真正发出的消息（sent/replaced/sent_fast）当成发言，failed/draft 不再污染上下文与计数。
+- Web 演练不再在 injection 时向真实群发警告（仅真实入站才发）。
+
+工程：
+- check_all.sh 缺 pytest/node_modules 默认失败（ALLOW_SKIP=1 才降级为警告），不再"假绿"。
+- deploy.sh 远端无 pytest 时跳过而非必然失败。
+- README 命令改为可实际执行的 python -m 形式。
+
+测试：新增 3 项（无口令非回环写拒绝、config import 校验、冒号不一致去重），总数 84 → 87。
 ## v0.17.7 — 2026-12-12
 
 人格表征与群聊上下文去重。

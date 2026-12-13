@@ -8,10 +8,10 @@ import { card, esc } from "../core/dom";
 
 function opsHtml(ops: any, health: any, crashes: any): string {
   const crash = crashes
-    ? Object.entries(crashes).map(([u, s]: any) => t("settings.crash_line", { unit: u, crashes: s.crashes, starts: s.starts })).join("<br>")
-    : t("common.none");
+    ? Object.entries(crashes).map(([u, s]: any) => esc(t("settings.crash_line", { unit: u, crashes: s.crashes, starts: s.starts }))).join("<br>")
+    : esc(t("common.none"));
   const checks = Object.entries(health.checks ?? {})
-    .map(([k, ok]) => t("settings.check_line", { key: k, ok: ok ? t("health.pass") : t("health.fail") }))
+    .map(([k, ok]) => esc(t("settings.check_line", { key: k, ok: ok ? t("health.pass") : t("health.fail") })))
     .join("<br>");
   return [
     `<div><span>${t("settings.version")}</span><b>${esc(ops.display)}</b></div>`,

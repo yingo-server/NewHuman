@@ -266,7 +266,6 @@ class Pipeline:
         post_started = time.monotonic()
         try:
             result = await self.post.audit(candidate, post_context)
-            self.repo.add_stats(gid, 0, 0, result.usage)
             self.repo.debug_append(gid, {"id": turn_id, "ts": now_ts(),
                                          "source": "post-audit", "mode": mode,
                                          "steps": [{"kind": "post_audit",
@@ -335,7 +334,7 @@ class Pipeline:
         self.repo.debug_append(gid, {"id": turn_id, "ts": now_ts(), "source": "qq",
                                      "mode": "chat", "steps": steps})
 
-        if result.category == "injection":
+        if result.category == "injection" and publish and record and sender:
             await self.warn_injection(gid, sender, result.reason)
 
         if emit:

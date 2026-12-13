@@ -86,6 +86,8 @@ _SENSITIVE_PREFIXES = (
 
 _AUTH_FAILS: dict[str, tuple[int, float]] = {}
 
+_LOOPBACK = {"127.0.0.1", "::1", "localhost"}
+
 def _auth_allowed(ip: str, provided: str) -> tuple[bool, bool]:
     """Return (ok, rate_limited). Counts failures per client for 5 minutes."""
     now = _time.time()
@@ -178,6 +180,18 @@ async def _edit_password_guard(request, call_next):
                 return _problem(429, "too_many_requests", "尝试次数过多，5 分钟后再试。")
             if not ok:
                 return _problem(403, "forbidden", "编辑口令不对。")
+    elif (write or sensitive_read) and not settings.edit_password:
+        # No password configured: restrict state-changing calls and sensitive
+        # reads to loopback so a default install bound to 0.0.0.0 is not wide
+        # open. Ordinary public reads stay available.
+        if path not in _AUTH_EXEMPT and not path.endswith("/chat"):
+            host = request.client.host if request.client else "?"
+            if host not in _LOOPBACK:
+                return _problem(
+                    403, "forbidden",
+                    "未设置编辑口令，已拒绝来自非本机的写入或敏感读取。请在服务器设置 "
+                    "NEWHUMAN_EDIT_PASSWORD 后重启服务。",
+                )
     return await call_next(request)
 
 _ERROR_CODES = {
@@ -250,6 +264,16 @@ def styles_css():
 @app.websocket("/ws")
 async def ws(socket: WebSocket):
     """Change notifications. The browser keeps this open and reacts to pushes."""
+    host = socket.client.host if socket.client else "?"
+    if settings.edit_password:
+        provided = (socket.query_params.get("pw") or socket.headers.get("x-edit-password") or "").strip()
+        if not hmac.compare_digest(provided, settings.edit_password):
+            await socket.close(code=1008)  # policy violation
+            return
+    elif host not in _LOOPBACK:
+        # No password configured: don't leak session ids to the network.
+        await socket.close(code=1008)
+        return
     await socket.accept()
     queue: asyncio.Queue = asyncio.Queue(maxsize=64)
     subscribers().add(queue)
@@ -646,7 +670,10 @@ async def config_import(request: Request):
 
     incoming_settings = body.get("settings")
     if isinstance(incoming_settings, dict):
-        clean = {k: v for k, v in incoming_settings.items() if k in FIELDS and k in __import__("newhuman.settings", fromlist=["WRITABLE"]).WRITABLE}
+        from newhuman.settings import coerce_writable
+        clean, errors = coerce_writable(incoming_settings)
+        if errors:
+            raise HTTPException(400, {"errors": errors})
         settings.write_overrides(clean)
         applied["settings"] = len(clean)
 
@@ -668,10 +695,13 @@ async def config_import(request: Request):
         for item in incoming_providers:
             if not isinstance(item, dict) or not item.get("id"):
                 continue
-            if item["id"] in existing:
+            pid = str(item["id"]).strip()
+            if not all(c.isalnum() or c in "-_" for c in pid):
+                continue
+            if pid in existing:
                 continue  # never overwrite credentials silently
             upsert_provider(settings.data_root, {
-                "id": item["id"], "name": item.get("name") or item["id"],
+                "id": pid, "name": item.get("name") or pid,
                 "base_url": item.get("base_url") or "",
                 "enabled": bool(item.get("enabled", True)),
             })

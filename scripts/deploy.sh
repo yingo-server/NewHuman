@@ -25,5 +25,9 @@ systemctl is-active newhuman-web newhuman-qq
 curl -fsS http://127.0.0.1:3005/api/version
 echo
 .venv/bin/python -c "from newhuman.version import HELP_HEADER; print(HELP_HEADER[0])"
-.venv/bin/python -m pytest -q
+if .venv/bin/python -m pytest --version >/dev/null 2>&1; then
+  .venv/bin/python -m pytest -q
+else
+  echo "NOTE: pytest not installed in the remote venv; skipping post-deploy pytest (CI gates tests)" >&2
+fi
 '

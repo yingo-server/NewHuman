@@ -3,6 +3,7 @@
 # Dual-licensed: see LICENSE and LICENSE-COMMERCIAL.md
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, field
 
 from newhuman.store.repo import Repo
@@ -63,18 +64,30 @@ def persona_brief(entries: list[dict]) -> str:
     return "\n".join(f"{e.get('role')}: {e.get('text')}" for e in entries)
 
 
+def _norm_line(text: str) -> str:
+    """Normalise a rendered message line for de-duplication.
+
+    The window uses ``name(id）：text`` (full-width colon, no space) while the
+    latest batch uses ``name(id): text`` (ASCII colon, one space). Both must
+    compare equal, so collapse all whitespace and unify the colon spacing.
+    """
+    s = re.sub(r"\s+", " ", str(text or "")).strip()
+    return re.sub(r"\s*[:：]\s*", ":", s)
+
+
 def dedupe_context(recent: list[str], latest: list[str]) -> list[str]:
     """Drop trailing window messages already shown as [最新消息].
 
     Incoming records are written to the message log before the window is read,
     so ``recent`` ends with the very lines rendered separately. Keeping both
-    wastes tokens and makes the model treat one sentence as two turns.
+    wastes tokens and makes the model treat one sentence as two turns. Compare
+    on a normalised form so the two renderers' punctuation cannot defeat it.
     """
     if not latest:
         return list(recent)
-    tails = {m.strip() for m in latest if m and m.strip()}
+    tails = {_norm_line(m) for m in latest if m and m.strip()}
     out = list(recent)
-    while out and out[-1].strip() in tails:
+    while out and _norm_line(out[-1]) in tails:
         out.pop()
     return out
 

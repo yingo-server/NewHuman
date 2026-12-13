@@ -360,11 +360,11 @@ document.addEventListener("click", async (e) => {
       if (act === "pv-test") {
         const pid = target.dataset.id || "default";
         const box = outputBox("provider-out");
-        if (box) { box.hidden = false; box.innerHTML = `<div class="notice">${t("providers.testing", { id: pid })}</div>`; }
+        if (box) { box.hidden = false; box.innerHTML = `<div class="notice">${esc(t("providers.testing", { id: pid }))}</div>`; }
         const r = await post<any>("/api/providers/" + encodeURIComponent(pid) + "/probe");
         if (box) box.innerHTML = r.ok
-          ? `<div class="notice ok">${t("providers.test_ok", { id: pid, n: num(r.model_count ?? 0) })}</div>`
-          : `<div class="notice bad">${t("providers.test_fail", { id: pid, error: r.error || t("common.unknown_reason") })}</div>`;
+          ? `<div class="notice ok">${esc(t("providers.test_ok", { id: pid, n: num(r.model_count ?? 0) }))}</div>`
+          : `<div class="notice bad">${esc(t("providers.test_fail", { id: pid, error: r.error || t("common.unknown_reason") }))}</div>`;
         return;
       }
       if (act === "pv-del") {
@@ -390,7 +390,7 @@ document.addEventListener("click", async (e) => {
         if (box) { box.hidden = false; box.innerHTML = `<div class="notice">${t("providers.reading")}</div>`; }
         const d = await req<any>("/api/qq/capabilities");
         if (box) box.innerHTML = kv([
-          [t("providers.qq_protocol"), esc(d.protocol)],
+          [t("providers.qq_protocol"), d.protocol],
           [t("providers.qq_group_at"), d.group_at_messages ? t("common.yes") : t("common.no")],
           [t("providers.qq_all_group"), d.all_group_messages ? t("common.yes") : t("common.no")],
         ]) + `<div class="notice" style="margin-top:8px">${esc(d.note)}</div>`;
@@ -495,8 +495,8 @@ document.addEventListener("click", async (e) => {
         const [v, h, c] = await Promise.all([
           req<any>("/api/ops"), req<any>("/api/health"), req<any>("/api/crashes").catch(() => null),
         ]);
-        const crash = c ? Object.entries(c).map(([u, s]: any) => t("settings.crash_line", { unit: u, crashes: s.crashes, starts: s.starts })).join("<br>") : t("common.none");
-        const checks = Object.entries(h.checks ?? {}).map(([k, ok]) => t("settings.check_line", { key: k, ok: ok ? t("health.pass") : t("health.fail") })).join("<br>");
+        const crash = c ? Object.entries(c).map(([u, s]: any) => esc(t("settings.crash_line", { unit: u, crashes: s.crashes, starts: s.starts }))).join("<br>") : esc(t("common.none"));
+        const checks = Object.entries(h.checks ?? {}).map(([k, ok]) => esc(t("settings.check_line", { key: k, ok: ok ? t("health.pass") : t("health.fail") }))).join("<br>");
         if (box) box.innerHTML = [
           `<div><span>${t("settings.version")}</span><b>${esc(v.display)}</b></div>`,
           `<div><span>${t("settings.license")}</span><b>${esc(v.license)}</b></div>`,
@@ -531,7 +531,11 @@ document.addEventListener("click", async (e) => {
       if (!pw) { if (msg) { msg.hidden = false; msg.textContent = t("lock.required"); } return; }
       rememberPw(pw);
       try {
-        await req("/api/health");
+        // /api/health is public and reports whether a password is configured.
+        // With no password the console unlocks directly; otherwise verify the
+        // password against a protected read so a wrong one cannot get in.
+        const h = await req<any>("/api/health");
+        if (h?.checks?.edit_password) await req("/api/settings");
         toast(t("lock.unlocked"));
         viewCache.clear();
         await appHooks.render(true);

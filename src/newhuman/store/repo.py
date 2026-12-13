@@ -272,10 +272,11 @@ class Repo:
 
     def recent_context(self, gid: str, limit: int = 12) -> list[str]:
         out: list[str] = []
+        sent = {"sent", "replaced", "sent_fast"}
         for rec in self.messages(gid, 200)[-limit * 2:]:
             if rec["dir"] == "in":
                 out.append(f"{rec['sender_name']}({rec['sender_id'][-4:]})：{rec['raw_text']}")
-            elif rec["status"] != "refused":
+            elif rec.get("status") in sent:
                 out.append(f"我：{rec.get('post_text') or rec.get('raw_text')}")
         return out[-limit:]
 
@@ -400,9 +401,10 @@ class Repo:
 
     def count_messages(self, gid: str) -> dict:
         records = self.messages(gid, 100000)
+        sent = {"sent", "replaced", "sent_fast"}
         return {
             "in_count": sum(1 for r in records if r["dir"] == "in"),
-            "out_count": sum(1 for r in records if r["dir"] == "out" and r["status"] != "refused"),
+            "out_count": sum(1 for r in records if r["dir"] == "out" and r.get("status") in sent),
         }
 
     def daily_stats(self, gid: str) -> dict:

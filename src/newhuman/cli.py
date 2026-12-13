@@ -37,6 +37,23 @@ def _fail(message: str, code: int = 1) -> None:
     typer.echo(f"error: {message}", err=True)
     raise typer.Exit(code)
 
+def _authorize_write(settings: Settings, password: str = "", *, non_interactive: bool = False) -> None:
+    """Gate a CLI write on the edit password, matching the web/console model.
+
+    The password may come from --password or NEWHUMAN_EDIT_PASSWORD. When no
+    password is configured the write is allowed (local trust boundary). When one
+    is configured and none is supplied, refuse rather than silently proceeding.
+    """
+    if not settings.edit_password:
+        return
+    import hmac
+    import os
+    provided = (password or os.getenv("NEWHUMAN_EDIT_PASSWORD") or "").strip()
+    if not provided:
+        _fail("this write needs the edit password; pass --password or set NEWHUMAN_EDIT_PASSWORD", 3)
+    if not hmac.compare_digest(provided, settings.edit_password):
+        _fail("edit password is wrong", 3)
+
 
 @cli.callback(invoke_without_command=True)
 def _root(version: bool = typer.Option(False, "--version", help="print version and exit")):
@@ -144,7 +161,9 @@ def config_get(key: str = typer.Argument(""), as_json: bool = typer.Option(False
 
 
 @cli.command("set")
-def config_set(pair: str = typer.Argument(..., help="key=value"), force: bool = typer.Option(False, "--force")):
+def config_set(pair: str = typer.Argument(..., help="key=value"),
+               force: bool = typer.Option(False, "--force"),
+               password: str = typer.Option("", "--password", help="edit password for this write")):
     """persist one runtime setting to overrides.json."""
     if "=" not in pair:
         _fail("expected key=value", 2)
@@ -153,8 +172,7 @@ def config_set(pair: str = typer.Argument(..., help="key=value"), force: bool = 
     if key not in WRITABLE:
         _fail(f"unknown key {key}", 2)
     s = Settings.from_env()
-    if s.edit_password and not force:
-        _fail("setting writes require --force in non-interactive mode", 3)
+    _authorize_write(s, password)
     current = getattr(s, key, "")
     if isinstance(current, bool):
         value = raw.lower() in {"1", "true", "yes", "on"}
@@ -170,13 +188,16 @@ def config_set(pair: str = typer.Argument(..., help="key=value"), force: bool = 
 
 
 @cli.command("profile")
-def profile_cmd(action: str = typer.Argument("list"), pid: str = typer.Argument(""), values: str = typer.Option("", "--set", help="key=value,key=value")):
+def profile_cmd(action: str = typer.Argument("list"), pid: str = typer.Argument(""), values: str = typer.Option("", "--set", help="key=value,key=value"),
+                password: str = typer.Option("", "--password", help="edit password for this write")):
     """list/use/save/delete custom configuration profiles."""
     s = Settings.from_env()
     data = s.load_profiles()
     if action == "list":
         _emit({"active": data.get("active"), "profiles": sorted(data.get("profiles", {}))}, False)
         return
+    if action in {"use", "save", "delete"}:
+        _authorize_write(s, password)
     if action == "use" and pid:
         try:
             result = s.apply_profile(pid)
@@ -283,9 +304,12 @@ def restart(unit: str = typer.Option("newhuman-web", "--unit")):
 
 
 @cli.command()
-def memo(group_id: str, memo_id: str, approve: bool = True, text: str = ""):
+def memo(group_id: str, memo_id: str, approve: bool = True, text: str = "",
+         password: str = typer.Option("", "--password", help="edit password for this write")):
     """approve or reject one memo."""
-    app = App(Settings.from_env())
+    s = Settings.from_env()
+    _authorize_write(s, password)
+    app = App(s)
     result = app.approve_memo(group_id, memo_id, text or "（未填写）") if approve else app.reject_memo(group_id, memo_id)
     typer.echo(json.dumps(result or {}, ensure_ascii=False, indent=2))
 

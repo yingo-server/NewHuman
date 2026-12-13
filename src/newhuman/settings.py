@@ -70,6 +70,52 @@ FIELDS = {
 RESTART_REQUIRED = {k for k, v in FIELDS.items() if v.get("restart")}
 
 
+def coerce_writable(payload: dict) -> tuple[dict, dict[str, str]]:
+    """Validate and coerce a settings payload against FIELDS.
+
+    Returns ``(values, errors)``. Unknown / non-writable keys are dropped.
+    Shared by the settings route and config import so a bulk import cannot
+    bypass enum/range/type validation.
+    """
+    values: dict = {}
+    errors: dict[str, str] = {}
+    for key, raw in payload.items():
+        if key not in WRITABLE:
+            continue
+        meta = FIELDS.get(key, {})
+        label = meta.get("label", key)
+        allowed = meta.get("enum")
+        if allowed:
+            low = str(raw).strip().lower()
+            if low not in allowed:
+                errors[key] = f"「{label}」只能是 {' / '.join(allowed)}。"
+                continue
+            values[key] = low
+            continue
+        if meta.get("type") == "bool":
+            values[key] = raw if isinstance(raw, bool) else str(raw).strip().lower() in {"1", "true", "yes", "on"}
+            continue
+        if meta.get("type") in {"int", "float"}:
+            unit = meta.get("unit")
+            suffix = f"（{unit}）" if unit else ""
+            try:
+                num: float | int = float(raw) if meta.get("type") == "float" else int(float(raw))
+            except (TypeError, ValueError):
+                errors[key] = f"「{label}」要填数字{suffix}。"
+                continue
+            lo, hi = meta.get("min"), meta.get("max")
+            if lo is not None and num < lo:
+                errors[key] = f"「{label}」不能小于 {lo}{suffix}。"
+                continue
+            if hi is not None and num > hi:
+                errors[key] = f"「{label}」不能大于 {hi}{suffix}。"
+                continue
+            values[key] = num
+            continue
+        values[key] = "" if raw is None else str(raw).strip()
+    return values, errors
+
+
 
 def resolve_env_file() -> Path:
     """Return the .env file the running app reads, for writing the edit password.

@@ -102,6 +102,33 @@ def test_password_endpoint_is_cli_only(client):
     assert "console" in r.text or "[17]" in r.text
 
 
+def test_no_password_blocks_non_loopback_writes(client):
+    """With no password configured, writes from a non-loopback client are refused.
+
+    TestClient reports client host 'testclient', which is not loopback, so this
+    exercises the default-install protection added to the middleware.
+    """
+    import newhuman.web.state as st
+    st.settings.edit_password = ""
+    try:
+        r = client.post("/api/settings", json={"debounce_seconds": "1"})
+        assert r.status_code == 403
+        # ordinary public read still works
+        assert client.get("/api/health").status_code == 200
+    finally:
+        st.settings.edit_password = PW
+
+
+def test_config_import_rejects_invalid_settings(client):
+    r = client.post("/api/config/import",
+                    json={"settings": {"memory_mode": "garbage"}}, headers=h())
+    assert r.status_code == 400
+    # a valid enum still imports
+    ok = client.post("/api/config/import",
+                     json={"settings": {"memory_mode": "window"}}, headers=h())
+    assert ok.status_code == 200
+
+
 def test_providers_crud(client):
     r = client.post("/api/providers", json={
         "id": "e2e_prov", "name": "E2E", "base_url": "http://x/v1", "api_key": "k",

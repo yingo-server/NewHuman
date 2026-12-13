@@ -2,7 +2,7 @@
 
 以人格连续性为核心的群聊机器人运行时。
 
-> **版本** v0.17.7 · **许可** 双许可：AGPL-3.0-or-later / 商业授权
+> **版本** v0.17.8 · **许可** 双许可：AGPL-3.0-or-later / 商业授权
 
 ## 它解决什么
 
@@ -22,10 +22,12 @@ NewHuman 换了个结构：
 ```bash
 uv sync --extra qq
 cp .env.example .env          # 填端点、模型、QQ 凭据
-uv run newhuman serve         # WebUI：http://127.0.0.1:3005
-uv run NewHuman               # 交互菜单
-uv run newhuman chat --text "小林：今天上班好累"
+uv run python -m newhuman.cli serve      # WebUI：http://127.0.0.1:3005
+uv run python -m newhuman.console        # 交互菜单
+uv run python -m newhuman.cli chat local "小林：今天上班好累"
 ```
+
+> 本项目不安装 console script（`package = false`），命令统一用 `python -m` 调用。
 
 QQ 侧：
 
