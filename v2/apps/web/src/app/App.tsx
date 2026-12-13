@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { Boxes, LayoutDashboard, LogOut, Menu, Server, X } from 'lucide-react'
+import { Boxes, LayoutDashboard, LogOut, Menu, MessageSquare, ScrollText, Server, Settings2, X } from 'lucide-react'
 import clsx from 'clsx'
 import { onUnauthorized, api } from '@/core/api'
 import { useAuthStore } from '@/core/store'
@@ -7,19 +7,29 @@ import { HealthBadge, HealthPanel } from '@/features/health/HealthBadge'
 import { Login } from '@/features/auth/Login'
 import { ModelsPage } from '@/features/models/ModelsPage'
 import { ProvidersPage } from '@/features/providers/ProvidersPage'
+import { SessionsPage } from '@/features/sessions/SessionsPage'
+import { SettingsPage } from '@/features/settings/SettingsPage'
+import { AuditPage } from '@/features/audit/AuditPage'
 import { Button } from '@/ui/Button'
 
-type View = 'overview' | 'models' | 'providers'
+type View = 'overview' | 'models' | 'providers' | 'sessions' | 'settings' | 'audit'
 
 const NAV: { key: View; label: string; icon: typeof Boxes }[] = [
   { key: 'overview', label: '概览', icon: LayoutDashboard },
   { key: 'models', label: '模型注册表', icon: Boxes },
   { key: 'providers', label: '供应商', icon: Server },
+  { key: 'sessions', label: '会话', icon: MessageSquare },
+  { key: 'settings', label: '设置', icon: Settings2 },
+  { key: 'audit', label: '审计', icon: ScrollText },
 ]
 
+function parseView(hash: string): View | null {
+  const value = hash.replace(/^#\/?/, '')
+  return NAV.find((item) => item.key === value)?.key ?? null
+}
+
 function initialView(): View {
-  const hash = window.location.hash.replace(/^#\/?/, '') as View
-  return NAV.some((item) => item.key === hash) ? hash : 'overview'
+  return parseView(window.location.hash) ?? 'overview'
 }
 
 export function App() {
@@ -30,8 +40,8 @@ export function App() {
 
   useEffect(() => {
     const onHashChange = () => {
-      const hash = window.location.hash.replace(/^#\/?/, '') as View
-      if (NAV.some((item) => item.key === hash)) setView(hash)
+      const next = parseView(window.location.hash)
+      if (next) setView(next)
     }
     window.addEventListener('hashchange', onHashChange)
     return () => window.removeEventListener('hashchange', onHashChange)
@@ -183,11 +193,41 @@ export function App() {
                   <p className="mt-3 text-sm font-medium text-fg">供应商</p>
                   <p className="mt-1 text-xs text-muted">管理供应商与连接凭证</p>
                 </button>
+                <button
+                  type="button"
+                  onClick={() => navigate('sessions')}
+                  className="group rounded-xl border border-line bg-surface-1 p-5 text-left shadow-panel outline-none transition-colors hover:border-accent/40 focus-visible:ring-2 focus-visible:ring-accent"
+                >
+                  <MessageSquare size={18} className="text-accent" aria-hidden="true" />
+                  <p className="mt-3 text-sm font-medium text-fg">会话</p>
+                  <p className="mt-1 text-xs text-muted">查看历史会话与消息往来</p>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => navigate('settings')}
+                  className="group rounded-xl border border-line bg-surface-1 p-5 text-left shadow-panel outline-none transition-colors hover:border-accent/40 focus-visible:ring-2 focus-visible:ring-accent"
+                >
+                  <Settings2 size={18} className="text-accent" aria-hidden="true" />
+                  <p className="mt-3 text-sm font-medium text-fg">设置</p>
+                  <p className="mt-1 text-xs text-muted">按 schema 配置运行参数</p>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => navigate('audit')}
+                  className="group rounded-xl border border-line bg-surface-1 p-5 text-left shadow-panel outline-none transition-colors hover:border-accent/40 focus-visible:ring-2 focus-visible:ring-accent"
+                >
+                  <ScrollText size={18} className="text-accent" aria-hidden="true" />
+                  <p className="mt-3 text-sm font-medium text-fg">审计</p>
+                  <p className="mt-1 text-xs text-muted">查看变更记录与敏感值标记</p>
+                </button>
               </div>
             </div>
           )}
           {view === 'models' && <ModelsPage />}
           {view === 'providers' && <ProvidersPage />}
+          {view === 'sessions' && <SessionsPage />}
+          {view === 'settings' && <SettingsPage />}
+          {view === 'audit' && <AuditPage />}
         </main>
       </div>
     </div>

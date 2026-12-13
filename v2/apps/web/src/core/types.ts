@@ -74,3 +74,82 @@ export interface ListResponse<T> {
   items: T[]
   total: number
 }
+
+/** ---- Sessions & messages ---- */
+
+export interface SessionView {
+  id: string
+  bot_id: string
+  title: string
+  kind: string
+  /** UTC ISO-8601 string. */
+  created_at: string
+  /** UTC ISO-8601 string. */
+  last_active_at: string
+  in_count: number
+  out_count: number
+}
+
+export interface SessionMessage {
+  id: string
+  session_id: string
+  /** UTC ISO-8601 string. */
+  ts: string
+  direction: string
+  sender_id: string
+  sender_name: string | null
+  text: string
+  status: string
+}
+
+export interface MessageListResponse extends ListResponse<SessionMessage> {
+  limit: number
+  offset: number
+}
+
+export interface MessageQuery {
+  limit: number
+  offset: number
+  q: string
+}
+
+/** ---- Settings ---- */
+
+export type SettingValue = string | number
+export type SettingValues = Record<string, SettingValue>
+
+export interface SettingSchemaItem {
+  key: string
+  type: string
+  default: SettingValue
+  enum?: Array<string | number> | null
+  ge?: number | null
+  le?: number | null
+}
+
+export interface SettingsSchemaResponse {
+  items: SettingSchemaItem[]
+}
+
+export interface SettingsPatchResponse {
+  settings: SettingValues
+  ignored: string[]
+}
+
+/** ---- Audit ---- */
+
+export interface AuditEntry {
+  id: number
+  actor: string
+  action: string
+  target: string
+  /** UTC ISO-8601 string. */
+  created_at: string
+  /** Presence of a value tied to a secret; never rendered verbatim. */
+  secret_value: string | boolean | number | null
+}
+
+export interface AuditQuery {
+  limit: number
+  offset: number
+}

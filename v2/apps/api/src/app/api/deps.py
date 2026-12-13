@@ -9,8 +9,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.adapters.db.repositories import (
     SQLAuditRepository,
+    SQLMessageRepository,
     SQLModelRepository,
     SQLProviderRepository,
+    SQLSessionRepository,
     SQLSettingRepository,
     SQLTokenRepository,
 )
@@ -19,6 +21,7 @@ from app.core.errors import AppError
 from app.core.security import Cipher
 from app.services.auth import AuthService
 from app.services.registry import RegistryService
+from app.services.sessions import SessionsService
 from app.services.settings import SettingsService
 
 __all__ = [
@@ -26,6 +29,7 @@ __all__ = [
     "get_db",
     "get_registry",
     "get_session",
+    "get_sessions_service",
     "get_settings_service",
     "require_auth",
 ]
@@ -65,6 +69,16 @@ async def get_registry(
         SQLAuditRepository(session),
         cipher,
         session,
+    )
+
+
+async def get_sessions_service(
+    session: AsyncSession = Depends(get_session),
+) -> SessionsService:
+    return SessionsService(
+        SQLSessionRepository(session),
+        SQLMessageRepository(session),
+        SQLAuditRepository(session),
     )
 
 

@@ -2,10 +2,11 @@
 
 from __future__ import annotations
 
+from datetime import UTC, datetime
 from enum import StrEnum
 from typing import Any
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 Status = str  # runtime status of a model/provider, e.g. "active"
 
@@ -91,3 +92,71 @@ SETTINGS_SCHEMA: dict[str, SettingSpec] = {
         type="string", default=MemoryMode.off.value, enum=tuple(m.value for m in MemoryMode)
     ),
 }
+
+
+def _as_utc(value: datetime) -> datetime:
+    """Normalize naive/aware datetimes to UTC for consistent ISO-8601 output."""
+    if value.tzinfo is None:
+        return value.replace(tzinfo=UTC)
+    return value.astimezone(UTC)
+
+
+class SessionView(BaseModel):
+    id: str
+    bot_id: str
+    title: str
+    kind: str
+    created_at: datetime
+    last_active_at: datetime
+    in_count: int = 0
+    out_count: int = 0
+
+    _utc_times = field_validator("created_at", "last_active_at")(_as_utc)
+
+
+class MessageView(BaseModel):
+    id: str
+    session_id: str
+    ts: datetime
+    direction: str
+    sender_id: str
+    sender_name: str
+    text: str
+    status: str = "sent"
+
+    _utc_ts = field_validator("ts")(_as_utc)
+
+
+class AuditView(BaseModel):
+    id: int
+    actor: str
+    action: str
+    target: str
+    created_at: datetime
+    secret_value: bool = False
+
+    _utc_time = field_validator("created_at")(_as_utc)
+
+
+class SettingSchemaItem(BaseModel):
+    key: str
+    type: str
+    default: Any
+    enum: list[Any] | None = None
+    ge: float | None = None
+    le: float | None = None
+
+
+def settings_schema_items() -> list[SettingSchemaItem]:
+    """Serialize SETTINGS_SCHEMA into a JSON-safe, stable description."""
+    return [
+        SettingSchemaItem(
+            key=key,
+            type=spec.type,
+            default=spec.default,
+            enum=list(spec.enum) if spec.enum is not None else None,
+            ge=spec.ge,
+            le=spec.le,
+        )
+        for key, spec in SETTINGS_SCHEMA.items()
+    ]

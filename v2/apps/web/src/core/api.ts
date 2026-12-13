@@ -1,13 +1,20 @@
 import type {
+  AuditEntry,
   HealthResponse,
   ListResponse,
   LoginRequest,
   LoginResponse,
+  MessageListResponse,
+  MessageQuery,
   ModelCreate,
   ModelView,
   ProblemDetail,
   ProviderCreate,
   ProviderView,
+  SessionView,
+  SettingValues,
+  SettingsPatchResponse,
+  SettingsSchemaResponse,
 } from './types'
 import { clearToken, getToken } from './store'
 
@@ -118,6 +125,36 @@ export const api = {
     request<ProviderView>('/providers', { method: 'POST', body: payload }),
   deleteProvider: (id: string) =>
     request<void>(`/providers/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+
+  listSessions: (signal?: AbortSignal) =>
+    request<ListResponse<SessionView>>('/sessions', { signal }),
+  listMessages: (sessionId: string, query: MessageQuery, signal?: AbortSignal) => {
+    const params = new URLSearchParams({
+      limit: String(query.limit),
+      offset: String(query.offset),
+    })
+    if (query.q.trim()) params.set('q', query.q.trim())
+    return request<MessageListResponse>(
+      `/sessions/${encodeURIComponent(sessionId)}/messages?${params.toString()}`,
+      { signal },
+    )
+  },
+
+  getSettings: (signal?: AbortSignal) => request<SettingValues>('/settings', { signal }),
+  getSettingsSchema: (signal?: AbortSignal) =>
+    request<SettingsSchemaResponse>('/settings/schema', { signal }),
+  patchSettings: (payload: SettingValues, signal?: AbortSignal) =>
+    request<SettingsPatchResponse>('/settings', {
+      method: 'PATCH',
+      body: payload,
+      signal,
+    }),
+
+  listAudit: (limit: number, offset: number, signal?: AbortSignal) =>
+    request<ListResponse<AuditEntry>>(
+      `/audit?${new URLSearchParams({ limit: String(limit), offset: String(offset) }).toString()}`,
+      { signal },
+    ),
 }
 
 export function errorMessage(error: unknown): string {

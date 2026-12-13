@@ -5,18 +5,27 @@ from __future__ import annotations
 from datetime import UTC, datetime
 from typing import Any
 
-from sqlalchemy import func, select
+from sqlalchemy import Select, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.adapters.db.models import (
     AdminTokenModel,
     AuditModel,
+    MessageModel,
     ModelModel,
     ProviderModel,
+    SessionModel,
     SettingModel,
 )
 from app.core.errors import AppError
-from app.domain.entities import ModelView, ProviderKind, ProviderView
+from app.domain.entities import (
+    AuditView,
+    MessageView,
+    ModelView,
+    ProviderKind,
+    ProviderView,
+    SessionView,
+)
 
 
 def _provider_view(row: ProviderModel, cipher: Any) -> ProviderView:
@@ -38,6 +47,43 @@ def _model_view(row: ModelModel) -> ModelView:
         label=row.label,
         context_window=row.context_window,
         status=row.status,
+    )
+
+
+def _session_view(row: SessionModel) -> SessionView:
+    return SessionView(
+        id=row.id,
+        bot_id=row.bot_id,
+        title=row.title,
+        kind=row.kind,
+        created_at=row.created_at,
+        last_active_at=row.last_active_at,
+        in_count=row.in_count,
+        out_count=row.out_count,
+    )
+
+
+def _message_view(row: MessageModel) -> MessageView:
+    return MessageView(
+        id=row.id,
+        session_id=row.session_id,
+        ts=row.ts,
+        direction=row.direction,
+        sender_id=row.sender_id,
+        sender_name=row.sender_name,
+        text=row.text,
+        status=row.status,
+    )
+
+
+def _audit_view(row: AuditModel) -> AuditView:
+    return AuditView(
+        id=row.id,
+        actor=row.actor,
+        action=row.action,
+        target=row.target,
+        created_at=row.created_at,
+        secret_value=row.secret_value,
     )
 
 
@@ -198,3 +244,72 @@ class SQLAuditRepository:
             AuditModel(actor=actor, action=action, target=target, created_at=datetime.now())
         )
         await self.session.flush()
+
+    async def list(self, limit: int, offset: int) -> tuple[list[AuditView], int]:
+        total = await self.count()
+        rows = (
+            await self.session.scalars(
+                select(AuditModel).order_by(AuditModel.id.desc()).limit(limit).offset(offset)
+            )
+        ).all()
+        return [_audit_view(row) for row in rows], total
+
+    async def count(self) -> int:
+        return int(await self.session.scalar(select(func.count(AuditModel.id))) or 0)
+
+
+class SQLSessionRepository:
+    def __init__(self, session: AsyncSession) -> None:
+        self.session = session
+
+    async def list(self) -> tuple[list[SessionView], int]:
+        total = await self.count()
+        rows = (
+            await self.session.scalars(
+                select(SessionModel).order_by(SessionModel.last_active_at.desc())
+            )
+        ).all()
+        return [_session_view(row) for row in rows], total
+
+    async def count(self) -> int:
+        return int(await self.session.scalar(select(func.count(SessionModel.id))) or 0)
+
+    async def get(self, session_id: str) -> SessionView | None:
+        row = await self.session.get(SessionModel, session_id)
+        return _session_view(row) if row else None
+
+
+class SQLMessageRepository:
+    def __init__(self, session: AsyncSession) -> None:
+        self.session = session
+
+    @staticmethod
+    def _with_query(stmt: Select[Any], q: str) -> Select[Any]:
+        if q:
+            needle = q.lower()
+            stmt = stmt.where(
+                or_(
+                    func.lower(MessageModel.text).contains(needle, autoescape=True),
+                    func.lower(MessageModel.sender_name).contains(needle, autoescape=True),
+                )
+            )
+        return stmt
+
+    async def list(
+        self, session_id: str, limit: int, offset: int, q: str
+    ) -> tuple[list[MessageView], int]:
+        total = await self.count(session_id, q)
+        stmt = (
+            self._with_query(select(MessageModel).where(MessageModel.session_id == session_id), q)
+            .order_by(MessageModel.ts.asc())
+            .limit(limit)
+            .offset(offset)
+        )
+        rows = (await self.session.scalars(stmt)).all()
+        return [_message_view(row) for row in rows], total
+
+    async def count(self, session_id: str, q: str) -> int:
+        stmt = self._with_query(
+            select(func.count(MessageModel.id)).where(MessageModel.session_id == session_id), q
+        )
+        return int(await self.session.scalar(stmt) or 0)

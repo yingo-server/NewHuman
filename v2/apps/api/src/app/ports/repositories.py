@@ -5,7 +5,13 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Protocol
 
-from app.domain.entities import ModelView, ProviderView
+from app.domain.entities import (
+    AuditView,
+    MessageView,
+    ModelView,
+    ProviderView,
+    SessionView,
+)
 
 
 class ModelRepository(Protocol):
@@ -40,3 +46,18 @@ class TokenRepository(Protocol):
 
 class AuditRepository(Protocol):
     async def record(self, actor: str, action: str, target: str) -> None: ...
+    async def list(self, limit: int, offset: int) -> tuple[list[AuditView], int]: ...
+    async def count(self) -> int: ...
+
+
+class SessionRepository(Protocol):
+    async def list(self) -> tuple[list[SessionView], int]: ...
+    async def count(self) -> int: ...
+    async def get(self, session_id: str) -> SessionView | None: ...
+
+
+class MessageRepository(Protocol):
+    async def list(
+        self, session_id: str, limit: int, offset: int, q: str
+    ) -> tuple[list[MessageView], int]: ...
+    async def count(self, session_id: str, q: str) -> int: ...

@@ -5,7 +5,7 @@ from __future__ import annotations
 from typing import Any
 
 from app.core.errors import AppError
-from app.domain.entities import SETTINGS_SCHEMA
+from app.domain.entities import SETTINGS_SCHEMA, settings_schema_items
 from app.ports.repositories import SettingRepository
 
 
@@ -13,6 +13,11 @@ class SettingsService:
     def __init__(self, settings_repo: SettingRepository, commit: Any) -> None:
         self.repo = settings_repo
         self._commit = commit
+
+    @staticmethod
+    def schema() -> list[dict[str, object]]:
+        """Serializable description of the server-side settings schema."""
+        return [item.model_dump(mode="json") for item in settings_schema_items()]
 
     async def get_all(self) -> dict[str, object]:
         stored = await self.repo.get_all()
