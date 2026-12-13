@@ -48,6 +48,10 @@ class Pipeline:
         self._prompts = PromptStore(getattr(settings, "prompt_dir", "data/prompts"))
         self._audit_tasks: set[asyncio.Task] = set()
 
+    async def _io(self, fn, *args, **kwargs):
+        """Run a blocking repo/disk call off the event loop."""
+        return await asyncio.to_thread(fn, *args, **kwargs)
+
     # ---------------- semantic recall ----------------
 
     async def _recall(self, gid: str, records: list[dict]) -> list[str]:
@@ -225,15 +229,15 @@ class Pipeline:
 
         candidate = _extract_candidate(main["content"])
         if candidate is None:
-            rec = (self.repo.add_out(gid, turn_id, "refused", "chat", trigger_ids,
-                                     main["content"], None, reason="silence")
+            rec = (await self._io(self.repo.add_out, gid, turn_id, "refused", "chat", trigger_ids,
+                                  main["content"], None, reason="silence")
                    if record else {"id": ""})
-            self.repo.append_post_turn(gid, {"id": turn_id, "ts": now_ts(), "decision": "refuse",
+            await self._io(self.repo.append_post_turn, gid, {"id": turn_id, "ts": now_ts(), "decision": "refuse",
                                              "category": "not_speakable", "recurrence": "one_off",
                                              "raw_text": main["content"], "post_text": "",
                                              "reason": "silence"})
-            self.repo.add_stats(gid, 0, 0, usage_total)
-            self.repo.debug_append(gid, {"id": turn_id, "ts": now_ts(), "source": "qq",
+            await self._io(self.repo.add_stats, gid, 0, 0, usage_total)
+            await self._io(self.repo.debug_append, gid, {"id": turn_id, "ts": now_ts(), "source": "qq",
                                          "mode": "chat", "steps": steps + [
                                              {"kind": "extract", "candidate": None},
                                              {"kind": "publish", "channel": "qq", "ok": False,
@@ -264,20 +268,20 @@ class Pipeline:
             published = bool(sent) and len(sent) == len(segments)
             # Only index what actually went out.
             spoken = "".join(sent) if sent else final_text
-            rec = (self.repo.add_out(gid, turn_id, status,
+            rec = (await self._io(self.repo.add_out, gid, turn_id, status,
                                      "chat", trigger_ids, candidate, spoken,
                                      reason=f"fast:{mode}")
                    if record else {"id": ""})
-            self.repo.add_stats(gid, 0, (1 if published else 0) if record else 0, usage_total)
+            await self._io(self.repo.add_stats, gid, 0, (1 if published else 0) if record else 0, usage_total)
             steps.append({"kind": "publish", "channel": "qq", "ok": published,
                           "sent": len(sent), "total": len(segments),
                           "message_id": rec.get("id", ""), "fast": True})
-            self.repo.append_post_turn(gid, {"id": turn_id, "ts": now_ts(),
+            await self._io(self.repo.append_post_turn, gid, {"id": turn_id, "ts": now_ts(),
                                              "decision": "fast", "category": "fast",
                                              "recurrence": "one_off", "raw_text": candidate,
                                              "post_text": spoken, "reason": f"fast:{mode}"})
             await self._index(gid, rec.get("id") or f"{turn_id}_out", spoken, "published")
-            self.repo.debug_append(gid, {"id": turn_id, "ts": now_ts(), "source": "qq",
+            await self._io(self.repo.debug_append, gid, {"id": turn_id, "ts": now_ts(), "source": "qq",
                                          "mode": mode, "steps": steps})
             audit_action = str(self.settings.fast_path_audit or "warn+memo").strip().lower()
             if publish and record and audit_action != "off":
@@ -299,7 +303,7 @@ class Pipeline:
         post_started = time.monotonic()
         try:
             result = await self.post.audit(candidate, post_context)
-            self.repo.debug_append(gid, {"id": turn_id, "ts": now_ts(),
+            await self._io(self.repo.debug_append, gid, {"id": turn_id, "ts": now_ts(),
                                          "source": "post-audit", "mode": mode,
                                          "steps": [{"kind": "post_audit",
                                                     "decision": result.decision,
@@ -320,7 +324,7 @@ class Pipeline:
                       "recurrence": result.recurrence, "reason": result.reason,
                       "usage": result.usage, "duration_ms": post_ms})
 
-        self.repo.append_post_turn(gid, {"id": turn_id, "ts": now_ts(),
+        await self._io(self.repo.append_post_turn, gid, {"id": turn_id, "ts": now_ts(),
                                          "decision": result.decision,
                                          "category": result.category,
                                          "recurrence": result.recurrence,
@@ -351,12 +355,12 @@ class Pipeline:
             else:
                 status = "draft"
                 safe_segments = requested
-            rec = (self.repo.add_out(gid, turn_id, status, "chat", trigger_ids,
+            rec = (await self._io(self.repo.add_out, gid, turn_id, status, "chat", trigger_ids,
                                      candidate, final_text, reason=result.reason)
                    if record else {"id": ""})
             # send first, then memo
             if result.needs_memo:
-                self.repo.create_memo(gid, "serious", result.category, result.reason,
+                await self._io(self.repo.create_memo, gid, "serious", result.category, result.reason,
                                       result.memo or result.reason, turn_id)
             steps.append({"kind": "publish", "channel": "qq", "ok": published,
                           "sent": len(safe_segments), "total": len(requested),
@@ -364,17 +368,17 @@ class Pipeline:
             # index the spoken line so later turns can recall it by meaning
             await self._index(gid, rec.get("id") or f"{turn_id}_out", final_text, "published")
         else:
-            rec = (self.repo.add_out(gid, turn_id, "refused", "chat", trigger_ids,
+            rec = (await self._io(self.repo.add_out, gid, turn_id, "refused", "chat", trigger_ids,
                                      candidate, None, reason=result.reason)
                    if record else {"id": ""})
             steps.append({"kind": "publish", "channel": "qq", "ok": False,
                           "message_id": rec["id"]})
             if result.needs_memo:
-                self.repo.create_memo(gid, "serious", result.category, result.reason,
+                await self._io(self.repo.create_memo, gid, "serious", result.category, result.reason,
                                       result.memo or result.reason, turn_id)
 
-        self.repo.add_stats(gid, 0, (1 if published else 0) if record else 0, usage_total)
-        self.repo.debug_append(gid, {"id": turn_id, "ts": now_ts(), "source": "qq",
+        await self._io(self.repo.add_stats, gid, 0, (1 if published else 0) if record else 0, usage_total)
+        await self._io(self.repo.debug_append, gid, {"id": turn_id, "ts": now_ts(), "source": "qq",
                                      "mode": "chat", "steps": steps})
 
         if result.category == "injection" and publish and record and sender:
@@ -400,8 +404,8 @@ class Pipeline:
                           turn_id: str, mode: str, sender: str = "") -> None:
         try:
             result = await self.post.audit(candidate, post_context)
-            self.repo.add_stats(gid, 0, 0, result.usage)
-            self.repo.debug_append(gid, {"id": turn_id, "ts": now_ts(),
+            await self._io(self.repo.add_stats, gid, 0, 0, result.usage)
+            await self._io(self.repo.debug_append, gid, {"id": turn_id, "ts": now_ts(),
                                          "source": "post-audit", "mode": mode,
                                          "steps": [{"kind": "post_audit",
                                                     "decision": result.decision,
@@ -417,14 +421,14 @@ class Pipeline:
             if result.decision == "pass" and not result.needs_memo:
                 return
             if result.decision in {"refuse", "replace"}:
-                self.repo.mark_style_negative(gid, turn_id)
+                await self._io(self.repo.mark_style_negative, gid, turn_id)
             action = str(self.settings.fast_path_audit or "warn+memo").strip().lower()
             if "warn" in action:
                 self.repo.add_security_event(gid, {
                     "kind": "fast_audit", "action": result.decision,
                     "note": f"{mode}: {result.reason}"[:180], "turn_id": turn_id})
             if "memo" in action and result.needs_memo:
-                self.repo.create_memo(gid, "serious", result.category, result.reason,
+                await self._io(self.repo.create_memo, gid, "serious", result.category, result.reason,
                                       result.memo or result.reason, turn_id)
             if result.category == "injection" and "warn" in action and sender:
                 await self.warn_injection(gid, sender, result.reason)
@@ -464,8 +468,9 @@ class Pipeline:
     # ---------------- edit turn ----------------
     async def run_edit(self, gid: str, text: str, emit=None) -> dict:
         turn_id = new_id("turn")
-        self.repo.append_dialogue(gid, "operator", text)
-        context = "\n".join(f"{e['role']}: {e['text']}" for e in self.repo.dialogue(gid, 40))
+        await self._io(self.repo.append_dialogue, gid, "operator", text)
+        entries = await self._io(self.repo.dialogue, gid, 40)
+        context = "\n".join(f"{e['role']}: {e['text']}" for e in entries)
 
         async def on_delta(chunk: str):
             if emit:
@@ -482,9 +487,9 @@ class Pipeline:
             on_delta=on_delta,
         )
         reply = normalize(data["content"])
-        self.repo.append_dialogue(gid, "assistant", reply)
-        self.repo.add_stats(gid, 0, 0, data["usage"])
-        self.repo.debug_append(gid, {"id": turn_id, "ts": now_ts(), "source": "web",
+        await self._io(self.repo.append_dialogue, gid, "assistant", reply)
+        await self._io(self.repo.add_stats, gid, 0, 0, data["usage"])
+        await self._io(self.repo.debug_append, gid, {"id": turn_id, "ts": now_ts(), "source": "web",
                                      "mode": "edit", "steps": [
                                          {"kind": "in", "texts": [text]},
                                          {"kind": "llm", "model": data["model"],

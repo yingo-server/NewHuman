@@ -1,5 +1,9 @@
 # Changelog
 
+## v0.17.16 — 2026-12-12
+
+- pipeline 回合内的落盘（add_out / add_stats / append_post_turn / debug_append / create_memo / mark_style_negative / 人格 edit 的 dialogue 读写）全部移入线程池，事件循环不再被回合写盘阻塞。
+- 安全事件（很小的写入）保留同步，避免过度调度。
 ## v0.17.15 — 2026-12-12
 
 - 新增 6 个发送/重排测试：分段部分发送返回、失败中止、租约丢失拒发、持租约可发、busy 批次重排、成功不重排。
