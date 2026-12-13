@@ -71,29 +71,54 @@ async def chat(bot_id: str, group_id: str, request: Request):
             raise HTTPException(403, "编辑口令不对。")
 
     target = get_app(bot_id)
-    queue: asyncio.Queue = asyncio.Queue()
+    queue: asyncio.Queue = asyncio.Queue(maxsize=256)
 
     async def emit(ev: dict):
-        await queue.put(ev)
+        try:
+            queue.put_nowait(ev)
+        except asyncio.QueueFull:
+            # Browser is gone or too slow: drop deltas, keep terminal events.
+            if ev.get("type") not in ("done", "error", "final"):
+                return
+            try:
+                queue.get_nowait()  # free one slot
+            except asyncio.QueueEmpty:
+                pass
+            try:
+                queue.put_nowait(ev)
+            except asyncio.QueueFull:
+                pass
 
     async def run():
         try:
             await target.web_turn(group_id, text, mode, emit=emit)
-        except Exception as e:  # noqa: BLE001
+        except Exception:  # noqa: BLE001
             log.exception("turn failed")
-            await queue.put({"type": "error", "message": "这一轮没有跑完。稍后重试；如果一直这样，请看服务日志。"})
+            try:
+                queue.put_nowait({"type": "error", "message": "这一轮没有跑完。稍后重试；如果一直这样，请看服务日志。"})
+            except asyncio.QueueFull:
+                pass
         finally:
-            await queue.put({"type": "done"})
+            try:
+                queue.put_nowait({"type": "done"})
+            except asyncio.QueueFull:
+                pass
 
     task = asyncio.create_task(run())
 
     async def gen():
-        yield "event: open\ndata: {}\n\n"
-        while True:
-            ev = await queue.get()
-            yield "data: " + json.dumps(ev, ensure_ascii=False) + "\n\n"
-            if ev.get("type") in ("done", "error"):
-                break
+        try:
+            yield "event: open\ndata: {}\n\n"
+            while True:
+                ev = await queue.get()
+                yield "data: " + json.dumps(ev, ensure_ascii=False) + "\n\n"
+                if ev.get("type") in ("done", "error"):
+                    break
+        finally:
+            # Client disconnected or stream ended: stop the background turn so
+            # it cannot keep writing into an unbounded queue / calling the model.
+            if not task.done():
+                task.cancel()
 
     return StreamingResponse(gen(), media_type="text/event-stream",
                              headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})

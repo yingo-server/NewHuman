@@ -147,7 +147,12 @@ class Pipeline:
                                owner: str = "") -> dict:
         turn_id = new_id("turn")
         trigger_ids = [r["id"] for r in records] if record else []
-        incoming = [f"{r['sender_name']}({r['sender_id'][-4:]}): {r['raw_text']}" for r in records]
+        # Cap each incoming line so a pasted wall of text cannot blow the
+        # context budget; the full text still lives in message.json.
+        def _clip(s: str, n: int = 2000) -> str:
+            s = str(s or "")
+            return s if len(s) <= n else s[:n] + "…"
+        incoming = [f"{r['sender_name']}({r['sender_id'][-4:]}): {_clip(r['raw_text'])}" for r in records]
         senders = {r.get("sender_id") for r in records}
         sender = records[-1]["sender_id"] if len(senders) == 1 and records else ""
         steps: list[dict] = [{"kind": "in", "texts": [r["raw_text"] for r in records]}]

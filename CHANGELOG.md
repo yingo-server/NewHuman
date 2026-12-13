@@ -1,5 +1,9 @@
 # Changelog
 
+## v0.17.17 — 2026-12-12
+
+- 流式 chat：SSE 队列设上限（256），客户端断开时取消后台回合，避免向无界队列持续写入与无谓模型调用。
+- 最新消息单条文本上限 2000 字（超出截断并加省略号），防止超长粘贴撑爆上下文预算；完整文本仍在 message.json。
 ## v0.17.16 — 2026-12-12
 
 - pipeline 回合内的落盘（add_out / add_stats / append_post_turn / debug_append / create_memo / mark_style_negative / 人格 edit 的 dialogue 读写）全部移入线程池，事件循环不再被回合写盘阻塞。
