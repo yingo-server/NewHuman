@@ -1,5 +1,10 @@
 # Changelog
 
+## v0.17.14 — 2026-12-12
+
+关键修复：
+- SQLite 迁移改为按“已应用集合”判断，而不是 MAX(version)。生产库存在 schema_version {1,2,3,10} 导致 004 被跳过、session_leases 表缺失，所有回合在获取会话租约时抛 “no such table”。现缺失迁移会被补齐。
+- 新增迁移乱序回归测试；总数 108 → 109。
 ## v0.17.13 — 2026-12-12
 
 - 修复 CI 缓存配置：移除不存在的 uv.lock 依赖 glob，web 缓存改用存在的 package-lock.json。

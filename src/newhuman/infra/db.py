@@ -34,19 +34,21 @@ def connect(root: str | Path) -> sqlite3.Connection:
     conn.execute("PRAGMA journal_mode=WAL")
     conn.execute("PRAGMA busy_timeout=5000")
     conn.execute("CREATE TABLE IF NOT EXISTS schema_version (version INTEGER NOT NULL)")
-    row = conn.execute("SELECT MAX(version) AS v FROM schema_version").fetchone()
-    current = int(row["v"] or 0)
+    applied = {int(r["version"]) for r in conn.execute("SELECT version FROM schema_version").fetchall()}
     for migration in sorted((Path(__file__).with_name("migrations")).glob("*.sql")):
         try:
             version = int(migration.stem.split("_", 1)[0])
         except ValueError:
             continue
-        if version <= current:
+        # Apply by *set membership*, not max(version): an out-of-order version
+        # (e.g. a later 010 already recorded) must not skip an earlier 004 that
+        # was never actually applied.
+        if version in applied:
             continue
         conn.executescript(migration.read_text(encoding="utf-8"))
         conn.execute("INSERT INTO schema_version(version) VALUES (?)", (version,))
         conn.commit()
-        current = version
+        applied.add(version)
     try:
         os.chmod(path, 0o600)
     except OSError:

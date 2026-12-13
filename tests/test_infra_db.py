@@ -20,3 +20,28 @@ def test_idempotency_claim_is_atomic(tmp_path):
     from newhuman.infra.db import claim
     assert claim(tmp_path, "qq:bot", "m1") is True
     assert claim(tmp_path, "qq:bot", "m1") is False
+
+
+def test_out_of_order_schema_version_still_applies_missing_migration(tmp_path):
+    """A stray higher version must not skip an earlier migration.
+
+    Production hit schema_version {1,2,3,10} with 004 never applied, so the
+    session_leases table was missing. Connect must fill the gap.
+    """
+    import sqlite3
+    from newhuman.infra.db import db_path, connect, _DB
+    root = tmp_path / "oops"
+    root.mkdir()
+    p = db_path(root)
+    c = sqlite3.connect(p)
+    c.execute("CREATE TABLE schema_version (version INTEGER NOT NULL)")
+    for v in (1, 2, 3, 10):
+        c.execute("INSERT INTO schema_version(version) VALUES (?)", (v,))
+    c.commit()
+    c.close()
+    _DB.pop(str(p.resolve()), None)
+    conn = connect(root)
+    tables = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+    assert "session_leases" in tables
+    versions = {r[0] for r in conn.execute("SELECT version FROM schema_version")}
+    assert 4 in versions
