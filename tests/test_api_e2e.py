@@ -137,3 +137,10 @@ def test_providers_crud(client):
     ps = client.get("/api/providers", headers=h()).json()["providers"]
     assert any(p["id"] == "e2e_prov" for p in ps)
     assert client.delete("/api/providers/e2e_prov", headers=h()).status_code == 200
+
+
+def test_validate_rejects_fractional_int(client):
+    r = client.post("/api/settings/validate",
+                    json={"max_tokens_main": "16.5"}, headers=h())
+    assert r.status_code == 200
+    assert r.json()["ok"] is False

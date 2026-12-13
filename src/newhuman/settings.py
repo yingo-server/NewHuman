@@ -100,7 +100,14 @@ def coerce_writable(payload: dict) -> tuple[dict, dict[str, str]]:
             unit = meta.get("unit")
             suffix = f"（{unit}）" if unit else ""
             try:
-                num: float | int = float(raw) if meta.get("type") == "float" else int(float(raw))
+                if meta.get("type") == "float":
+                    num: float | int = float(raw)
+                else:
+                    f = float(raw)
+                    if not f.is_integer():
+                        errors[key] = f"「{label}」要填整数{suffix}。"
+                        continue
+                    num = int(f)
             except (TypeError, ValueError):
                 errors[key] = f"「{label}」要填数字{suffix}。"
                 continue
