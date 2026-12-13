@@ -1,0 +1,99 @@
+@import 'tailwindcss';
+
+/* ------------------------------------------------------------------
+ * Design tokens — dark, restrained, terminal-grade.
+ * Custom color utilities (bg-, text-, border-) are exposed by @theme.
+ * ------------------------------------------------------------------ */
+@theme {
+  --color-bg: #0b0d10;
+  --color-surface-0: #0f1216;
+  --color-surface-1: #13171c;
+  --color-surface-2: #191e25;
+  --color-surface-3: #222932;
+  --color-line: #242b34;
+  --color-line-strong: #333d49;
+
+  --color-fg: #e6eaf0;
+  --color-muted: #99a3b1;
+  --color-faint: #67717f;
+
+  /* single accent: cold cyan */
+  --color-accent: #38bdf8;
+  --color-accent-hover: #55c9fa;
+  --color-accent-press: #22a8e0;
+  --color-accent-fg: #061018;
+
+  --color-success: #4ade80;
+  --color-warning: #fbbf24;
+  --color-danger: #f87171;
+
+  --shadow-panel: 0 1px 2px rgb(0 0 0 / 0.3), 0 8px 24px -16px rgb(0 0 0 / 0.6);
+  --shadow-panel-lg: 0 24px 64px -24px rgb(0 0 0 / 0.8);
+
+  --font-sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto,
+    "Helvetica Neue", "PingFang SC", "Microsoft YaHei", sans-serif;
+  --font-mono: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas,
+    "Liberation Mono", monospace;
+}
+
+@layer base {
+  *,
+  *::before,
+  *::after {
+    box-sizing: border-box;
+    border-color: var(--color-line);
+  }
+
+  html {
+    color-scheme: dark;
+    -webkit-text-size-adjust: 100%;
+  }
+
+  body {
+    margin: 0;
+    min-height: 100vh;
+    background: var(--color-bg);
+    color: var(--color-fg);
+    font-family: var(--font-sans);
+    font-size: 14px;
+    line-height: 1.5;
+    -webkit-font-smoothing: antialiased;
+    text-rendering: optimizeLegibility;
+  }
+
+  :focus-visible {
+    outline: none;
+  }
+
+  ::selection {
+    background: color-mix(in oklab, var(--color-accent) 30%, transparent);
+    color: var(--color-fg);
+  }
+
+  /* Thin, unobtrusive scrollbars matching the dark surface. */
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: var(--color-line-strong) transparent;
+  }
+  *::-webkit-scrollbar {
+    width: 8px;
+    height: 8px;
+  }
+  *::-webkit-scrollbar-thumb {
+    background: var(--color-line-strong);
+    border-radius: 8px;
+  }
+  *::-webkit-scrollbar-track {
+    background: transparent;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}

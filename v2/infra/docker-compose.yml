@@ -1,0 +1,78 @@
+# NewHuman v2 — local / production Compose stack.
+# All relative paths are resolved from this file's directory (v2/infra/).
+# Copy v2/.env.example -> v2/.env before starting (see infra/README.md).
+# Requires Docker Compose v2 with BuildKit (for the out-of-tree Dockerfile
+# and the extra `infra` build context used by the web image).
+
+name: newhuman-v2
+
+services:
+  db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    env_file:
+      - ../.env
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-newhuman}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-newhuman}
+      POSTGRES_DB: ${POSTGRES_DB:-newhuman}
+      PGDATA: /var/lib/postgresql/data/pgdata
+    volumes:
+      - db_data:/var/lib/postgresql/data
+    healthcheck:
+      # Escaped so the container shell expands values injected via env_file.
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+    networks:
+      - newhuman
+
+  api:
+    build:
+      context: ../apps/api
+      dockerfile: ../../infra/Dockerfile.api
+    restart: unless-stopped
+    env_file:
+      - ../.env
+    environment:
+      NEWHUMAN_DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-newhuman}:${POSTGRES_PASSWORD:-newhuman}@db:5432/${POSTGRES_DB:-newhuman}
+      NEWHUMAN_SECRET_KEY: ${NEWHUMAN_SECRET_KEY:-change-me-secret-key}
+      NEWHUMAN_FERNET_KEY: ${NEWHUMAN_FERNET_KEY:-change-me-fernet-key}
+      NEWHUMAN_ADMIN_PASSWORD: ${NEWHUMAN_ADMIN_PASSWORD:-change-me-admin-password}
+      NEWHUMAN_CORS_ORIGINS: ${NEWHUMAN_CORS_ORIGINS:-http://localhost:5173,http://localhost}
+      NEWHUMAN_LOG_LEVEL: ${NEWHUMAN_LOG_LEVEL:-INFO}
+    depends_on:
+      db:
+        condition: service_healthy
+    ports:
+      - "${API_PORT:-8000}:8000"
+    networks:
+      - newhuman
+
+  web:
+    build:
+      context: ../apps/web
+      dockerfile: ../../infra/Dockerfile.web
+      additional_contexts:
+        # Relative to the compose project directory (v2/infra).
+        infra: .
+      args:
+        VITE_API_BASE_URL: ${VITE_API_BASE_URL:-/api}
+    restart: unless-stopped
+    env_file:
+      - ../.env
+    depends_on:
+      - api
+    ports:
+      - "${WEB_PORT:-80}:80"
+    networks:
+      - newhuman
+
+networks:
+  newhuman:
+    driver: bridge
+
+volumes:
+  db_data:
