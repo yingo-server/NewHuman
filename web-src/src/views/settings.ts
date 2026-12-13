@@ -22,7 +22,7 @@ function opsHtml(ops: any, health: any, crashes: any): string {
 }
 
 export async function renderSettings(): Promise<string> {
-  const [settings, memos, modelData, initialPrompt, ops, health, crashes, profiles] = await Promise.all([
+  const [settings, memos, modelData, initialPrompt, ops, health, crashes, profiles, providerList, registry] = await Promise.all([
     req<any>("/api/settings"),
     req<any>("/api/memos").catch(() => ({ memos: [] })),
     req<any>("/api/models?provider=all").catch(() => ({ providers: [] })),
@@ -31,17 +31,21 @@ export async function renderSettings(): Promise<string> {
     req<any>("/api/health").catch(() => ({ checks: {} })),
     req<any>("/api/crashes").catch(() => null),
     req<any>("/api/profiles").catch(() => ({ active: "default", profiles: [] })),
+    req<any>("/api/providers").catch(() => ({ providers: [] })),
+    req<any>("/api/model-registry").catch(() => ({ models: [] })),
   ]);
   state.profiles = profiles.profiles ?? [];
   state.activeProfile = profiles.active ?? "default";
   state.loadedPrompt = "main";
+  const registryRows: any[] = registry.models ?? [];
+  const registryIds: string[] = registryRows.map((m: any) => m.id);
   const modelIds: string[] = [];
   for (const pv of (modelData.providers ?? [])) {
     for (const m of (pv.models ?? [])) {
       if (m.id && !modelIds.includes(m.id)) modelIds.push(m.id);
     }
   }
-  const datalist = `<datalist id="model-options">${modelIds.map((m) => `<option value="${esc(m)}"></option>`).join("")}</datalist>`;
+  const datalist = `<datalist id="model-options">${registryIds.map((m) => `<option value="${esc(m)}"></option>`).join("")}</datalist>`;
   const memoRows = (memos.memos ?? []).map((m: any) =>
     `<div class="row"><div class="row-main">
       <div class="row-name" data-raw>${esc(m.reason || m.category || m.memo_id)}</div>
@@ -65,11 +69,13 @@ export async function renderSettings(): Promise<string> {
     ["profiles", t("settings.tab_profiles")],
     ["prompts", t("settings.tab_prompts")],
     ["models", t("settings.tab_models")],
+    ["registry", t("settings.tab_registry")],
     ["memory", t("settings.tab_memory")],
     ["ops", t("settings.tab_ops")],
   ];
   if (!tabDefs.some(([id]) => id === state.settingsTab)) state.settingsTab = "profiles";
 
+  const MODEL_REF_KEYS = new Set(["main_model", "post_model", "edit_model", "flame_model", "debate_model", "vision_model", "embed_model"]);
   const fieldRow = (x: any): string => {
     const badge = `<span class="src src-${x.source}">${SOURCE[x.source] ?? x.source}</span>`;
     const restart = x.restart ? `<span class="src src-restart">${t("settings.restart_badge")}</span>` : "";
@@ -85,7 +91,7 @@ export async function renderSettings(): Promise<string> {
           const label = typeof o === "string" ? o : (o.label ?? o.value);
           return `<option value="${esc(val)}"${String(val) === String(x.value) ? " selected" : ""}>${esc(label)}</option>`;
         }).join("")}</select>`
-      : `<input data-key="${esc(x.key)}" data-orig="${esc(String(x.value ?? ""))}" value="${esc(x.value ?? "")}" type="${x.secret ? "password" : "text"}">`;
+      : `<input data-key="${esc(x.key)}" data-orig="${esc(String(x.value ?? ""))}" value="${esc(x.value ?? "")}" type="${x.secret ? "password" : "text"}"${MODEL_REF_KEYS.has(x.key) ? ' list="model-options" placeholder="模型库 ID"' : ""}>`;
     const label = x.label_key ? t(x.label_key as MsgKey) : (x.label ?? x.key);
     const help = x.help_key ? t(x.help_key as MsgKey) : x.help;
     return `<label class="field"><span>${esc(label)} ${badge} ${restart}</span>
@@ -153,10 +159,31 @@ export async function renderSettings(): Promise<string> {
     + card(t("settings.pending_memos"), memoRows)
     + card(t("settings.danger"), `<div class="toolbar"><button class="danger" data-act="settings-reset-all">${t("settings.clear_overrides")}</button></div>`);
 
+  const providerOpts = (providerList.providers ?? []).map((p: any) =>
+    `<option value="${esc(p.id)}">${esc(p.name || p.id)}</option>`).join("")
+    || `<option value="default">default</option>`;
+  const registryList = registryRows.length ? registryRows.map((m: any) =>
+    `<div class="row"><div class="row-main">
+      <div class="row-name mono" data-raw>${esc(m.id)}</div>
+      <div class="row-meta" data-raw>${esc(m.model)} · ${esc(m.provider)}${m.label ? " · " + esc(m.label) : ""}</div>
+    </div><button class="danger" data-act="mr-del" data-id="${esc(m.id)}">${t("common.delete")}</button></div>`).join("")
+    : `<div class="notice">${t("settings.model_registry_empty")}</div>`;
+  const modelRegistryPanel = card(t("settings.model_registry"), `
+      <p class="muted">${t("settings.model_registry_help")}</p>
+      <div class="form-grid">
+        <label class="field"><span>${t("settings.model_provider")}</span><select id="mr-provider">${providerOpts}</select></label>
+        <label class="field"><span>${t("settings.model_name")}</span><input id="mr-model" placeholder="gpt-4o-mini"></label>
+        <label class="field"><span>${t("settings.model_id")}</span><input id="mr-id" placeholder="${esc(t("settings.model_id_ph"))}"></label>
+        <label class="field"><span>${t("settings.model_label")}</span><input id="mr-label" placeholder="${esc(t("settings.model_label_ph"))}"></label>
+      </div>
+      <div class="toolbar"><button id="mr-add" class="primary">${t("settings.model_add")}</button></div>
+      ${registryList}`);
+
   const panels: Record<string, string> = {
     profiles: profileCard,
     prompts: promptsCard,
     models: modelsPanel,
+    registry: modelRegistryPanel,
     memory: memoryPanel,
     ops: opsPanel,
   };

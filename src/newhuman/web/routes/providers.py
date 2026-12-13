@@ -54,6 +54,44 @@ def providers_delete(provider_id: str):
         raise HTTPException(404, "找不到这个 Provider。")
     return {"ok": True}
 
+
+@router.get("/api/model-registry")
+def model_registry():
+    from newhuman.providers import load_model_registry, public_model
+    return {"models": [public_model(m) for m in load_model_registry(settings.data_root)]}
+
+
+@router.post("/api/model-registry")
+async def model_registry_save(request: Request):
+    from newhuman.providers import (
+        load_providers, load_model_registry, public_model, upsert_model_registry,
+    )
+    body = await request.json()
+    if not isinstance(body, dict) or not str(body.get("model") or "").strip():
+        raise HTTPException(400, "请填写模型名称。")
+    provider = str(body.get("provider") or "default").strip()
+    known = {p.get("id") for p in load_providers(settings.data_root)} | {"default"}
+    if provider not in known:
+        raise HTTPException(400, "供应商不存在，请先在供应商页添加。")
+    try:
+        items = upsert_model_registry(settings.data_root, body)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc))
+    mid = str(body.get("id") or "").strip()
+    saved = next((public_model(m) for m in items if m.get("id") == mid), None)
+    if saved is None:
+        saved = public_model(items[-1])
+    return {"ok": True, "model": saved,
+            "models": [public_model(m) for m in load_model_registry(settings.data_root)]}
+
+
+@router.delete("/api/model-registry/{model_id}")
+def model_registry_delete(model_id: str):
+    from newhuman.providers import remove_model_registry
+    if not remove_model_registry(settings.data_root, model_id):
+        raise HTTPException(404, "找不到这个模型 ID。")
+    return {"ok": True}
+
 @router.get("/api/models")
 async def models_list(provider: str = "default"):
     if provider == "all":

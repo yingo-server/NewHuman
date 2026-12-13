@@ -181,6 +181,121 @@ def refresh_models(data_root: str | Path, settings=None, timeout: float = 15.0) 
 
 MODELS_CACHE_FILE = "models_cache.json"
 
+MODELS_REGISTRY_FILE = "models.json"
+
+
+def models_registry_path(data_root: str | Path) -> Path:
+    return Path(data_root) / MODELS_REGISTRY_FILE
+
+
+def load_model_registry(data_root: str | Path) -> list[dict[str, Any]]:
+    path = models_registry_path(data_root)
+    if not path.exists():
+        return []
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except Exception:
+        return []
+    items = data.get("models") if isinstance(data, dict) else None
+    if not isinstance(items, list):
+        return []
+    return [x for x in items if isinstance(x, dict) and x.get("id")]
+
+
+def save_model_registry(data_root: str | Path, items: list[dict[str, Any]]) -> None:
+    path = models_registry_path(data_root)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(path.suffix + ".tmp")
+    tmp.write_text(
+        json.dumps({"schema": 1, "models": items}, ensure_ascii=False, indent=2) + "\n",
+        encoding="utf-8")
+    os.replace(tmp, path)
+    try:
+        os.chmod(path, 0o600)
+    except OSError:
+        pass
+
+
+def make_model_id(name: str, taken: set[str] | None = None) -> str:
+    """Derive a stable, unique id from a model name."""
+    import re
+    taken = taken or set()
+    base = re.sub(r"[^a-z0-9]+", "-", (name or "").lower()).strip("-")[:40] or "model"
+    if base not in taken:
+        return base
+    import uuid
+    while True:
+        cand = f"{base}-{uuid.uuid4().hex[:4]}"
+        if cand not in taken:
+            return cand
+
+
+def upsert_model_registry(data_root: str | Path, item: dict[str, Any]) -> list[dict[str, Any]]:
+    items = load_model_registry(data_root)
+    mid = str(item.get("id") or "").strip()
+    model = str(item.get("model") or "").strip()
+    if not model:
+        raise ValueError("model name is required")
+    if not mid:
+        # Reuse an existing id for the same provider+model so re-adding the
+        # same model updates it instead of creating a duplicate.
+        for existing in items:
+            if existing.get("model") == model and str(existing.get("provider") or "default") == str(item.get("provider") or "default"):
+                mid = str(existing.get("id"))
+                break
+    if not mid:
+        mid = make_model_id(model, {x.get("id") for x in items})
+    record = {
+        "id": mid,
+        "model": model,
+        "provider": str(item.get("provider") or "default").strip() or "default",
+        "label": str(item.get("label") or "").strip(),
+    }
+    for i, existing in enumerate(items):
+        if existing.get("id") == mid:
+            items[i] = {**existing, **record, "id": mid}
+            break
+    else:
+        items.append(record)
+    save_model_registry(data_root, items)
+    return items
+
+
+def remove_model_registry(data_root: str | Path, mid: str) -> bool:
+    items = load_model_registry(data_root)
+    left = [x for x in items if x.get("id") != mid]
+    if len(left) == len(items):
+        return False
+    save_model_registry(data_root, left)
+    return True
+
+
+def resolve_model_ref(data_root: str | Path, ref: str,
+                      default_provider: str = "default") -> tuple[str, str]:
+    """Map a configured model reference to (provider_id, real_model_name).
+
+    A reference matching a registry id resolves to its provider + model name;
+    anything else (legacy plain model names) falls back to default_provider.
+    """
+    ref = (ref or "").strip()
+    if ref:
+        for m in load_model_registry(data_root):
+            if m.get("id") == ref:
+                return (str(m.get("provider") or default_provider or "default"),
+                        str(m.get("model") or ref))
+    return (default_provider or "default", ref)
+
+
+def public_model(item: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "id": item.get("id", ""),
+        "model": item.get("model", ""),
+        "provider": item.get("provider", "default"),
+        "label": item.get("label", ""),
+        "capabilities": detect_capabilities(str(item.get("model") or item.get("id") or "")),
+    }
+
+
 
 def models_cache_path(data_root: str | Path) -> Path:
     return Path(data_root) / MODELS_CACHE_FILE

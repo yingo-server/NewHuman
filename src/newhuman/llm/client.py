@@ -68,24 +68,45 @@ class LLMClient:
         self.client = AsyncOpenAI(base_url=self.provider["base_url"],
                                   api_key=self.provider["api_key"] or "EMPTY")
 
-    def _chain(self, model: str) -> list[str]:
-        chain = [model]
+    def _chain(self, model: str, provider: str = "") -> list[tuple[str, str]]:
+        """Return [(provider_id, real_model_name), ...] resolving registry ids."""
+        from newhuman.providers import resolve_model_ref
+        root = self.settings.data_root
+        chain: list[tuple[str, str]] = [resolve_model_ref(root, model, provider)]
         for item in (self.settings.model_fallbacks or "").split(","):
             name = item.strip()
-            if name and name not in chain:
-                chain.append(name)
+            if not name:
+                continue
+            resolved = resolve_model_ref(root, name, provider)
+            if resolved not in chain:
+                chain.append(resolved)
         return chain
+
+    def _client_for(self, provider_id: str) -> "LLMClient":
+        """Return a client bound to provider_id (cached on this instance)."""
+        cur = self.provider.get("id") or "default"
+        if not provider_id or provider_id == cur:
+            return self
+        cache = getattr(self, "_clients", None)
+        if cache is None:
+            cache = {}
+            self._clients = cache
+        if provider_id not in cache:
+            from newhuman.providers import resolve_provider
+            cache[provider_id] = LLMClient(
+                self.settings, resolve_provider(self.settings.data_root, self.settings, provider_id))
+        return cache[provider_id]
 
     async def embed(self, text: str, provider: str = "") -> list[float] | None:
         """Return an embedding, or None when no embedding model is reachable."""
-        model = (self.settings.embed_model or "").strip()
-        if not model or not text.strip():
+        ref = (self.settings.embed_model or "").strip()
+        if not ref or not text.strip():
             return None
-        client = self
-        pid = provider or getattr(self.settings, "embed_provider", "") or "default"
-        if pid and pid != (self.provider.get("id") or "default"):
-            from newhuman.providers import resolve_provider
-            client = LLMClient(self.settings, resolve_provider(self.settings.data_root, self.settings, pid))
+        from newhuman.providers import resolve_model_ref
+        pid, model = resolve_model_ref(
+            self.settings.data_root, ref,
+            provider or getattr(self.settings, "embed_provider", "") or "default")
+        client = self._client_for(pid)
         try:
             resp = await client.client.embeddings.create(model=model, input=text[:2000])
             return list(resp.data[0].embedding)
@@ -96,11 +117,8 @@ class LLMClient:
                    thinking: str = "off", max_tokens: int = 600, provider: str = "",
                    images: list[str] | None = None) -> dict:
         last: Exception | None = None
-        client = self
-        if provider and provider != (self.provider.get("id") or "default"):
-            from newhuman.providers import resolve_provider
-            client = LLMClient(self.settings, resolve_provider(self.settings.data_root, self.settings, provider))
-        for name in self._chain(model):
+        for pid, name in self._chain(model, provider):
+            client = self._client_for(pid)
             try:
                 resp = await client.client.chat.completions.create(
                     model=name,
@@ -145,7 +163,7 @@ class LLMClient:
                 }
             except Exception as e:  # noqa: BLE001
                 last = e
-                log.warning("model %s failed: %s", name, e)
+                log.warning("model %s (%s) failed: %s", name, pid, e)
         raise RuntimeError(
             f"模型不可用：{model} 及其回退链均失败。"
             f"检查「供应商」页的接口地址与密钥，或在设置页更换模型名。"
@@ -156,11 +174,8 @@ class LLMClient:
                      provider: str = "", images: list[str] | None = None) -> dict:
         """Stream deltas through on_delta, return the same shape as chat()."""
         last: Exception | None = None
-        client = self
-        if provider and provider != (self.provider.get("id") or "default"):
-            from newhuman.providers import resolve_provider
-            client = LLMClient(self.settings, resolve_provider(self.settings.data_root, self.settings, provider))
-        for name in self._chain(model):
+        for pid, name in self._chain(model, provider):
+            client = self._client_for(pid)
             try:
                 stream = await client.client.chat.completions.create(
                     model=name,
@@ -197,7 +212,7 @@ class LLMClient:
                 content = strip_reasoning("".join(parts))
                 if not content:
                     retry = await client.chat(
-                        model=name, system=system,
+                        model=name, provider=pid, system=system,
                         user=user + "\n\n上一次你只输出了思考过程。这次直接给出最终结果，不要任何解释。",
                         temperature=temperature, thinking="off", max_tokens=max_tokens,
                     )

@@ -1,5 +1,14 @@
 # Changelog
 
+## v0.18.0 — 2026-12-12
+
+模型库（模型注册表）：提供商与模型解耦。
+
+- 新增 data/models.json 模型注册表：每条 {id, model, provider, label}，id 全局唯一（留空按模型名自动生成，重名自动加后缀；同 provider+model 重复添加则复用原 id）。
+- 新增 /api/model-registry 的 GET/POST/DELETE；POST/DELETE 受编辑口令保护，GET 纳入敏感读。
+- 模型引用解析：main/post/edit/flame/debate/vision/embed 及 model_fallbacks 填模型库 ID 时，LLM 客户端自动解析成 (provider, 真实模型名) 并按 provider 选择客户端；未登记的普通模型名保持旧行为，完全向后兼容。
+- 设置页新增「模型库」标签：选提供商、填模型名即可添加，自动分配/显示唯一 ID；模型字段改为可输入 ID 并带 datalist 自动补全。
+- 新增 9 个测试（注册表 CRUD/去重/解析、LLM 链解析、API CRUD/未知提供商拒绝），总数 115 → 124。
 ## v0.17.17 — 2026-12-12
 
 - 流式 chat：SSE 队列设上限（256），客户端断开时取消后台回合，避免向无界队列持续写入与无谓模型调用。

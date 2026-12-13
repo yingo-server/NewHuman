@@ -144,3 +144,20 @@ def test_validate_rejects_fractional_int(client):
                     json={"max_tokens_main": "16.5"}, headers=h())
     assert r.status_code == 200
     assert r.json()["ok"] is False
+
+
+def test_model_registry_crud(client):
+    r = client.post("/api/model-registry",
+                    json={"model": "gpt-4o-mini", "provider": "default"}, headers=h())
+    assert r.status_code == 200, r.text
+    mid = r.json()["model"]["id"]
+    models = client.get("/api/model-registry", headers=h()).json()["models"]
+    assert any(m["id"] == mid for m in models)
+    assert client.delete(f"/api/model-registry/{mid}", headers=h()).status_code == 200
+    assert not any(m["id"] == mid for m in client.get("/api/model-registry", headers=h()).json()["models"])
+
+
+def test_model_registry_rejects_unknown_provider(client):
+    r = client.post("/api/model-registry",
+                    json={"model": "x", "provider": "nope"}, headers=h())
+    assert r.status_code == 400

@@ -367,6 +367,15 @@ document.addEventListener("click", async (e) => {
           : `<div class="notice bad">${esc(t("providers.test_fail", { id: pid, error: r.error || t("common.unknown_reason") }))}</div>`;
         return;
       }
+      if (act === "mr-del") {
+        const mid = target.dataset.id || "";
+        if (!mid) return;
+        await req(`/api/model-registry/${encodeURIComponent(mid)}`, { method: "DELETE" });
+        toast(t("settings.model_deleted"));
+        viewCache.delete(state.view);
+        await appHooks.render(true);
+        return;
+      }
       if (act === "pv-del") {
         const pid = target.dataset.id || "";
         if (!pid || !window.confirm(t("providers.delete_confirm", { id: pid }))) return;
@@ -543,6 +552,18 @@ document.addEventListener("click", async (e) => {
         rememberPw("");
         if (msg) { msg.hidden = false; msg.textContent = (e as Error).message; }
       }
+      return;
+    }
+    if (id === "mr-add") {
+      const val = (k: string) => (document.getElementById(k) as HTMLInputElement | HTMLSelectElement | null)?.value.trim() ?? "";
+      const body = { provider: val("mr-provider"), model: val("mr-model"), id: val("mr-id"), label: val("mr-label") };
+      if (!body.model) { toast(t("settings.model_name_required"), true); return; }
+      try {
+        await post("/api/model-registry", body);
+        toast(t("settings.model_added"));
+        viewCache.delete(state.view);
+        await appHooks.render(true);
+      } catch (e) { toast((e as Error).message, true); }
       return;
     }
     if (id === "pv-new") {
