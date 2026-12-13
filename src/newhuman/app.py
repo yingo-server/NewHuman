@@ -39,8 +39,9 @@ class App:
         )
 
         async def flush(gid: str, records: list[dict]):
-            await self.pipeline.run_chat(gid, records, publish=True)
+            result = await self.pipeline.run_chat(gid, records, publish=True)
             self.changed(gid)
+            return result
 
         self.debouncer = Debouncer(flush, window=settings.debounce_seconds)
         self._stats_task: asyncio.Task | None = None

@@ -272,7 +272,7 @@ class Repo:
 
     def recent_context(self, gid: str, limit: int = 12) -> list[str]:
         out: list[str] = []
-        sent = {"sent", "replaced", "sent_fast"}
+        sent = {"sent", "replaced", "sent_fast", "partial", "partial_fast"}
         for rec in self.messages(gid, 200)[-limit * 2:]:
             if rec["dir"] == "in":
                 out.append(f"{rec['sender_name']}({rec['sender_id'][-4:]})：{rec['raw_text']}")
@@ -285,7 +285,7 @@ class Repo:
             r.get("post_text") or r.get("raw_text")
             for r in self.messages(gid, 300)
             if r["dir"] == "out"
-            and r["status"] in ("sent", "replaced", "sent_fast")
+            and r["status"] in ("sent", "replaced", "sent_fast", "partial", "partial_fast")
             and r.get("kind") == "chat"
             and not r.get("style_negative")
         ]
@@ -401,7 +401,7 @@ class Repo:
 
     def count_messages(self, gid: str) -> dict:
         records = self.messages(gid, 100000)
-        sent = {"sent", "replaced", "sent_fast"}
+        sent = {"sent", "replaced", "sent_fast", "partial", "partial_fast"}
         return {
             "in_count": sum(1 for r in records if r["dir"] == "in"),
             "out_count": sum(1 for r in records if r["dir"] == "out" and r.get("status") in sent),
@@ -610,9 +610,11 @@ class Repo:
     def memo(self, gid: str, memo_id: str, status: str = "pending") -> dict | None:
         return read_json(self.gdir(gid) / "memos" / status / f"{memo_id}.json", None)
 
-    def mark_memo_read(self, gid: str) -> int:
+    def mark_memo_read(self, gid: str, memo_id: str | None = None) -> int:
         count = 0
         for memo in self.memos(gid, "pending"):
+            if memo_id is not None and memo.get("id") != memo_id:
+                continue
             if not memo.get("read"):
                 memo["read"] = True
                 write_json(self.gdir(gid) / "memos" / "pending" / f"{memo['id']}.json", memo)

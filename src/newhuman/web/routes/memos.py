@@ -19,7 +19,7 @@ def memos():
 
 @router.post("/api/memos/{bot_id}/{group_id}/{memo_id}/read")
 def memo_read(bot_id: str, group_id: str, memo_id: str):
-    get_app(bot_id).repo.mark_memo_read(group_id)
+    get_app(bot_id).repo.mark_memo_read(group_id, memo_id)
     return {"ok": True}
 
 

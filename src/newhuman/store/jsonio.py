@@ -6,8 +6,10 @@ from __future__ import annotations
 import json
 import logging
 import os
+import shutil
 import tempfile
 import threading
+import time
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
@@ -19,6 +21,13 @@ except ImportError:  # pragma: no cover
 
 _locks: dict[str, threading.RLock] = {}
 _guard = threading.Lock()
+
+class CorruptJSON(RuntimeError):
+    """Raised by update_json when the file exists but cannot be parsed.
+
+    Refusing to overwrite keeps the damaged data on disk for recovery instead
+    of silently replacing it with an empty structure.
+    """
 
 
 def lock_for(path: str | Path) -> threading.RLock:
@@ -60,6 +69,16 @@ def ensure_dir(path: str | Path) -> Path:
     return p
 
 
+def _backup_corrupt(p: Path) -> Path | None:
+    """Copy a corrupt file to a unique sibling, leaving the original intact."""
+    corrupt = p.with_name(f"{p.name}.corrupt-{int(time.time())}-{os.getpid()}")
+    try:
+        shutil.copy2(p, corrupt)
+        return corrupt
+    except OSError:
+        return None
+
+
 def read_json(path: str | Path, default: Any = None) -> Any:
     p = Path(path)
     if not p.exists():
@@ -68,14 +87,12 @@ def read_json(path: str | Path, default: Any = None) -> Any:
         try:
             return json.loads(p.read_text(encoding="utf-8"))
         except Exception:
-            # Never let a corrupt file be silently replaced by an empty one.
-            corrupt = p.with_name(f"{p.name}.corrupt-{int(__import__('time').time())}")
-            try:
-                p.replace(corrupt)
-            except OSError:
-                pass
+            # Do not move or clear the file: keep it for recovery and return the
+            # default only for this read.
+            corrupt = _backup_corrupt(p)
             logging.getLogger("newhuman.store").error(
-                "corrupt_json file=%s backed_up=%s", p, corrupt.name)
+                "corrupt_json file=%s backed_up=%s",
+                p, corrupt.name if corrupt else "(failed)")
             return default
 
 
@@ -99,11 +116,25 @@ def write_json(path: str | Path, data: Any) -> None:
             raise
 
 
+def _read_for_update(p: Path, default: Any) -> Any:
+    """Read for a read-modify-write. Raises if an existing file is corrupt."""
+    if not p.exists():
+        return default
+    try:
+        return json.loads(p.read_text(encoding="utf-8"))
+    except Exception as exc:
+        corrupt = _backup_corrupt(p)
+        logging.getLogger("newhuman.store").error(
+            "corrupt_json_on_write file=%s backed_up=%s",
+            p, corrupt.name if corrupt else "(failed)")
+        raise CorruptJSON(f"{p} is corrupt; refusing to overwrite") from exc
+
+
 def update_json(path: str | Path, default: Any, mutate) -> Any:
-    """Read-modify-write under one lock."""
+    """Read-modify-write under one lock. Never overwrites a corrupt file."""
     p = Path(path)
     with file_lock(p):
-        data = read_json(p, default)
+        data = _read_for_update(p, default)
         mutate(data)
         write_json(p, data)
         return data

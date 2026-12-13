@@ -1,5 +1,34 @@
 # Changelog
 
+## v0.17.9 — 2026-12-12
+
+审查遗留的 P1/P2 全部处理。
+
+回合与发送正确性：
+- 会话租约增加心跳续期（每 60s），并在发送前用 owner 做 fencing 校验；失去租约则拒发。
+- 分段发送返回实际已发送片段，派生 sent/partial/failed 状态；超过 3 段或中途失败不再记为完整成功，索引进度只保留真正发出的内容。
+- busy 批次不再静默丢弃：debouncer 检测到 busy 会把记录放回缓冲并退避重试。
+- post 审计 token 不再重复计入统计（接续上一版）。
+
+存储健壮性：
+- JSON 损坏时读路径复制备份、保留原文件；写路径遇到损坏抛 CorruptJSON 拒绝覆盖，避免用空数据重写历史。
+- 幂等 claim 在存储错误时改为按“已处理”拒绝（at-most-once），避免重复外发。
+
+并发与性能：
+- get_app 加锁双检；notify 通过事件循环 call_soon_threadsafe 投递，修复跨线程队列错误。
+- turn 开头的 recent/own/dialogue 读盘移入线程池，减少事件循环阻塞。
+- 限流与鉴权失败字典按容量清理；模式识别改为基于整批消息。
+
+配置与文档：
+- Settings.from_env 数字变量非法时回退默认并告警，不再启动崩溃。
+- resolve_env_file 与 _load_dotenv 共用同一候选顺序。
+- /api/settings/validate 复用保存时同一套强制转换（int/float 一致）。
+- memo 已读按 memo_id 精确标记。
+- persona 约束/事实识别改为句首规则，避免“要下雨了”“你在干嘛”误判。
+- strip_stage 不再删除含第三人称的普通括号备注（如“（他笑了）”）。
+- 修正 ARCHITECTURE 版本/命令/推送机制、install.sh 日志命令、README 命令。
+
+测试：新增 lease 续期/fencing、JSON 损坏保护、persona 误判等，总数 87 → 93。
 ## v0.17.8 — 2026-12-12
 
 全栈深度审查后的安全与正确性修复。

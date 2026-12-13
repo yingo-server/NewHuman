@@ -1,6 +1,6 @@
 # NewHuman 架构
 
-> 适用于 v0.17.0。字段规范见 `SCHEMA.md`；理论背景见 `start.md`。
+> 适用于 v0.17.8。字段规范见 `SCHEMA.md`；理论背景见 `start.md`。
 
 ## 1. 定位
 
@@ -185,7 +185,7 @@ src/newhuman/
 ├─ context.py          三个提示词 + 主对话 / 后处理上下文装配
 ├─ settings.py         环境变量配置
 ├─ version.py          版本、作者、许可证的唯一来源
-├─ cli.py              命令行：serve / chat / status / groups / memo
+├─ cli.py              命令行：serve / chat / status / sessions / providers / config / set / profile / infra / memory / logs / restart / memo / api
 ├─ console.py          NewHuman 交互菜单
 ├─ llm/client.py       OpenAI 兼容客户端：回退链、流式、usage、思考开关
 ├─ post/gate.py        后处理：润色、判定、JSON 契约、解析重试
@@ -200,7 +200,7 @@ src/newhuman/
 │   └─ prompt_store.py 提示词文件
 ├─ runner_official.py  qq-botpy，多机器人，被动优先 / 主动可选
 ├─ runner_v11.py       NoneBot2 + OneBot v11
-└─ web_server.py       FastAPI + SSE
+└─ web_server.py       FastAPI (WebSocket /ws 推送)
 
 web-src/                前端源码，CI 构建，服务器只下载产物
 ```
@@ -237,7 +237,7 @@ gate      只判定与润色，不发布
 
 前端是 TypeScript，CI 构建后发布到 Release 的 `web-latest`，
 服务器只下载产物，不在本地编译。视图有 8 秒缓存，
-服务端通过 SSE 推送变更通知。
+服务端通过 WebSocket `/ws` 推送变更通知。
 
 群备注：桌面右键、移动端长按。
 
@@ -329,7 +329,7 @@ v1/v2 并行层已合并。规则：
 - 只有一个运行时写入路径：`App` + `Pipeline` + JSON 会话状态。
 - SQLite 仍是可查询索引：messages / turns / events / idempotency，不承接对话状态。
 - persona、memo、prompt、settings 继续以现有存储为唯一来源。
-- `NewHuman infra stats|backfill` 用于索引维护；不再提供 `NewHuman v2`。
+- `newhuman infra stats|backfill`（或 `python -m newhuman.cli infra`）用于索引维护；不再提供 `NewHuman v2`。
 
 ### 人格状态
 

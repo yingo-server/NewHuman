@@ -35,6 +35,14 @@ class RateLimiter:
 
     def allow(self, group_id: str, sender_id: str) -> bool:
         now = time.time()
+        # Bound memory: drop empty buffers occasionally.
+        if len(self.user_hits) + len(self.group_hits) > 2048:
+            for key, buf in list(self.user_hits.items()):
+                if not buf or buf[-1] < now - 120:
+                    self.user_hits.pop(key, None)
+            for gid, buf in list(self.group_hits.items()):
+                if not buf or buf[-1] < now - 120:
+                    self.group_hits.pop(gid, None)
         ub = self.user_hits.setdefault((group_id, sender_id), deque())
         self._prune(ub, now, 60)
         gb = self.group_hits.setdefault(group_id, deque())

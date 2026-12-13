@@ -29,12 +29,24 @@ MODE_HINT = {
 }
 
 _ACTION = re.compile(r"笑|叹|沉默|摇头|点头|耸肩|摊手|挑眉|冷笑|皱眉|停顿|深呼吸|扶额|无语|咳咳")
-# Imperatives / prohibitions: the constraint ledger.
+# Constraint ledger: match imperatives at the start of a clause, not any
+# substring (e.g. "要下雨了" must not become a rule). A clause starts at the
+# string start or after punctuation / whitespace.
+_CLAUSE = re.compile(r"(?:^|[。！？；，、\s])")
 _PROHIBIT = re.compile(r"(?:不要|别|不准|禁止|不能|不许|避免|never|don'?t|no\s)", re.I)
-_IMPERATIVE = re.compile(r"(?:要|请|必须|记得|尽量|总是|始终|应该|keep|always|must)", re.I)
-# Declarative facts: X 是/叫/在/有 Y, or English "X is Y".
-_FACT = re.compile(r"(?:是|叫|叫做|在|有|住在|喜欢|任职|is|are|was)", re.I)
-_NEGATION = re.compile(r"^(?:不|没|非|别|never|not)", re.I)
+_IMPERATIVE = re.compile(r"(?:请|必须|记得|尽量|总是|始终|应该|keep|always|must)", re.I)
+# Declarative facts: X 是/叫/在/有 Y. Require a subject before the verb so
+# questions like "你在干嘛" are not treated as facts.
+_FACT = re.compile(r"^[^，。！？?]{1,20}(?:是|叫|叫做|住在|任职|喜欢|来自|is|are|was)\s*[^？?]", re.I)
+
+
+def _clause_initial(text: str) -> bool:
+    """True if a constraint verb appears at the start of any clause."""
+    for m in _CLAUSE.finditer(text):
+        tail = text[m.end():]
+        if _PROHIBIT.match(tail) or _IMPERATIVE.match(tail):
+            return True
+    return False
 
 
 def _clean(text: str) -> str:
@@ -57,7 +69,7 @@ def _dedupe(texts: list[str], limit: int) -> list[str]:
 
 def _classify(text: str) -> str:
     """constraint (do/don't) vs fact (declarative) vs style/note."""
-    if _PROHIBIT.search(text) or _IMPERATIVE.search(text):
+    if _clause_initial(text):
         return "constraint"
     if _FACT.search(text) and not text.endswith("？") and not text.endswith("?"):
         return "fact"

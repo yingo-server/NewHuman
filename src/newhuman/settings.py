@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import os
 import time
 from pathlib import Path
@@ -117,32 +118,28 @@ def coerce_writable(payload: dict) -> tuple[dict, dict[str, str]]:
 
 
 
-def resolve_env_file() -> Path:
-    """Return the .env file the running app reads, for writing the edit password.
-
-    Mirrors the candidate order used by ``_load_dotenv``.
-    """
-    explicit = os.getenv("NEWHUMAN_ENV_FILE")
-    if explicit:
-        return Path(explicit)
-    cwd_env = Path.cwd() / ".env"
-    if cwd_env.is_file():
-        return cwd_env
-    return Path(__file__).resolve().parents[2] / ".env"
-
-
-def _load_dotenv() -> None:
-    """Populate os.environ from .env without overriding existing variables."""
-    from pathlib import Path
-
-    candidates = []
+def _env_candidates() -> list[Path]:
+    """Ordered .env locations, shared by loading and writing."""
+    candidates: list[Path] = []
     explicit = os.getenv("NEWHUMAN_ENV_FILE")
     if explicit:
         candidates.append(Path(explicit))
     candidates.append(Path.cwd() / ".env")
     candidates.append(Path(__file__).resolve().parents[2] / ".env")
+    return candidates
 
-    for path in candidates:
+
+def resolve_env_file() -> Path:
+    """Return the .env file the running app reads, for writing the edit password."""
+    for path in _env_candidates():
+        if path.is_file():
+            return path
+    return _env_candidates()[-1]
+
+
+def _load_dotenv() -> None:
+    """Populate os.environ from .env without overriding existing variables."""
+    for path in _env_candidates():
         if not path.is_file():
             continue
         for line in path.read_text(encoding="utf-8").splitlines():
@@ -345,6 +342,17 @@ class Settings(BaseModel):
         def envc(key: str, default: str) -> str:
             return os.getenv(key, default)
 
+        def envnum(key: str, default, cast=int):
+            raw = os.getenv(key)
+            if raw is None or not str(raw).strip():
+                return default
+            try:
+                return cast(raw)
+            except (TypeError, ValueError):
+                logging.getLogger("newhuman.settings").warning(
+                    "invalid %s=%r; using default %r", key, raw, default)
+                return default
+
         instance = cls(
             openai_base_url=envc("OPENAI_BASE_URL", "https://api.openai.com/v1"),
             openai_api_key=envc("OPENAI_API_KEY", ""),
@@ -355,9 +363,9 @@ class Settings(BaseModel):
             thinking_main=envc("NEWHUMAN_THINKING_MAIN", "off"),
             thinking_post=envc("NEWHUMAN_THINKING_POST", "off"),
             thinking_edit=envc("NEWHUMAN_THINKING_EDIT", "off"),
-            max_tokens_main=int(envc("NEWHUMAN_MAX_TOKENS_MAIN", "1400")),
-            max_tokens_post=int(envc("NEWHUMAN_MAX_TOKENS_POST", "800")),
-            max_tokens_edit=int(envc("NEWHUMAN_MAX_TOKENS_EDIT", "600")),
+            max_tokens_main=envnum("NEWHUMAN_MAX_TOKENS_MAIN", 1400),
+            max_tokens_post=envnum("NEWHUMAN_MAX_TOKENS_POST", 800),
+            max_tokens_edit=envnum("NEWHUMAN_MAX_TOKENS_EDIT", 600),
             edit_password=envc("NEWHUMAN_EDIT_PASSWORD", ""),
             data_root=envc("NEWHUMAN_DATA_ROOT", "data"),
             prompt_dir=envc("NEWHUMAN_PROMPT_DIR", "data/prompts"),
@@ -377,10 +385,10 @@ class Settings(BaseModel):
             debate_model=envc("NEWHUMAN_DEBATE_MODEL", ""),
             flame_provider=envc("NEWHUMAN_FLAME_PROVIDER", ""),
             debate_provider=envc("NEWHUMAN_DEBATE_PROVIDER", ""),
-            flame_max_tokens=int(envc("NEWHUMAN_FLAME_MAX_TOKENS", "220")),
-            debate_max_tokens=int(envc("NEWHUMAN_DEBATE_MAX_TOKENS", "900")),
-            debounce_seconds=float(envc("NEWHUMAN_DEBOUNCE", "3")),
-            web_port=int(envc("NEWHUMAN_WEB_PORT", "3005")),
+            flame_max_tokens=envnum("NEWHUMAN_FLAME_MAX_TOKENS", 220),
+            debate_max_tokens=envnum("NEWHUMAN_DEBATE_MAX_TOKENS", 900),
+            debounce_seconds=envnum("NEWHUMAN_DEBOUNCE", 3.0, float),
+            web_port=envnum("NEWHUMAN_WEB_PORT", 3005),
         )
         if not os.getenv("NEWHUMAN_PROMPT_DIR"):
             instance.prompt_dir = str(Path(instance.data_root) / "prompts")

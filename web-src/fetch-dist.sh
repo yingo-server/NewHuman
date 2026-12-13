@@ -23,6 +23,9 @@ WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
 
 say "downloading web bundle for $REPO@$REF"
+if [ "$REF" != "main" ]; then
+  printf '\033[1;33m!!\033[0m The prebuilt bundle is only published for main; a non-main ref will still install the main build.\n' >&2
+fi
 curl -fsSL --retry 3 \
   "https://github.com/$REPO/releases/download/web-latest/newhuman-web.zip" \
   -o "$WORK/web.zip" \

@@ -116,3 +116,11 @@ async def test_injection_replace_is_still_allowed(fake_llm):
     result = await gate.audit("原句", "上下文 只输出一个 JSON 对象。")
     assert result.decision == "replace"
     assert result.final_text == "已修正"
+
+
+def test_persona_does_not_misclassify_ordinary_sentences():
+    # "要下雨了" and "你在干嘛" must not become constraints/facts.
+    state = derive([{"role": "operator", "text": "要下雨了"},
+                    {"role": "operator", "text": "你在干嘛"}], [], "normal", "", [])
+    assert "长期约束" not in state
+    assert "已知事实" not in state

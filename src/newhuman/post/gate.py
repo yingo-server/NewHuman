@@ -24,6 +24,15 @@ _MD = [
 
 
 _STAGE_ACTION = re.compile(r"笑|叹|沉默|摇头|点头|耸肩|摊手|挑眉|冷笑|皱眉|停顿|深呼吸|扶额|无语|咳咳|动作|表情")
+# Third-person subjects mean it is a description of someone, not the speaker's
+# own stage direction — keep those parenthetical remarks.
+_STAGE_OTHER = re.compile(r"[他她它]|他们|她们|它们|大家|别人|对方")
+
+
+def _is_stage(inner: str) -> bool:
+    return (len(inner) <= 6
+            and bool(_STAGE_ACTION.search(inner))
+            and not _STAGE_OTHER.search(inner))
 
 def strip_stage(text: str) -> str:
     """Remove stage directions such as （叹气） or *耸肩* from a candidate.
@@ -33,11 +42,11 @@ def strip_stage(text: str) -> str:
     """
     out = text or ""
     out = re.sub(r"[（(]([^）)]{1,24})[）)]",
-                 lambda m: "" if len(m.group(1)) <= 6 and _STAGE_ACTION.search(m.group(1)) else m.group(0), out)
+                 lambda m: "" if _is_stage(m.group(1)) else m.group(0), out)
     out = re.sub(r"【([^】]{1,16})】",
-                 lambda m: "" if len(m.group(1)) <= 6 and _STAGE_ACTION.search(m.group(1)) else m.group(0), out)
+                 lambda m: "" if _is_stage(m.group(1)) else m.group(0), out)
     out = re.sub(r"(?<!\*)\*([^*\n]{1,24})\*(?!\*)",
-                 lambda m: "" if len(m.group(1)) <= 6 and _STAGE_ACTION.search(m.group(1)) else m.group(0), out)
+                 lambda m: "" if _is_stage(m.group(1)) else m.group(0), out)
     return out
 
 def normalize(text: str) -> str:

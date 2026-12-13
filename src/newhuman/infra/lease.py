@@ -36,6 +36,29 @@ def acquire(root: str | Path, bot_id: str, session_id: str, ttl: int = 180) -> s
         return owner
 
 
+def renew(root: str | Path, bot_id: str, session_id: str, owner: str, ttl: int = 180) -> bool:
+    """Extend the lease if we still own it. Returns False if ownership was lost."""
+    now = int(time.time())
+    with tx(root) as c:
+        cur = c.execute(
+            "UPDATE session_leases SET expires_at=? "
+            "WHERE bot_id=? AND session_id=? AND owner=?",
+            (now + ttl, bot_id, session_id, owner),
+        )
+        return cur.rowcount > 0
+
+
+def owns(root: str | Path, bot_id: str, session_id: str, owner: str) -> bool:
+    """True iff the caller still holds the lease (fencing check before sending)."""
+    now = int(time.time())
+    with tx(root) as c:
+        row = c.execute(
+            "SELECT owner, expires_at FROM session_leases WHERE bot_id=? AND session_id=?",
+            (bot_id, session_id),
+        ).fetchone()
+        return bool(row and row["owner"] == owner and int(row["expires_at"]) > now)
+
+
 def release(root: str | Path, bot_id: str, session_id: str, owner: str) -> None:
     try:
         with tx(root) as c:

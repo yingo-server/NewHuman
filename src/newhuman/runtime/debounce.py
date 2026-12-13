@@ -56,15 +56,28 @@ class Debouncer:
                 self.first_at.pop(group_id, None)
                 self.tasks.pop(group_id, None)
                 if records:
-                    await self.flush(group_id, records)
+                    result = await self.flush(group_id, records)
+                    # A busy session (lease held by another turn/process) must
+                    # not drop this batch: put it back and retry with backoff.
+                    if isinstance(result, dict) and result.get("decision") == "busy":
+                        self.buffers.setdefault(group_id, []).extend(records)
+                        self.first_at.setdefault(group_id, time.monotonic())
+                        self.tasks[group_id] = asyncio.create_task(self._retry_busy(group_id))
             finally:
                 self.flushing.discard(group_id)
                 # Messages that arrived while the LLM was running were kept in
                 # a fresh buffer. Schedule one follow-up turn instead of
                 # cancelling the in-flight turn.
-                if self.buffers.get(group_id):
+                if self.buffers.get(group_id) and group_id not in self.tasks:
                     self.first_at.setdefault(group_id, time.monotonic())
                     self.tasks[group_id] = asyncio.create_task(self._schedule(group_id))
+
+    async def _retry_busy(self, group_id: str) -> None:
+        try:
+            await asyncio.sleep(max(1.0, self.window))
+            await self._flush(group_id)
+        except asyncio.CancelledError:
+            return
 
     async def flush_all(self) -> None:
         for gid in list(self.buffers.keys()):

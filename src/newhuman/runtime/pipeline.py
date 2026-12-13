@@ -107,26 +107,40 @@ class Pipeline:
                 return
             store = VectorStore(self.repo.gdir(gid), gid)
             store.upsert(message_id, now_ts(), text, vec, self.settings.embed_model, kind)
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001
+            import logging
+            logging.getLogger("newhuman.runtime.pipeline").warning(
+                "index failed gid=%s msg=%s: %s", gid, message_id, exc)
 
     # ---------------- main chat turn ----------------
     async def run_chat(self, gid: str, records: list[dict], emit=None,
                        publish: bool = True, record: bool = True) -> dict:
-        from newhuman.infra.lease import acquire, release
+        from newhuman.infra.lease import acquire, release, renew
 
         owner = acquire(self.repo.root, self.repo.bot_id, gid)
         if owner is None:
             return {"turn_id": "", "decision": "busy", "final_text": "",
                     "segments": [], "reason": "session busy", "category": "busy",
                     "published": False, "trace_id": ""}
+
+        async def heartbeat():
+            # Keep the lease alive across slow model fallback chains so another
+            # process cannot take the session mid-turn.
+            while True:
+                await asyncio.sleep(60)
+                renew(self.repo.root, self.repo.bot_id, gid, owner)
+
+        beat = asyncio.create_task(heartbeat())
         try:
-            return await self._run_chat_locked(gid, records, emit, publish, record)
+            return await self._run_chat_locked(gid, records, emit, publish, record,
+                                               owner=owner)
         finally:
+            beat.cancel()
             release(self.repo.root, self.repo.bot_id, gid, owner)
 
     async def _run_chat_locked(self, gid: str, records: list[dict], emit=None,
-                               publish: bool = True, record: bool = True) -> dict:
+                               publish: bool = True, record: bool = True,
+                               owner: str = "") -> dict:
         turn_id = new_id("turn")
         trigger_ids = [r["id"] for r in records] if record else []
         incoming = [f"{r['sender_name']}({r['sender_id'][-4:]}): {r['raw_text']}" for r in records]
@@ -134,12 +148,19 @@ class Pipeline:
         sender = records[-1]["sender_id"] if len(senders) == 1 and records else ""
         steps: list[dict] = [{"kind": "in", "texts": [r["raw_text"] for r in records]}]
         usage_total = {"input_tokens": 0, "output_tokens": 0}
-        turn_text = (records[-1].get("raw_text") or "") if records else ""
+        # Detect the mode from the whole batch, not just the last line, so a
+        # flame/debate followed by a neutral message is still recognised.
+        turn_text = "\n".join((r.get("raw_text") or "") for r in records[-3:]) if records else ""
         mode = detect(turn_text) if (self.settings.mode_detection or "auto").lower() == "auto" else "normal"
-        recent_ctx = self.repo.recent_context(gid, 12)
-        own_ctx = self.repo.own_published(gid, 10)
+        # These read JSON from disk; run them off the event loop so one busy
+        # group cannot block the others.
+        recent_ctx, own_ctx, dialogue = await asyncio.gather(
+            asyncio.to_thread(self.repo.recent_context, gid, 12),
+            asyncio.to_thread(self.repo.own_published, gid, 10),
+            asyncio.to_thread(self.repo.dialogue, gid, 40),
+        )
         persona_state = derive_persona_state(
-            self.repo.dialogue(gid, 40), recent_ctx, mode, sender, own_ctx,
+            dialogue, recent_ctx, mode, sender, own_ctx,
         )
         recalled = await self._recall(gid, records)
         scene = TurnScene(persona_state=persona_state, recent=recent_ctx,
@@ -231,19 +252,31 @@ class Pipeline:
             # than pretending to be a pre-publication gate.
             final_text = normalize(candidate)
             segments = split_segments(final_text)[:3]
-            published = await self._send_segments(gid, segments) if publish else False
-            rec = (self.repo.add_out(gid, turn_id, "sent_fast" if published else "failed_fast",
-                                     "chat", trigger_ids, candidate, final_text,
+            sent = await self._send_segments(gid, segments, owner) if publish else []
+            if not publish:
+                status = "failed_fast"
+            elif len(sent) == len(segments):
+                status = "sent_fast"
+            elif sent:
+                status = "partial_fast"
+            else:
+                status = "failed_fast"
+            published = bool(sent) and len(sent) == len(segments)
+            # Only index what actually went out.
+            spoken = "".join(sent) if sent else final_text
+            rec = (self.repo.add_out(gid, turn_id, status,
+                                     "chat", trigger_ids, candidate, spoken,
                                      reason=f"fast:{mode}")
                    if record else {"id": ""})
             self.repo.add_stats(gid, 0, (1 if published else 0) if record else 0, usage_total)
             steps.append({"kind": "publish", "channel": "qq", "ok": published,
+                          "sent": len(sent), "total": len(segments),
                           "message_id": rec.get("id", ""), "fast": True})
             self.repo.append_post_turn(gid, {"id": turn_id, "ts": now_ts(),
                                              "decision": "fast", "category": "fast",
                                              "recurrence": "one_off", "raw_text": candidate,
-                                             "post_text": final_text, "reason": f"fast:{mode}"})
-            await self._index(gid, rec.get("id") or f"{turn_id}_out", final_text, "published")
+                                             "post_text": spoken, "reason": f"fast:{mode}"})
+            await self._index(gid, rec.get("id") or f"{turn_id}_out", spoken, "published")
             self.repo.debug_append(gid, {"id": turn_id, "ts": now_ts(), "source": "qq",
                                          "mode": mode, "steps": steps})
             audit_action = str(self.settings.fast_path_audit or "warn+memo").strip().lower()
@@ -303,12 +336,21 @@ class Pipeline:
         if result.publishable:
             final_text = result.final_text
             status = "replaced" if result.decision == "replace" else "sent"
-            safe_segments = result.segments[:3] or [final_text]
+            requested = result.segments[:3] or [final_text]
             if publish:
-                published = await self._send_segments(gid, safe_segments)
-                status = ("replaced" if result.decision == "replace" else "sent") if published else "failed"
+                sent = await self._send_segments(gid, requested, owner)
+                if len(sent) == len(requested):
+                    status = "replaced" if result.decision == "replace" else "sent"
+                elif sent:
+                    status = "partial"
+                    final_text = "".join(sent)  # only keep what was actually sent
+                else:
+                    status = "failed"
+                published = bool(sent) and len(sent) == len(requested)
+                safe_segments = sent
             else:
                 status = "draft"
+                safe_segments = requested
             rec = (self.repo.add_out(gid, turn_id, status, "chat", trigger_ids,
                                      candidate, final_text, reason=result.reason)
                    if record else {"id": ""})
@@ -317,6 +359,7 @@ class Pipeline:
                 self.repo.create_memo(gid, "serious", result.category, result.reason,
                                       result.memo or result.reason, turn_id)
             steps.append({"kind": "publish", "channel": "qq", "ok": published,
+                          "sent": len(safe_segments), "total": len(requested),
                           "message_id": rec["id"]})
             # index the spoken line so later turns can recall it by meaning
             await self._index(gid, rec.get("id") or f"{turn_id}_out", final_text, "published")
@@ -390,25 +433,33 @@ class Pipeline:
                 "kind": "fast_audit_error", "action": "warn",
                 "note": f"{mode}: {str(exc)[:140]}", "turn_id": turn_id})
 
-    async def _send_segments(self, gid: str, segments: list[str]) -> bool:
-        """Send each segment as its own message.
+    async def _send_segments(self, gid: str, segments: list[str], owner: str = "") -> list[str]:
+        """Send each segment as its own message; return the texts actually sent.
 
-        The sender decides per call whether a passive token is still usable or
-        active messaging must take over. A short gap between segments keeps the
-        burst from looking machine-generated.
+        A non-empty ``owner`` is fenced against the session lease: if we no
+        longer hold it (expired / taken over), nothing is sent. Callers derive
+        the message status from how many segments made it out, so a partial
+        failure is no longer recorded as a full success.
         """
-        sent_any = False
+        if owner:
+            from newhuman.infra.lease import owns
+            if not owns(self.repo.root, self.repo.bot_id, gid, owner):
+                self.repo.add_security_event(gid, {
+                    "kind": "lease_lost", "action": "drop",
+                    "note": "skipped send: session lease lost"})
+                return []
+        sent: list[str] = []
         for i, text in enumerate(segments):
             if i:
                 await asyncio.sleep(0.6 + min(len(text), 40) * 0.03)
             try:
                 await self.send(gid, text)
-                sent_any = True
+                sent.append(text)
             except Exception as e:  # noqa: BLE001
                 self.repo.add_security_event(gid, {"kind": "send_error", "action": "drop",
                                                    "note": f"segment {i + 1}: {str(e)[:120]}"})
                 break
-        return sent_any
+        return sent
 
     # ---------------- edit turn ----------------
     async def run_edit(self, gid: str, text: str, emit=None) -> dict:

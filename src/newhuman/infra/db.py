@@ -12,6 +12,7 @@ import os
 import sqlite3
 import threading
 import time
+import logging
 from contextlib import contextmanager
 from pathlib import Path
 
@@ -72,7 +73,11 @@ def tx(root: str | Path):
             raise
 
 def claim(root: str | Path, scope: str, key: str) -> bool:
-    """Atomically claim an external event; False means already processed."""
+    """Atomically claim an external event; False means already processed.
+
+    On a storage error we return False (treat as duplicate) rather than True:
+    dropping one message is far better than double-sending to a group.
+    """
     try:
         with _lock(root):
             conn = connect(root)
@@ -82,8 +87,10 @@ def claim(root: str | Path, scope: str, key: str) -> bool:
             )
             conn.commit()
             return cur.rowcount == 1
-    except Exception:
-        return True
+    except Exception as exc:  # noqa: BLE001
+        logging.getLogger("newhuman.infra.db").warning(
+            "idempotency claim failed, treating as duplicate: %s", exc)
+        return False
 
 def record_turn(root: str | Path, bot_id: str, session_id: str, turn: dict) -> None:
     try:

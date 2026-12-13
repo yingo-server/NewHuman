@@ -54,6 +54,8 @@ _PROCESS_START = _time.time()
 
 @asynccontextmanager
 async def lifespan(_: FastAPI):
+    from newhuman.web.state import bind_loop
+    bind_loop(asyncio.get_running_loop())
     get_app("default").start_background()
     get_app("default").repo.flush_global_stats()
     yield
@@ -91,6 +93,7 @@ _LOOPBACK = {"127.0.0.1", "::1", "localhost"}
 def _auth_allowed(ip: str, provided: str) -> tuple[bool, bool]:
     """Return (ok, rate_limited). Counts failures per client for 5 minutes."""
     now = _time.time()
+    _sweep(_AUTH_FAILS, 300, now, 1)
     count, start = _AUTH_FAILS.get(ip, (0, now))
     if now - start > 300:
         count, start = 0, now
@@ -101,6 +104,19 @@ def _auth_allowed(ip: str, provided: str) -> tuple[bool, bool]:
         return True, False
     _AUTH_FAILS[ip] = (count + 1, start)
     return False, False
+
+def _sweep(store: dict, ttl: float, now: float, ts_index: int) -> None:
+    """Drop entries whose timestamp is older than ttl to bound memory."""
+    if len(store) <= 512:
+        return
+    for k, v in list(store.items()):
+        try:
+            ts = float(v[ts_index])
+        except (TypeError, ValueError, IndexError):
+            ts = 0.0
+        if now - ts > ttl:
+            store.pop(k, None)
+
 
 def _problem(status: int, code: str, message: str, headers: dict | None = None) -> JSONResponse:
     return JSONResponse(
@@ -116,6 +132,7 @@ _CC_HITS: dict[str, tuple[float, int]] = {}
 def _cc_allow(ip: str) -> tuple[bool, int, float]:
     """Fixed-window request limit per client. Returns ok, remaining, retry_after."""
     now = _time.time()
+    _sweep(_CC_HITS, _CC_WINDOW, now, 0)
     start, count = _CC_HITS.get(ip, (now, 0))
     if now - start >= _CC_WINDOW:
         start, count = now, 0
@@ -551,40 +568,20 @@ async def health_probe():
 
 @app.post("/api/settings/validate")
 async def validate_settings(request: Request):
-    """Check values without writing. Same rules as the real save."""
-    from newhuman.settings import FIELDS, WRITABLE
+    """Check values without writing, using the exact save-time coercion."""
+    from newhuman.settings import FIELDS, WRITABLE, coerce_writable
     from newhuman.providers import load_providers
 
     body = await request.json()
     if not isinstance(body, dict):
         raise HTTPException(400, "请求格式不对，需要传一个 JSON 对象。")
-    errors: dict[str, str] = {}
     unknown = sorted(k for k in body if k not in FIELDS)
+    _, errors = coerce_writable(body)
     for key, raw in body.items():
-        meta = FIELDS.get(key)
-        if not meta:
-            continue
-        label = meta.get("label", key)
-        allowed = meta.get("enum")
-        if allowed and str(raw).strip().lower() not in allowed:
-            errors[key] = f"「{label}」只能是 {' / '.join(allowed)}。"
-            continue
-        if meta.get("type") == "bool":
-            continue
-        if meta.get("type") in {"int", "float"}:
-            try:
-                num = float(raw)
-            except (TypeError, ValueError):
-                errors[key] = f"「{label}」要填数字。"
-                continue
-            lo, hi = meta.get("min"), meta.get("max")
-            if lo is not None and num < lo:
-                errors[key] = f"「{label}」不能小于 {lo}。"
-            if hi is not None and num > hi:
-                errors[key] = f"「{label}」不能大于 {hi}。"
         if key.endswith("_provider") and raw not in ("", None, "default"):
             if raw not in {p.get("id") for p in load_providers(settings.data_root)}:
-                errors[key] = f"「{label}」指向的供应商不存在。"
+                meta = FIELDS.get(key, {})
+                errors[key] = f"「{meta.get('label', key)}」指向的供应商不存在。"
     return {"ok": not errors, "errors": errors, "unknown": unknown,
             "writable": sorted(WRITABLE)}
 

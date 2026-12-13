@@ -165,7 +165,7 @@ fi
 say "install complete"
 echo
 echo "  console : NewHuman"
-echo "  logs    : $INSTALL_DIR/.venv/bin/python -m newhuman.cli log"
+echo "  logs    : $INSTALL_DIR/.venv/bin/python -m newhuman.cli logs"
 echo "  web     : http://0.0.0.0:$PORT"
 echo
 echo "  config is done inside the console; no file editing needed."
