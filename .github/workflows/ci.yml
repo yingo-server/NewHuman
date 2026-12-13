@@ -16,9 +16,7 @@ jobs:
       - uses: astral-sh/setup-uv@v5
         with:
           enable-cache: true
-          cache-dependency-glob: |
-            uv.lock
-            pyproject.toml
+          cache-dependency-glob: pyproject.toml
       - run: uv sync --extra dev
       - run: echo "PYTHONPATH=src" >> "$GITHUB_ENV"
       - run: uv run python -m compileall -q src tests scripts
@@ -38,7 +36,7 @@ jobs:
         with:
           node-version: "22"
           cache: npm
-          cache-dependency-path: web-src/package.json
+          cache-dependency-path: web-src/package-lock.json
       - run: npm install --no-audit --no-fund
         working-directory: web-src
       - run: npm run check

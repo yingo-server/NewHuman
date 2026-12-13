@@ -23,7 +23,7 @@ jobs:
         with:
           node-version: "22"
           cache: npm
-          cache-dependency-path: web-src/package.json
+          cache-dependency-path: web-src/package-lock.json
 
       - name: Install toolchain
         working-directory: web-src
