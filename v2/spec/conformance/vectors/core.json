@@ -1,0 +1,65 @@
+[
+  {
+    "id": "delivery_partial_not_full_success",
+    "level": "L2",
+    "given": {
+      "turn_id": "t1",
+      "intent_segments": ["第一段", "第二段", "第三段"],
+      "channel_behavior": ["ok", "error", "ok"]
+    },
+    "expect": {
+      "delivery_status": "partial",
+      "delivered_count": 1,
+      "indexed_text": "第一段",
+      "style_sample_eligible": false,
+      "events_include": ["delivery.attempted", "delivery.settled"]
+    }
+  },
+  {
+    "id": "decision_pass_is_not_delivered",
+    "level": "L2",
+    "given": {"decision": "pass", "channel_behavior": []},
+    "expect": {"delivery_status": "draft", "published": false}
+  },
+  {
+    "id": "lease_fencing_blocks_stale_owner",
+    "level": "L3",
+    "given": {
+      "session_id": "s1",
+      "owner_a_ttl": 0,
+      "owner_b_acquire": true,
+      "owner_a_attempt_publish": true
+    },
+    "expect": {"owner_b_acquired": true, "owner_a_publish_blocked": true}
+  },
+  {
+    "id": "drill_never_publishes",
+    "level": "L3",
+    "given": {"source": "web", "mode": "drill", "candidate": "在吗"},
+    "expect": {"published": false, "enters_context": true, "marked_drill": true}
+  },
+  {
+    "id": "inbound_duplicate_is_ignored",
+    "level": "L3",
+    "given": {"scope": "qq:bot", "external_id": "m1", "deliveries": 2},
+    "expect": {"first": "accepted", "second": "duplicate"}
+  },
+  {
+    "id": "gate_systemic_creates_memo",
+    "level": "L1",
+    "given": {"decision": "refuse", "category": "identity", "recurrence": "systemic"},
+    "expect": {"memo_created": true, "memo_status": "pending", "persona_unchanged": true}
+  },
+  {
+    "id": "memo_requires_approval_to_affect_persona",
+    "level": "L4",
+    "given": {"memo": "pending", "action": "approve"},
+    "expect": {"persona_source_appended": true, "memo_status": "approved"}
+  },
+  {
+    "id": "style_samples_exclude_failed_and_drill",
+    "level": "L4",
+    "given": {"outbound": ["sent", "failed", "draft", "partial", "drill"]},
+    "expect": {"style_sample_eligible": ["sent"]}
+  }
+]
