@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Protocol
+from typing import Any, Protocol
 
 from app.domain.entities import (
     AuditView,
@@ -12,6 +12,8 @@ from app.domain.entities import (
     ProviderView,
     SessionView,
 )
+from app.domain.persona import DialogueEntry
+from app.domain.turn import OutboxItem, TurnEvent, TurnView
 
 
 class ModelRepository(Protocol):
@@ -61,3 +63,66 @@ class MessageRepository(Protocol):
         self, session_id: str, limit: int, offset: int, q: str
     ) -> tuple[list[MessageView], int]: ...
     async def count(self, session_id: str, q: str) -> int: ...
+
+
+# ---------------------------------------------------------------------------
+# P2 (TurnCore) ports
+# ---------------------------------------------------------------------------
+
+
+class LeaseRepository(Protocol):
+    async def acquire(self, session: str, ttl: int, owner: str | None = None) -> int | None:
+        """Atomically acquire the session lease; return fencing token or None."""
+        ...
+
+    async def renew(self, session: str, owner: str, fencing: int, ttl: int) -> bool: ...
+    async def release(self, session: str, owner: str, fencing: int) -> bool: ...
+    async def verify(self, session: str, owner: str, fencing: int) -> bool: ...
+
+
+class TurnRepository(Protocol):
+    async def create(self, data: dict[str, Any]) -> TurnView: ...
+    async def update(self, turn_id: str, patch: dict[str, Any]) -> TurnView: ...
+    async def get(self, turn_id: str) -> TurnView | None: ...
+    async def append_event(
+        self, turn_id: str, seq: int, event_type: str, payload: dict[str, Any]
+    ) -> TurnEvent: ...
+    async def list_events(self, turn_id: str, after_seq: int = 0) -> list[TurnEvent]: ...
+    async def next_seq(self, turn_id: str) -> int: ...
+
+
+class OutboxRepository(Protocol):
+    async def enqueue_many(self, items: list[dict[str, Any]]) -> list[OutboxItem]: ...
+    async def list(self, turn_id: str) -> list[OutboxItem]: ...
+    async def update(self, outbox_id: str, patch: dict[str, Any]) -> OutboxItem: ...
+
+
+class MemoRepository(Protocol):
+    async def create(self, data: dict[str, Any]) -> dict[str, Any]: ...
+    async def get(self, memo_id: str) -> dict[str, Any] | None: ...
+    async def list(self, status: str = "all") -> list[dict[str, Any]]: ...
+    async def resolve(
+        self, memo_id: str, status: str, suggestion: str | None = None
+    ) -> dict[str, Any] | None: ...
+    async def mark_read(self, memo_id: str) -> dict[str, Any] | None: ...
+
+
+class DialogueRepository(Protocol):
+    async def list(self, session_id: str) -> list[DialogueEntry]: ...
+    async def append(self, entry: dict[str, Any]) -> DialogueEntry: ...
+
+
+class MessageRecentRepository(Protocol):
+    async def recent(self, session_id: str, limit: int) -> list[MessageView]: ...
+
+
+class IdempotencyRepository(Protocol):
+    async def claim(self, scope: str, key: str) -> bool: ...
+
+
+class ModelResolverRepository(Protocol):
+    """Reads settings + the model/provider registry to resolve a ModelRef."""
+
+    async def resolve_ref(self, ref: str) -> tuple[str, str, str, str]:
+        """Return (provider_id, upstream_model, base_url, api_key)."""
+        ...

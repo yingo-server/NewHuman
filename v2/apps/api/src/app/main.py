@@ -57,6 +57,7 @@ def create_app() -> FastAPI:
             log.exception("request_failed", request_id=request_id, path=request.url.path)
             raise
         response.headers["X-Request-ID"] = request_id  # type: ignore[attr-defined]
+        response.headers["X-PRS-Version"] = "prs=1.0;level=L4"  # type: ignore[attr-defined]
         log.info(
             "access",
             request_id=request_id,

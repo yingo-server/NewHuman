@@ -72,3 +72,75 @@ describe('new P1 API endpoints', () => {
     expect(lastCall().url).toBe('/api/v1/audit?limit=50&offset=50')
   })
 })
+
+describe('new P2 API endpoints', () => {
+  const turn = {
+    turn_id: 't1',
+    state: 'done',
+    gate: { decision: 'pass', category: 'tone', recurrence: 'one_off', reason: 'ok', final_text: 'hi' },
+    delivery: { status: 'sent', delivered_count: 1, total: 1 },
+    reply_text: 'hi',
+    segments: ['hi'],
+  }
+
+  it('executes a turn with the chosen mode and forwards the signal', async () => {
+    vi.mocked(globalThis.fetch).mockResolvedValue(response(turn))
+    const controller = new AbortController()
+    const result = await api.createTurn('a/b', { text: 'hi', source: 'web', mode: 'drill' }, controller.signal)
+    expect(result).toEqual(turn)
+    expect(lastCall().url).toBe('/api/v1/sessions/a%2Fb/turns')
+    expect(lastCall().init.method).toBe('POST')
+    expect(lastCall().init.body).toBe('{"text":"hi","source":"web","mode":"drill"}')
+    expect(lastCall().init.signal).toBe(controller.signal)
+  })
+
+  it('fetches turn events with after_seq', async () => {
+    vi.mocked(globalThis.fetch).mockResolvedValue(response({ items: [], total: 0 }))
+    await api.listTurnEvents('t/1', 5)
+    expect(lastCall().url).toBe('/api/v1/turns/t%2F1/events?after_seq=5')
+  })
+
+  it('lists memos by status', async () => {
+    vi.mocked(globalThis.fetch).mockResolvedValue(response({ items: [], total: 0 }))
+    await api.listMemos('approved')
+    expect(lastCall().url).toBe('/api/v1/memos?status=approved')
+  })
+
+  it('approves a memo with an optional edited suggestion', async () => {
+    vi.mocked(globalThis.fetch).mockResolvedValue(response({ ok: true, memo: { id: 'm1' } }))
+    await api.approveMemo('m/1', ' 新建议 ')
+    expect(lastCall().url).toBe('/api/v1/memos/m%2F1/approve')
+    expect(lastCall().init.method).toBe('POST')
+    expect(lastCall().init.body).toBe('{"suggestion":" 新建议 "}')
+  })
+
+  it('approves a memo without a suggestion using an empty body', async () => {
+    vi.mocked(globalThis.fetch).mockResolvedValue(response({ ok: true, memo: { id: 'm1' } }))
+    await api.approveMemo('m1')
+    expect(lastCall().init.body).toBe('{}')
+  })
+
+  it('rejects and marks memos read', async () => {
+    const ok = () => response({ ok: true })
+    vi.mocked(globalThis.fetch).mockResolvedValueOnce(ok())
+    await api.rejectMemo('m1')
+    expect(lastCall().url).toBe('/api/v1/memos/m1/reject')
+    vi.mocked(globalThis.fetch).mockResolvedValueOnce(ok())
+    await api.readMemo('m1')
+    expect(lastCall().url).toBe('/api/v1/memos/m1/read')
+  })
+
+  it('surfaces 409 busy as an ApiError with problem details', async () => {
+    vi.mocked(globalThis.fetch).mockResolvedValue(
+      new Response(JSON.stringify({
+        detail: '会话忙，请稍后重试',
+        error: { code: 'session_busy', message: '忙', request_id: 'r1' },
+      }), { status: 409, headers: { 'Content-Type': 'application/problem+json' } }),
+    )
+    await expect(api.createTurn('s1', { text: 'hi' })).rejects.toMatchObject({
+      status: 409,
+      code: 'session_busy',
+      message: '会话忙，请稍后重试',
+    })
+  })
+})

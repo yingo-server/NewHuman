@@ -1,0 +1,489 @@
+"""TurnService — PRS TurnCore orchestration and transaction boundary.
+
+Implements RFC-0001 §5 (state machine) and invariants I1–I12.  The service
+owns unit-of-work, lease/fencing, governance, delivery settlement and event
+logging.  IO happens only through injected ports/repositories.
+"""
+
+from __future__ import annotations
+
+import json
+import secrets
+from collections.abc import Awaitable, Callable
+from dataclasses import dataclass, field
+from typing import Any, Protocol
+
+from app.core.errors import AppError
+from app.core.security import new_id
+from app.domain.gate import normalize_decision, segments
+from app.domain.persona import derive
+from app.domain.turn import (
+    DeliveryStatus,
+    GateDecision,
+    TurnState,
+    TurnView,
+    assert_transition,
+)
+
+GateFn = Callable[[str, dict[str, Any]], Awaitable[GateDecision] | GateDecision]
+
+
+class UnitOfWork(Protocol):
+    async def __aenter__(self) -> Any: ...
+    async def __aexit__(self, exc_type: Any, exc: Any, tb: Any) -> None: ...
+    async def commit(self) -> None: ...
+    async def rollback(self) -> None: ...
+
+
+@dataclass
+class TurnResult:
+    turn: TurnView
+    gate: dict[str, Any] | None = None
+    delivery: dict[str, Any] | None = None
+    segments: list[str] = field(default_factory=list)
+    owner: str = ""
+    fencing: int = 0
+
+
+async def _default_gate(candidate: str, scene: dict[str, Any]) -> GateDecision:
+    """Rule-based default gate: no explicit rule -> pass."""
+    return normalize_decision(
+        {
+            "decision": "pass",
+            "final_text": candidate,
+            "category": "normal",
+            "recurrence": "one_off",
+            "reason": "default rule: pass",
+        }
+    )
+
+
+class TurnService:
+    def __init__(
+        self,
+        leases: Any,
+        turns: Any,
+        events: Any,
+        outbox: Any,
+        memos: Any,
+        dialogue: Any,
+        recent: Any,
+        uow: UnitOfWork,
+        *,
+        gate_fn: GateFn | None = None,
+        llm_timeout_seconds: int = 30,
+    ) -> None:
+        self.leases = leases
+        self.turns = turns
+        self.events = events
+        self.outbox = outbox
+        self.memos = memos
+        self.dialogue = dialogue
+        self.recent = recent
+        self.uow = uow
+        self.gate_fn = gate_fn or _default_gate
+        self.llm_timeout_seconds = llm_timeout_seconds
+
+    # -- event helper --------------------------------------------------------
+    async def _event(self, turn_id: str, event_type: str, payload: dict[str, Any]) -> None:
+        seq = await self.turns.next_seq(turn_id)
+        await self.events.append_event(turn_id, seq, event_type, payload)
+
+    async def _transition(self, turn_id: str, src: TurnState, dst: TurnState, reason: str) -> None:
+        assert_transition(src, dst)
+        await self.turns.update(turn_id, {"state": dst.value})
+        await self._event(
+            turn_id,
+            "turn.state_changed",
+            {"from": src.value, "to": dst.value, "reason": reason},
+        )
+
+    # -- main entrypoint -----------------------------------------------------
+    async def run(
+        self,
+        session_id: str,
+        text: str,
+        *,
+        source: str = "web",
+        mode: str = "chat",
+        llm: Any,
+        channel: Any,
+        bot_id: str = "bot",
+        gate_fn: GateFn | None = None,
+        idempotency_key: str | None = None,
+        idempotency: Any = None,
+        turn_id: str | None = None,
+    ) -> TurnResult:
+        async with self.uow:
+            # 0) Inbound idempotency (I8) — optional claim before any side effect.
+            if idempotency_key and idempotency is not None:
+                claimed = await idempotency.claim(f"turn:{source}", idempotency_key)
+                if not claimed:
+                    raise AppError("duplicate", "Duplicate inbound message", 200)
+
+            # 1) Acquire the session lease (I7).
+            owner = secrets.token_hex(8)
+            fencing = await self.leases.acquire(session_id, 30, owner)
+            if fencing is None:
+                raise AppError("busy", "Session is busy", 409)
+            try:
+                return await self._execute(
+                    session_id,
+                    text,
+                    source=source,
+                    mode=mode,
+                    llm=llm,
+                    channel=channel,
+                    bot_id=bot_id,
+                    gate_fn=gate_fn,
+                    owner=owner,
+                    fencing=fencing,
+                    turn_id=turn_id,
+                )
+            finally:
+                await self.leases.release(session_id, owner, fencing)
+                await self.uow.commit()
+
+    async def _execute(
+        self,
+        session_id: str,
+        text: str,
+        *,
+        source: str,
+        mode: str,
+        llm: Any,
+        channel: Any,
+        bot_id: str,
+        gate_fn: GateFn | None,
+        owner: str,
+        fencing: int,
+        turn_id: str | None,
+    ) -> TurnResult:
+        turn_id = turn_id or new_id()
+
+        # 2) Create turn and enqueue.
+        turn = await self.turns.create(
+            {
+                "id": turn_id,
+                "session_id": session_id,
+                "bot_id": bot_id,
+                "source": source,
+                "mode": mode,
+                "state": TurnState.queued.value,
+            }
+        )
+        await self._event(turn_id, "turn.queued", {"text": text, "source": source, "mode": mode})
+        await self._transition(turn_id, TurnState.queued, TurnState.generating, "claim")
+
+        # 3) Derive persona from the immutable dialogue snapshot; read recent msgs.
+        entries = await self.dialogue.list(session_id)
+        recent = await self.recent.recent(session_id, 20)
+        situation = [m.text for m in recent]
+        persona = derive(entries, mode=mode, sender=source, situation=situation)
+        await self._event(
+            turn_id,
+            "persona.derived",
+            {
+                "constraints": persona.constraints,
+                "facts": persona.facts,
+                "style_samples": persona.style_samples,
+                "mode": persona.mode,
+            },
+        )
+        scene: dict[str, Any] = {
+            "persona": persona,
+            "recent": situation,
+            "latest": text,
+            "session_id": session_id,
+            "source": source,
+            "mode": mode,
+        }
+        await self._transition(turn_id, TurnState.generating, TurnState.gating, "candidate")
+
+        # 4) Generate candidate.
+        llm_result = await llm.generate(
+            self._system_prompt(persona), self._user_prompt(scene, text)
+        )
+        candidate = (llm_result.text or "").strip()
+        await self.turns.update(turn_id, {"candidate": candidate})
+        await self._event(
+            turn_id,
+            "llm.responded",
+            {
+                "usage": llm_result.usage,
+                "model": llm_result.model,
+                "duration_ms": 0,
+            },
+        )
+
+        # 4b) Empty / PASS sentinel -> refuse without delivery (I3/I4).
+        if not candidate or candidate.upper() == "PASS":
+            await self.turns.update(
+                turn_id,
+                {
+                    "gate_json": json.dumps(
+                        GateDecision(
+                            decision="refuse",
+                            category="not_speakable",
+                            final_text="",
+                            reason="empty candidate or PASS",
+                        ).model_dump(mode="json"),
+                        ensure_ascii=False,
+                    ),
+                    "delivery_json": json.dumps(
+                        {"status": DeliveryStatus.failed.value, "sent": 0, "total": 0},
+                        ensure_ascii=False,
+                    ),
+                },
+            )
+            await self._event(
+                turn_id,
+                "gate.decided",
+                {"decision": "refuse", "category": "not_speakable", "reason": "empty candidate"},
+            )
+            await self._transition(turn_id, TurnState.gating, TurnState.refused, "not_speakable")
+            await self._event(turn_id, "turn.completed", {"state": TurnState.refused.value})
+            return TurnResult(
+                turn=await self.turns.get(turn_id) or turn,
+                gate={"decision": "refuse", "category": "not_speakable"},
+                delivery={"status": DeliveryStatus.failed.value},
+            )
+
+        # 5) Gate decision (injected test gate_fn wins over default).
+        gate_call = gate_fn or self.gate_fn
+        raw = gate_call(candidate, scene)
+        decision = await raw if hasattr(raw, "__await__") else raw
+        decision = normalize_decision(decision)
+        if not decision.final_text.strip():
+            decision = normalize_decision(
+                {
+                    **decision.model_dump(),
+                    "decision": "refuse",
+                    "category": "not_speakable",
+                    "reason": "gate produced empty final text",
+                }
+            )
+        await self.turns.update(
+            turn_id, {"gate_json": json.dumps(decision.model_dump(mode="json"), ensure_ascii=False)}
+        )
+        await self._event(
+            turn_id,
+            "gate.decided",
+            {
+                "decision": decision.decision,
+                "category": decision.category,
+                "recurrence": decision.recurrence,
+                "reason": decision.reason,
+            },
+        )
+
+        # 5b) Systemic -> memo pending; persona source untouched until approval (P7/I11).
+        if decision.recurrence == "systemic":
+            memo = await self.memos.create(
+                {
+                    "session_id": session_id,
+                    "turn_id": turn_id,
+                    "category": decision.category,
+                    "reason": decision.reason,
+                    "suggestion": decision.memo,
+                }
+            )
+            await self._event(turn_id, "memo.created", {"memo_id": memo["id"], "status": "pending"})
+
+        # Gate refusal -> no publication.
+        if decision.decision == "refuse":
+            await self._transition(turn_id, TurnState.gating, TurnState.refused, decision.reason)
+            await self.turns.update(
+                turn_id,
+                {
+                    "delivery_json": json.dumps(
+                        {"status": DeliveryStatus.failed.value, "sent": 0, "total": 0},
+                        ensure_ascii=False,
+                    )
+                },
+            )
+            await self._event(turn_id, "turn.completed", {"state": TurnState.refused.value})
+            return TurnResult(
+                turn=await self.turns.get(turn_id) or turn,
+                gate=decision.model_dump(mode="json"),
+                delivery={"status": DeliveryStatus.failed.value},
+            )
+
+        is_drill = mode == "drill" or source == "web" and mode == "drill"
+
+        # 6) Drill: draft delivery, never publish, never add style samples (P6/I6/I12).
+        if is_drill:
+            marked = f"[演练] {decision.final_text}"
+            await self.dialogue.append(
+                {
+                    "session_id": session_id,
+                    "role": "system",
+                    "text": marked,
+                    "drill": True,
+                    "published": False,
+                }
+            )
+            parts = segments(decision.final_text)
+            await self._transition(turn_id, TurnState.gating, TurnState.publishing, "drill")
+            await self._event(turn_id, "outbox.enqueued", {"segments": parts, "draft": True})
+            await self._transition(
+                turn_id, TurnState.publishing, TurnState.draft, "drill no publish"
+            )
+            delivery = {
+                "status": DeliveryStatus.draft.value,
+                "sent": 0,
+                "total": len(parts),
+                "published": False,
+            }
+            await self.turns.update(
+                turn_id,
+                {
+                    "delivery_json": json.dumps(delivery, ensure_ascii=False),
+                    "reply_text": "",
+                },
+            )
+            await self._event(turn_id, "delivery.settled", delivery)
+            await self._event(turn_id, "turn.completed", {"state": TurnState.draft.value})
+            return TurnResult(
+                turn=await self.turns.get(turn_id) or turn,
+                gate=decision.model_dump(mode="json"),
+                delivery=delivery,
+                segments=parts,
+                owner=owner,
+                fencing=fencing,
+            )
+
+        # 6b) Publish: fencing check (P10/I7) before any channel call.
+        if not await self.leases.verify(session_id, owner, fencing):
+            await self._event(
+                turn_id,
+                "security.lease_lost",
+                {"owner": owner, "fencing": fencing, "reason": "fencing lost before publish"},
+            )
+            delivery = {"status": DeliveryStatus.failed.value, "sent": 0, "total": 0}
+            await self._transition(turn_id, TurnState.gating, TurnState.publishing, "publish")
+            await self._transition(turn_id, TurnState.publishing, TurnState.failed, "lease_lost")
+            await self.turns.update(
+                turn_id,
+                {
+                    "delivery_json": json.dumps(delivery, ensure_ascii=False),
+                    "reply_text": "",
+                },
+            )
+            await self._event(turn_id, "delivery.settled", delivery)
+            await self._event(turn_id, "turn.completed", {"state": TurnState.failed.value})
+            return TurnResult(
+                turn=await self.turns.get(turn_id) or turn,
+                gate=decision.model_dump(mode="json"),
+                delivery=delivery,
+                owner=owner,
+                fencing=fencing,
+            )
+
+        parts = segments(decision.final_text)
+        outbox_rows = await self.outbox.enqueue_many(
+            [
+                {
+                    "turn_id": turn_id,
+                    "session_id": session_id,
+                    "segment_index": idx,
+                    "segment_count": len(parts),
+                    "text": segment,
+                    "status": "pending",
+                    "attempts": 0,
+                }
+                for idx, segment in enumerate(parts)
+            ]
+        )
+        await self._transition(turn_id, TurnState.gating, TurnState.publishing, "publish")
+        await self._event(turn_id, "outbox.enqueued", {"segments": parts})
+
+        sent_texts: list[str] = []
+        for idx, row in enumerate(outbox_rows):
+            await self.outbox.update(row.id, {"status": "attempting", "attempts": row.attempts + 1})
+            error: str | None = None
+            try:
+                await channel.send(session_id, parts[idx])
+            except Exception as exc:  # noqa: BLE001 - channel errors are data
+                error = str(exc)
+            await self._event(
+                turn_id,
+                "delivery.attempted",
+                {"segment_index": idx, "ok": error is None, "error": error},
+            )
+            if error is None:
+                await self.outbox.update(row.id, {"status": "sent", "last_error": None})
+                sent_texts.append(parts[idx])
+            else:
+                await self.outbox.update(row.id, {"status": "failed", "last_error": error})
+                # Stop on the first failed segment: later segments are not
+                # published by this attempt and remain pending in the outbox.
+                break
+
+        total = len(parts)
+        delivered = len(sent_texts)
+        if delivered == total:
+            status = DeliveryStatus.sent
+            terminal = TurnState.delivered
+        elif delivered > 0:
+            status = DeliveryStatus.partial
+            terminal = TurnState.partial
+        else:
+            status = DeliveryStatus.failed
+            terminal = TurnState.failed
+
+        # I5 / I12: only actually-delivered text is indexed; only sent turns
+        # contribute style samples (handled by persona.derive via published flag).
+        reply_text = "\n".join(sent_texts)
+        if sent_texts:
+            await self.dialogue.append(
+                {
+                    "session_id": session_id,
+                    "role": "member",
+                    "text": reply_text,
+                    "published": status == DeliveryStatus.sent,
+                    "drill": False,
+                }
+            )
+        await self._transition(turn_id, TurnState.publishing, terminal, status.value)
+        delivery = {
+            "status": status.value,
+            "sent": delivered,
+            "total": total,
+            "published": delivered > 0,
+        }
+        await self.turns.update(
+            turn_id,
+            {
+                "delivery_json": json.dumps(delivery, ensure_ascii=False),
+                "reply_text": reply_text,
+            },
+        )
+        await self._event(turn_id, "delivery.settled", delivery)
+        await self._event(turn_id, "turn.completed", {"state": terminal.value})
+        return TurnResult(
+            turn=await self.turns.get(turn_id) or turn,
+            gate=decision.model_dump(mode="json"),
+            delivery=delivery,
+            segments=parts,
+            owner=owner,
+            fencing=fencing,
+        )
+
+    @staticmethod
+    def _system_prompt(persona: Any) -> str:
+        lines = ["[PersonaState — derived]", "Mode: " + persona.mode]
+        if persona.constraints:
+            lines.append("Constraints: " + " | ".join(persona.constraints))
+        if persona.facts:
+            lines.append("Facts: " + " | ".join(persona.facts))
+        if persona.style_samples:
+            lines.append("Style samples: " + " | ".join(persona.style_samples))
+        return "\n".join(lines)
+
+    @staticmethod
+    def _user_prompt(scene: dict[str, Any], text: str) -> str:
+        lines = ["Latest message: " + text]
+        if scene["recent"]:
+            lines.append("Recent: " + " | ".join(scene["recent"][-5:]))
+        return "\n".join(lines)

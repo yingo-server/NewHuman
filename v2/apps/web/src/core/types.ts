@@ -153,3 +153,83 @@ export interface AuditQuery {
   limit: number
   offset: number
 }
+
+/** ---- Turns (P2 drill/rehearsal) ---- */
+
+export type TurnSource = 'web' | 'qq' | 'cli'
+export type TurnMode = 'chat' | 'drill'
+
+export interface TurnCreate {
+  text: string
+  source?: TurnSource
+  mode?: TurnMode
+}
+
+/** Gate decision attached to a completed turn; null when no gate ran. */
+export interface TurnGate {
+  decision: string
+  category: string
+  recurrence: string
+  reason: string
+  final_text: string
+}
+
+/** Delivery outcome attached to a completed turn; null when nothing was delivered. */
+export interface TurnDelivery {
+  status: string
+  delivered_count?: number
+  total?: number
+  /** Some backends report `sent` instead of `delivered_count`. */
+  sent?: number
+  /** Drill turns are drafts and never published. */
+  draft?: boolean
+}
+
+export interface TurnResponse {
+  turn_id: string
+  state: string
+  gate: TurnGate | null
+  delivery: TurnDelivery | null
+  reply_text: string
+  segments: string[]
+}
+
+/** One entry in a turn's event timeline. */
+export interface TurnEvent {
+  seq: number
+  ts: string
+  type: string
+  payload: unknown
+}
+
+export interface TurnEventsResponse {
+  items: TurnEvent[]
+  total: number
+}
+
+/** ---- Memos (P2 approval queue) ---- */
+
+export type MemoStatus = 'pending' | 'approved' | 'rejected'
+export type MemoStatusFilter = MemoStatus | 'all'
+
+export interface Memo {
+  id: string
+  session_id: string
+  turn_id: string
+  category: string
+  reason: string
+  suggestion: string
+  status: MemoStatus
+  read: boolean
+  /** UTC ISO-8601 string. */
+  created_at: string
+  /** UTC ISO-8601 string; null while unresolved. */
+  resolved_at: string | null
+}
+
+export type MemoListResponse = ListResponse<Memo>
+
+export interface MemoActionResponse {
+  ok: true
+  memo: Memo
+}

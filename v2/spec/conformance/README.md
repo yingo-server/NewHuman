@@ -25,3 +25,18 @@
 - 向量只规定**可观测行为**，不约束内部实现。
 - 涉及模型生成内容的部分（候选句、Gate 文本）不固定字面值，只断言决策类别、状态与副作用。
 - 事件流断言按 `seq` 顺序，允许实现追加额外事件（`subset` 语义）。
+
+## 运行器
+
+`runner.py` 是语言无关执行器：把每个向量 JSON 从 stdin 交给适配器，读取 stdout JSON 并与 `expect` 做 subset 断言。
+
+```bash
+# 适配器可以是任意可执行命令（Python / Node / Go / shell 包装）
+python3 runner.py --adapter "./my-adapter.sh" --min-level L4 --verbose
+
+# 自测运行器本身（回显 expect）
+python3 runner.py --adapter "python3 selftest_adapter.py" --min-level L4
+```
+
+`--min-level` 只执行不高于该等级的向量；退出码 0 表示全部通过。列表字段默认"包含全部期望元素"（order-insensitive），键名以 `_exact` 结尾则要求完全相等。
+

@@ -1,14 +1,14 @@
-import { useQuery } from '@tanstack/react-query'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { ChevronLeft, ChevronRight, MessageSquare, Search } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import type { FormEvent } from 'react'
-import { api, errorMessage } from '@/core/api'
+import { ApiError, api, errorMessage } from '@/core/api'
 import { fmt, fmtDateTime, fmtNumber } from '@/core/format'
-import type { SessionView } from '@/core/types'
+import type { SessionView, TurnCreate, TurnMode, TurnResponse, TurnEvent } from '@/core/types'
 import { Badge } from '@/ui/Badge'
 import { Button } from '@/ui/Button'
 import { Card, CardHeader } from '@/ui/Card'
-import { Input } from '@/ui/Field'
+import { FormError, Input, Select, Textarea } from '@/ui/Field'
 import { EmptyState, ErrorState, TableSkeleton } from '@/ui/Table'
 
 const PAGE_SIZE = 50
@@ -69,11 +69,213 @@ function SessionList({
   )
 }
 
+/** Short one-line summary of an event payload for the collapsed timeline row. */
+function payloadSummary(payload: unknown): string {
+  if (payload === null || payload === undefined) return '—'
+  let text: string
+  if (typeof payload === 'string') text = payload
+  else {
+    try {
+      text = JSON.stringify(payload)
+    } catch {
+      text = String(payload)
+    }
+  }
+  const compact = text.replace(/\s+/g, ' ').trim()
+  return compact.length > 120 ? `${compact.slice(0, 120)}…` : compact
+}
+
+/** Formatted full payload shown when an event is expanded. */
+function payloadDetail(payload: unknown): string {
+  if (payload === null || payload === undefined) return '—'
+  if (typeof payload === 'string') return payload
+  try {
+    return JSON.stringify(payload, null, 2)
+  } catch {
+    return String(payload)
+  }
+}
+
+/** Collapsible event timeline; a 404 (not implemented yet) hides itself silently. */
+function TurnTimeline({ turnId }: { turnId: string }) {
+  const events = useQuery({
+    queryKey: ['turn-events', turnId],
+    queryFn: ({ signal }) => api.listTurnEvents(turnId, 0, signal),
+  })
+
+  if (events.isError && events.error instanceof ApiError && events.error.status === 404) return null
+
+  const items: TurnEvent[] = [...(events.data?.items ?? [])].sort((a, b) => a.seq - b.seq)
+
+  return (
+    <div className="border-t border-line px-4 py-3 sm:px-5">
+      <p className="mb-2 text-[11px] font-semibold uppercase tracking-widest text-faint">
+        事件时间线
+        {events.data ? <span className="ml-1 font-mono normal-case tracking-normal">· {fmtNumber(events.data.total)}</span> : null}
+      </p>
+      {events.isPending ? (
+        <TableSkeleton rows={3} columns={1} />
+      ) : events.isError ? (
+        <p role="alert" className="text-xs text-danger">{errorMessage(events.error)}</p>
+      ) : items.length === 0 ? (
+        <p className="text-xs text-muted">暂无事件。</p>
+      ) : (
+        <ol className="flex flex-col gap-1.5">
+          {items.map((event) => (
+            <li key={event.seq}>
+              <details className="group rounded-md border border-line bg-surface-0">
+                <summary className="flex cursor-pointer list-none flex-wrap items-center gap-x-2 gap-y-0.5 px-2.5 py-1.5 font-mono text-[11px] outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent">
+                  <span className="tabular-nums text-faint">#{fmtNumber(event.seq)}</span>
+                  <span className="font-sans text-xs font-medium text-accent">{fmt(event.type)}</span>
+                  <span className="min-w-0 flex-1 truncate text-muted">{payloadSummary(event.payload)}</span>
+                  <span className="text-faint" title={event.ts}>{fmtDateTime(event.ts)}</span>
+                </summary>
+                <pre className="overflow-x-auto border-t border-line px-2.5 py-2 font-mono text-[11px] leading-relaxed text-muted">
+                  {payloadDetail(event.payload)}
+                </pre>
+              </details>
+            </li>
+          ))}
+        </ol>
+      )}
+    </div>
+  )
+}
+
+/** Result card for the most recently executed turn. */
+function LastTurnCard({ turn, timelineTurnId }: { turn: TurnResponse; timelineTurnId: string | null }) {
+  return (
+    <Card className="mt-4">
+      <CardHeader
+        title="最近回合"
+        description={`回合 ${turn.turn_id}`}
+      />
+      <div className="flex flex-col gap-3 p-4 sm:p-5">
+        <div className="flex flex-wrap items-center gap-2">
+          <Badge tone="accent">{fmt(turn.state)}</Badge>
+          {turn.gate && (
+            <>
+              <Badge tone="warning">决策 {fmt(turn.gate.decision)}</Badge>
+              <Badge tone="neutral">类别 {fmt(turn.gate.category)}</Badge>
+              <Badge tone="neutral">复现 {fmt(turn.gate.recurrence)}</Badge>
+            </>
+          )}
+          {turn.delivery && (
+            <Badge tone={turn.delivery.draft ? 'neutral' : 'success'}>
+              投递 {fmt(turn.delivery.status)}
+              {(turn.delivery.delivered_count ?? turn.delivery.sent) !== undefined
+                ? ` ${fmtNumber(turn.delivery.delivered_count ?? turn.delivery.sent)}/${fmtNumber(turn.delivery.total)}`
+                : ''}
+              {turn.delivery.draft ? ' · 草稿' : ''}
+            </Badge>
+          )}
+        </div>
+        <div className="min-w-0">
+          <p className="text-[11px] font-semibold uppercase tracking-widest text-faint">回复</p>
+          <p className="mt-1 whitespace-pre-wrap break-words text-sm leading-relaxed text-fg">
+            {fmt(turn.reply_text)}
+          </p>
+        </div>
+        {turn.segments.length > 0 && (
+          <div className="min-w-0">
+            <p className="text-[11px] font-semibold uppercase tracking-widest text-faint">
+              分段（{fmtNumber(turn.segments.length)}）
+            </p>
+            <ol className="mt-1 flex flex-col gap-1.5">
+              {turn.segments.map((segment, index) => (
+                <li
+                  key={`${index}-${segment}`}
+                  className="rounded-md border border-line bg-surface-0 px-2.5 py-1.5 text-sm leading-relaxed text-fg"
+                >
+                  <span className="mr-2 font-mono text-[11px] text-faint">{index + 1}.</span>
+                  {fmt(segment)}
+                </li>
+              ))}
+            </ol>
+          </div>
+        )}
+      </div>
+      {timelineTurnId === turn.turn_id && <TurnTimeline turnId={turn.turn_id} />}
+    </Card>
+  )
+}
+
+/** Composer for executing a chat/drill turn against the selected session. */
+function TurnComposer({ sessionId, onTurn }: { sessionId: string; onTurn: (turn: TurnResponse) => void }) {
+  const queryClient = useQueryClient()
+  const [text, setText] = useState('')
+  const [mode, setMode] = useState<TurnMode>('drill')
+  const [formError, setFormError] = useState<string | null>(null)
+
+  const mutation = useMutation({
+    mutationFn: (payload: TurnCreate) => api.createTurn(sessionId, payload),
+    onSuccess: async (turn) => {
+      setFormError(null)
+      setText('')
+      onTurn(turn)
+      // A turn may create messages and change session counters.
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ['messages', sessionId] }),
+        queryClient.invalidateQueries({ queryKey: ['sessions'] }),
+      ])
+    },
+    onError: (error: unknown) => setFormError(errorMessage(error)),
+  })
+
+  function onSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    const value = text.trim()
+    if (!value) {
+      setFormError('请输入回合内容')
+      return
+    }
+    setFormError(null)
+    mutation.mutate({ text: value, source: 'web', mode })
+  }
+
+  return (
+    <form onSubmit={onSubmit} noValidate className="flex flex-col gap-3 border-b border-line p-4 sm:p-5">
+      <div className="flex flex-wrap items-end gap-3">
+        <div className="min-w-0 flex-1">
+          <Textarea
+            label="回合输入"
+            value={text}
+            onChange={(event) => setText(event.target.value)}
+            placeholder="输入一条消息以执行回合…"
+            disabled={mutation.isPending}
+            hint={mode === 'drill' ? 'drill 永不发布，但会进入上下文' : 'chat 正式回合，按门控决定是否发布'}
+          />
+        </div>
+        <div className="w-full sm:w-40">
+          <Select
+            label="模式"
+            value={mode}
+            onChange={(event) => setMode(event.target.value as TurnMode)}
+            options={[
+              { value: 'drill', label: 'drill 演练' },
+              { value: 'chat', label: 'chat 正式' },
+            ]}
+            disabled={mutation.isPending}
+          />
+        </div>
+      </div>
+      <FormError message={formError} />
+      <div className="flex justify-end">
+        <Button type="submit" variant="primary" loading={mutation.isPending}>
+          {mutation.isPending ? '执行中…' : '执行回合'}
+        </Button>
+      </div>
+    </form>
+  )
+}
+
 /** Message history of the selected session, with search and offset paging. */
 function MessagePanel({ sessionId }: { sessionId: string }) {
   const [draft, setDraft] = useState('')
   const [submitted, setSubmitted] = useState('')
   const [offset, setOffset] = useState(0)
+  const [lastTurn, setLastTurn] = useState<TurnResponse | null>(null)
+  const [timelineTurnId, setTimelineTurnId] = useState<string | null>(null)
 
   // A new session or a new query always restarts from the first page.
   useEffect(() => {
@@ -96,7 +298,13 @@ function MessagePanel({ sessionId }: { sessionId: string }) {
   const from = current && total > 0 ? current.offset + 1 : 0
   const to = current ? Math.min(current.offset + current.items.length, total) : 0
 
+  function onTurnExecuted(turn: TurnResponse) {
+    setLastTurn(turn)
+    setTimelineTurnId(turn.turn_id)
+  }
+
   return (
+    <div className="flex min-w-0 flex-col gap-4">
     <Card className="min-w-0">
       <CardHeader
         title="消息记录"
@@ -196,6 +404,12 @@ function MessagePanel({ sessionId }: { sessionId: string }) {
         </>
       )}
     </Card>
+    <Card className="min-w-0">
+      <CardHeader title="演练 / 回合" description="同步执行；drill 永不发布，但会进入上下文" />
+      <TurnComposer sessionId={sessionId} onTurn={onTurnExecuted} />
+    </Card>
+    {lastTurn && <LastTurnCard turn={lastTurn} timelineTurnId={timelineTurnId} />}
+    </div>
   )
 }
 

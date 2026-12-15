@@ -4,6 +4,9 @@ import type {
   ListResponse,
   LoginRequest,
   LoginResponse,
+  MemoActionResponse,
+  MemoListResponse,
+  MemoStatusFilter,
   MessageListResponse,
   MessageQuery,
   ModelCreate,
@@ -15,6 +18,9 @@ import type {
   SettingValues,
   SettingsPatchResponse,
   SettingsSchemaResponse,
+  TurnCreate,
+  TurnEventsResponse,
+  TurnResponse,
 } from './types'
 import { clearToken, getToken } from './store'
 
@@ -155,6 +161,42 @@ export const api = {
       `/audit?${new URLSearchParams({ limit: String(limit), offset: String(offset) }).toString()}`,
       { signal },
     ),
+
+  /** Execute one turn synchronously; may be slow or return 409 when busy. */
+  createTurn: (sessionId: string, payload: TurnCreate, signal?: AbortSignal) =>
+    request<TurnResponse>(`/sessions/${encodeURIComponent(sessionId)}/turns`, {
+      method: 'POST',
+      body: payload,
+      signal,
+    }),
+  /** Event timeline for a turn. The API may not implement this yet (404). */
+  listTurnEvents: (turnId: string, afterSeq = 0, signal?: AbortSignal) =>
+    request<TurnEventsResponse>(
+      `/turns/${encodeURIComponent(turnId)}/events?${new URLSearchParams({ after_seq: String(afterSeq) }).toString()}`,
+      { signal },
+    ),
+
+  listMemos: (status: MemoStatusFilter = 'pending', signal?: AbortSignal) =>
+    request<MemoListResponse>(
+      `/memos?${new URLSearchParams({ status }).toString()}`,
+      { signal },
+    ),
+  approveMemo: (memoId: string, suggestion?: string, signal?: AbortSignal) =>
+    request<MemoActionResponse>(`/memos/${encodeURIComponent(memoId)}/approve`, {
+      method: 'POST',
+      body: suggestion === undefined ? {} : { suggestion },
+      signal,
+    }),
+  rejectMemo: (memoId: string, signal?: AbortSignal) =>
+    request<MemoActionResponse>(`/memos/${encodeURIComponent(memoId)}/reject`, {
+      method: 'POST',
+      signal,
+    }),
+  readMemo: (memoId: string, signal?: AbortSignal) =>
+    request<MemoActionResponse>(`/memos/${encodeURIComponent(memoId)}/read`, {
+      method: 'POST',
+      signal,
+    }),
 }
 
 export function errorMessage(error: unknown): string {

@@ -10,6 +10,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
+from app.adapters.llm.openai import LLMAdapterError
 from app.core.logging import get_logger
 
 log = get_logger(__name__)
@@ -42,6 +43,14 @@ def register_exception_handlers(app: FastAPI) -> None:
         body = error_body(request, exc.code, exc.message)
         body["error"].update(exc.extra)
         return JSONResponse(status_code=exc.status_code, content=body)
+
+    @app.exception_handler(LLMAdapterError)
+    async def handle_llm_error(request: Request, exc: LLMAdapterError) -> JSONResponse:
+        status = exc.status_hint if exc.status_hint in {502, 503} else 502
+        return JSONResponse(
+            status_code=status,
+            content=error_body(request, "llm_unavailable", str(exc)),
+        )
 
     @app.exception_handler(StarletteHTTPException)
     async def handle_http_error(request: Request, exc: StarletteHTTPException) -> JSONResponse:

@@ -81,3 +81,94 @@ class MessageModel(Base):
     sender_name: Mapped[str] = mapped_column(String(200), nullable=False)
     text: Mapped[str] = mapped_column(Text, nullable=False)
     status: Mapped[str] = mapped_column(String(32), nullable=False, default="sent")
+
+
+# --- P2 TurnCore tables -----------------------------------------------------
+
+
+class SessionLeaseModel(Base):
+    __tablename__ = "session_leases"
+
+    session_id: Mapped[str] = mapped_column(String(200), primary_key=True)
+    owner: Mapped[str] = mapped_column(String(200), nullable=False)
+    fencing: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+
+
+class TurnModel(Base):
+    __tablename__ = "turns"
+
+    id: Mapped[str] = mapped_column(String(200), primary_key=True)
+    session_id: Mapped[str] = mapped_column(String(200), nullable=False, index=True)
+    bot_id: Mapped[str] = mapped_column(String(200), nullable=False, default="bot")
+    source: Mapped[str] = mapped_column(String(16), nullable=False, default="web")
+    mode: Mapped[str] = mapped_column(String(16), nullable=False, default="chat")
+    state: Mapped[str] = mapped_column(String(32), nullable=False, default="queued")
+    gate_json: Mapped[str | None] = mapped_column(Text, nullable=True)
+    delivery_json: Mapped[str | None] = mapped_column(Text, nullable=True)
+    candidate: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    reply_text: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+
+
+class TurnEventModel(Base):
+    __tablename__ = "turn_events"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    turn_id: Mapped[str] = mapped_column(String(200), nullable=False, index=True)
+    seq: Mapped[int] = mapped_column(Integer, nullable=False)
+    ts: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    type: Mapped[str] = mapped_column(String(100), nullable=False)
+    payload_json: Mapped[str] = mapped_column(Text, nullable=False, default="{}")
+
+
+class OutboxModel(Base):
+    __tablename__ = "outbox"
+
+    id: Mapped[str] = mapped_column(String(200), primary_key=True)
+    turn_id: Mapped[str] = mapped_column(String(200), nullable=False, index=True)
+    session_id: Mapped[str] = mapped_column(String(200), nullable=False)
+    segment_index: Mapped[int] = mapped_column(Integer, nullable=False)
+    segment_count: Mapped[int] = mapped_column(Integer, nullable=False)
+    text: Mapped[str] = mapped_column(Text, nullable=False)
+    status: Mapped[str] = mapped_column(String(32), nullable=False, default="pending")
+    attempts: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    next_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_error: Mapped[str | None] = mapped_column(Text, nullable=True)
+
+
+class MemoModel(Base):
+    __tablename__ = "memos"
+
+    id: Mapped[str] = mapped_column(String(200), primary_key=True)
+    session_id: Mapped[str] = mapped_column(String(200), nullable=False, index=True)
+    turn_id: Mapped[str] = mapped_column(String(200), nullable=False)
+    category: Mapped[str] = mapped_column(String(32), nullable=False, default="normal")
+    reason: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    suggestion: Mapped[str] = mapped_column(Text, nullable=False)
+    status: Mapped[str] = mapped_column(String(16), nullable=False, default="pending")
+    read: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    resolved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class DialogueEntryModel(Base):
+    __tablename__ = "dialogue_entries"
+
+    id: Mapped[str] = mapped_column(String(200), primary_key=True)
+    session_id: Mapped[str] = mapped_column(String(200), nullable=False, index=True)
+    role: Mapped[str] = mapped_column(String(32), nullable=False)
+    text: Mapped[str] = mapped_column(Text, nullable=False)
+    memo_id: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    published: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    drill: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+
+
+class IdempotencyModel(Base):
+    __tablename__ = "idempotency"
+
+    scope: Mapped[str] = mapped_column(String(200), primary_key=True)
+    key: Mapped[str] = mapped_column(String(200), primary_key=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)

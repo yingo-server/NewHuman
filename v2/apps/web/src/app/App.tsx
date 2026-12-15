@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { Boxes, LayoutDashboard, LogOut, Menu, MessageSquare, ScrollText, Server, Settings2, X } from 'lucide-react'
+import { Boxes, Inbox, LayoutDashboard, LogOut, Menu, MessageSquare, ScrollText, Server, Settings2, X } from 'lucide-react'
 import clsx from 'clsx'
 import { onUnauthorized, api } from '@/core/api'
 import { useAuthStore } from '@/core/store'
@@ -10,39 +10,34 @@ import { ProvidersPage } from '@/features/providers/ProvidersPage'
 import { SessionsPage } from '@/features/sessions/SessionsPage'
 import { SettingsPage } from '@/features/settings/SettingsPage'
 import { AuditPage } from '@/features/audit/AuditPage'
+import { MemosPage } from '@/features/memos/MemosPage'
 import { Button } from '@/ui/Button'
 
-type View = 'overview' | 'models' | 'providers' | 'sessions' | 'settings' | 'audit'
+type View = 'overview' | 'models' | 'providers' | 'sessions' | 'memos' | 'settings' | 'audit'
 
-const NAV: { key: View; label: string; icon: typeof Boxes }[] = [
+const NAV: ReadonlyArray<{ key: View; label: string; icon: typeof Inbox }> = [
   { key: 'overview', label: '概览', icon: LayoutDashboard },
   { key: 'models', label: '模型注册表', icon: Boxes },
   { key: 'providers', label: '供应商', icon: Server },
   { key: 'sessions', label: '会话', icon: MessageSquare },
+  { key: 'memos', label: '备忘', icon: Inbox },
   { key: 'settings', label: '设置', icon: Settings2 },
   { key: 'audit', label: '审计', icon: ScrollText },
 ]
 
-function parseView(hash: string): View | null {
-  const value = hash.replace(/^#\/?/, '')
-  return NAV.find((item) => item.key === value)?.key ?? null
-}
-
-function initialView(): View {
-  return parseView(window.location.hash) ?? 'overview'
+function viewFromHash(): View {
+  const hash = window.location.hash.replace(/^#\/?/, '').split(/[/?]/)[0] as View
+  return NAV.some((item) => item.key === hash) ? hash : 'overview'
 }
 
 export function App() {
   const token = useAuthStore((state) => state.token)
   const logout = useAuthStore((state) => state.logout)
-  const [view, setView] = useState<View>(initialView)
+  const [view, setView] = useState<View>(viewFromHash)
   const [sidebarOpen, setSidebarOpen] = useState(false)
 
   useEffect(() => {
-    const onHashChange = () => {
-      const next = parseView(window.location.hash)
-      if (next) setView(next)
-    }
+    const onHashChange = () => setView(viewFromHash())
     window.addEventListener('hashchange', onHashChange)
     return () => window.removeEventListener('hashchange', onHashChange)
   }, [])
@@ -226,6 +221,7 @@ export function App() {
           {view === 'models' && <ModelsPage />}
           {view === 'providers' && <ProvidersPage />}
           {view === 'sessions' && <SessionsPage />}
+          {view === 'memos' && <MemosPage />}
           {view === 'settings' && <SettingsPage />}
           {view === 'audit' && <AuditPage />}
         </main>
