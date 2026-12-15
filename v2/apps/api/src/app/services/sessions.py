@@ -25,6 +25,16 @@ class SessionsService:
     async def list_sessions(self) -> tuple[list[SessionView], int]:
         return await self.sessions.list()
 
+    async def create_session(
+        self, session_id: str | None, title: str, kind: str, bot_id: str
+    ) -> SessionView:
+        from app.core.security import new_id
+
+        sid = (session_id or "").strip() or new_id()
+        if await self.sessions.get(sid) is not None:
+            raise AppError("conflict", "Session already exists", 409)
+        return await self.sessions.create(sid, bot_id=bot_id, title=title, kind=kind)
+
     async def get_messages(
         self, session_id: str, limit: int, offset: int, q: str
     ) -> tuple[list[MessageView], int]:

@@ -34,10 +34,10 @@ async def build_llm_factory(app: FastAPI, db: Database) -> Any:
     async def llm_factory() -> Any:
         from app.adapters.llm.openai import LLMAdapterError, OpenAILLMAdapter
 
-        _provider_id, model, base_url, api_key = await resolve()
+        provider_id, model, base_url, api_key = await resolve()
         if not base_url:
             raise LLMAdapterError("No provider base_url configured", status_hint=503)
-        return OpenAILLMAdapter(base_url, api_key, model)
+        return OpenAILLMAdapter(base_url, api_key, model, provider=provider_id or "default")
 
     return llm_factory
 

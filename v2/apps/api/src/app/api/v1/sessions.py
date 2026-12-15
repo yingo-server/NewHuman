@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, Query
+from pydantic import BaseModel, Field
 
 from app.api.deps import get_sessions_service, require_auth
 from app.services.sessions import SessionsService
@@ -13,6 +14,24 @@ router = APIRouter(prefix="/sessions", tags=["sessions"], dependencies=[Depends(
 
 Limit = Annotated[int, Query(ge=1, le=200)]
 Offset = Annotated[int, Query(ge=0)]
+
+
+class SessionCreateRequest(BaseModel):
+    id: str | None = Field(default=None, max_length=200)
+    title: str = Field(default="", max_length=200)
+    kind: str = Field(default="group", pattern="^(group|private)$")
+    bot_id: str = Field(default="bot", max_length=200)
+
+
+@router.post("", status_code=201)
+async def create_session(
+    payload: SessionCreateRequest, service: SessionsService = Depends(get_sessions_service)
+) -> dict[str, Any]:
+    created = await service.create_session(payload.id, payload.title, payload.kind, payload.bot_id)
+    session = getattr(service.sessions, "session", None)
+    if session is not None:
+        await session.commit()
+    return created.model_dump(mode="json")
 
 
 @router.get("")

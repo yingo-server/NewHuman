@@ -104,7 +104,9 @@ async def get_sessions_service(
 async def get_settings_service(
     session: AsyncSession = Depends(get_session),
 ) -> SettingsService:
-    return SettingsService(SQLSettingRepository(session), session.commit)
+    return SettingsService(
+        SQLSettingRepository(session), session.commit, SQLAuditRepository(session)
+    )
 
 
 async def get_model_resolver(
@@ -123,7 +125,7 @@ async def get_llm(
     resolver: ModelResolutionService = Depends(get_model_resolver),
 ) -> OpenAILLMAdapter:
     provider_id, model, base_url, api_key = await resolver.resolve_ref()
-    return OpenAILLMAdapter(base_url, api_key, model)
+    return OpenAILLMAdapter(base_url, api_key, model, provider=provider_id or "default")
 
 
 async def get_turn_service(

@@ -282,6 +282,26 @@ class SQLSessionRepository:
         row = await self.session.get(SessionModel, session_id)
         return _session_view(row) if row else None
 
+    async def create(
+        self, session_id: str, bot_id: str = "bot", title: str = "", kind: str = "group"
+    ) -> SessionView:
+        from datetime import datetime
+
+        now = datetime.now()
+        row = SessionModel(
+            id=session_id,
+            bot_id=bot_id,
+            title=title or session_id,
+            kind=kind,
+            created_at=now,
+            last_active_at=now,
+            in_count=0,
+            out_count=0,
+        )
+        self.session.add(row)
+        await self.session.flush()
+        return _session_view(row)
+
 
 class SQLMessageRepository:
     def __init__(self, session: AsyncSession) -> None:

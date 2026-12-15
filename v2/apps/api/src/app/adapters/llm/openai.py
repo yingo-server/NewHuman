@@ -28,6 +28,7 @@ class OpenAILLMAdapter:
         api_key: str,
         model: str,
         *,
+        provider: str = "default",
         timeout: float = 30.0,
         client: httpx.AsyncClient | None = None,
     ) -> None:
@@ -36,6 +37,7 @@ class OpenAILLMAdapter:
         self.base_url = base_url.rstrip("/")
         self.api_key = api_key
         self.model = model
+        self.provider = provider
         self._client = client
 
     async def generate(self, system: str, user: str) -> LLMResult:

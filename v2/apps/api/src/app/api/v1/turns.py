@@ -94,13 +94,13 @@ async def run_turn(
             )
         # Resolve the model only for synchronous turns: an async enqueue must
         # not fail just because the LLM provider is not configured yet.
-        _, model, base_url, api_key = await resolver.resolve_ref()
+        provider_id, model, base_url, api_key = await resolver.resolve_ref()
         result = await service.run(
             session_id,
             payload.text,
             source=payload.source,
             mode=payload.mode,
-            llm=OpenAILLMAdapter(base_url, api_key, model),
+            llm=OpenAILLMAdapter(base_url, api_key, model, provider=provider_id or "default"),
             channel=channel,
             idempotency_key=payload.external_id,
             idempotency=idem,

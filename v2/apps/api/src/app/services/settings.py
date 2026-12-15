@@ -10,9 +10,10 @@ from app.ports.repositories import SettingRepository
 
 
 class SettingsService:
-    def __init__(self, settings_repo: SettingRepository, commit: Any) -> None:
+    def __init__(self, settings_repo: SettingRepository, commit: Any, audit: Any = None) -> None:
         self.repo = settings_repo
         self._commit = commit
+        self._audit = audit
 
     @staticmethod
     def schema() -> list[dict[str, object]]:
@@ -60,6 +61,9 @@ class SettingsService:
             valid[key] = self.validate(key, value)
         try:
             await self.repo.upsert_many(valid)
+            if self._audit is not None:
+                for key in valid:
+                    await self._audit.record("admin", "settings.update", key)
             await self._commit()
         except AppError:
             raise
