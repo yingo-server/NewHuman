@@ -359,13 +359,9 @@ def _delivery_partial(given: dict[str, Any]) -> dict[str, Any]:
 
 
 def _decision_pass_not_delivered(given: dict[str, Any]) -> dict[str, Any]:
-    # A `pass` gate is not a delivery guarantee.  In chat mode the channel
-    # behavior decides delivery: with no successful call the turn MUST NOT be
-    # `sent`, and with `mode=drill` publication is always suppressed.  No
-    # hardcoded drill shortcut is used for the chat vector.
-    # A `pass` gate is not a delivery guarantee.  Chat mode with no channel
-    # delivery (the send is blocked before any call) MUST NOT count as sent
-    # or published — no hardcoded drill shortcut.
+    # A `pass` gate is not a delivery guarantee: the turn runs in chat mode
+    # with a lost fence, so the channel is never called and the turn must not
+    # be counted as sent/published.
     h = make_harness()
 
     class StaleLease(FakeLease):

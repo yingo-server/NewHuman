@@ -54,7 +54,7 @@ export async function streamTurnEvents(
   const headers: Record<string, string> = { Accept: 'text/event-stream' }
   const token = getToken()
   if (token) headers.Authorization = `Bearer ${token}`
-  const url = `${base}/turns/${encodeURIComponent(turnId)}/stream?after_seq=${afterSeq}`
+  const url = turnStreamUrl(turnId, afterSeq, base)
   const response = await fetch(url, { headers, signal })
   if (!response.ok || !response.body) {
     throw new ApiError(response.status, `stream failed (${response.status})`, 'http_error', null)
@@ -193,8 +193,8 @@ async function request<T>(path: string, options: RequestOptions = {}): Promise<T
 
 export const api = {
   streamTurnEvents,
-  listMedia: (params: { tag?: string; include_drill?: boolean; limit?: number; offset?: number } = {}, signal?: AbortSignal) => {
-    const query = new URLSearchParams()
+  listMedia: (params: { session_id: string; tag?: string; include_drill?: boolean; limit?: number; offset?: number }, signal?: AbortSignal) => {
+    const query = new URLSearchParams({ session_id: params.session_id })
     if (params.tag) query.set('tag', params.tag)
     if (params.include_drill) query.set('include_drill', 'true')
     if (params.limit !== undefined) query.set('limit', String(params.limit))

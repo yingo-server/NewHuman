@@ -160,7 +160,7 @@ async def get_events(
 
 
 # ---------------------------------------------------------------------------
-# P3: SSE event stream with after_seq resume and query-token authentication.
+# P3: SSE event stream with after_seq resume and header-based bearer authentication.
 # ---------------------------------------------------------------------------
 
 

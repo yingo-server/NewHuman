@@ -510,7 +510,7 @@ class TurnService:
                 delivery={"status": DeliveryStatus.failed.value},
             )
 
-        is_drill = mode == "drill" or source == "web" and mode == "drill"
+        is_drill = mode == "drill"
 
         # 6) Drill: draft delivery, never publish, never add style samples (P6/I6/I12).
         if is_drill:
