@@ -150,7 +150,7 @@ class TurnService:
         tid = turn_id or new_id()
         async with self.uow:
             if idempotency_key and idempotency is not None:
-                claimed = await idempotency.claim(f"turn:{source}", idempotency_key)
+                claimed = await idempotency.claim(f"turn:{bot_id}:{source}", idempotency_key)
                 if not claimed:
                     raise AppError("duplicate", "Duplicate inbound message", 200)
             turn = await self.turns.create(
@@ -192,7 +192,7 @@ class TurnService:
         async with self.uow:
             # 0) Inbound idempotency (I8) — optional claim before any side effect.
             if idempotency_key and idempotency is not None:
-                claimed = await idempotency.claim(f"turn:{source}", idempotency_key)
+                claimed = await idempotency.claim(f"turn:{bot_id}:{source}", idempotency_key)
                 if not claimed:
                     raise AppError("duplicate", "Duplicate inbound message", 200)
 

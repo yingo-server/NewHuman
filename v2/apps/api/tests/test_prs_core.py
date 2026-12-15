@@ -468,8 +468,8 @@ async def test_inbound_duplicate_is_ignored() -> None:
     h = make_harness()
     idem = h.idem
     # Service claims under scope f"turn:{source}".
-    assert await idem.claim("turn:qq", "m1") is True
-    assert await idem.claim("turn:qq", "m1") is False
+    assert await idem.claim("turn:bot:qq", "m1") is True
+    assert await idem.claim("turn:bot:qq", "m1") is False
     # Service exposes duplicate as an AppError (translated to 200 duplicate by API).
     with pytest.raises(AppError) as exc:
         await h.service.run(
