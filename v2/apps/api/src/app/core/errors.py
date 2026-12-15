@@ -47,9 +47,12 @@ def register_exception_handlers(app: FastAPI) -> None:
     @app.exception_handler(LLMAdapterError)
     async def handle_llm_error(request: Request, exc: LLMAdapterError) -> JSONResponse:
         status = exc.status_hint if exc.status_hint in {502, 503} else 502
+        # Never echo the raw upstream exception: it can contain the provider
+        # base_url and response body. Detail goes to the server log only.
+        log.exception("llm_adapter_error", error=str(exc))
         return JSONResponse(
             status_code=status,
-            content=error_body(request, "llm_unavailable", str(exc)),
+            content=error_body(request, "llm_unavailable", "模型服务暂不可用，请稍后重试。"),
         )
 
     @app.exception_handler(StarletteHTTPException)

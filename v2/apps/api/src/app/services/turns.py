@@ -284,7 +284,11 @@ class TurnService:
             await self._transition(turn_id, TurnState(turn.state), TurnState.failed, "exception")
             await self._event(turn_id, "turn.completed", {"state": TurnState.failed.value})
         except Exception:  # noqa: BLE001 - never mask the original error
-            pass
+            import logging
+
+            logging.getLogger("newhuman.services.turns").exception(
+                "settle_failed_error turn_id=%s", turn_id
+            )
 
     async def _execute(
         self,

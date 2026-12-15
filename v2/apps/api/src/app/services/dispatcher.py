@@ -74,7 +74,9 @@ class OutboxDispatcher:
                 )
                 .values(
                     status=OutboxStatus.failed.value,
-                    next_at=None,
+                    # Back off before retrying a reclaimed row: the send may
+                    # actually have happened before the crash.
+                    next_at=now0 + timedelta(seconds=60),
                     last_error="reclaimed after dispatcher crash",
                 )
             )

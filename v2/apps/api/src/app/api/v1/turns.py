@@ -36,10 +36,10 @@ router = APIRouter(tags=["turns"])
 
 
 class TurnRequest(BaseModel):
-    text: str
+    text: str = Field(min_length=1, max_length=8000)
     source: Literal["web", "qq", "cli"] = "web"
     mode: Literal["chat", "drill"] = "chat"
-    external_id: str | None = None
+    external_id: str | None = Field(default=None, max_length=200)
     # Rename the internal field: ``model_validator(mode="before")`` accepts the
     # protocol's "async" key and maps it here, so no Field(alias=...) warning
     # is ever emitted (FastAPI re-processes FieldInfo at request time).
