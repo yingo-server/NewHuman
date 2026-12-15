@@ -45,11 +45,13 @@ class OutboxDispatcher:
         *,
         max_attempts: int = 5,
         backoff_seconds: float = 5.0,
+        leases: Any | None = None,
     ) -> None:
         self.sessionmaker = sessionmaker
         self.channel_factory = channel_factory
         self.max_attempts = max_attempts
         self.backoff_seconds = backoff_seconds
+        self.leases = leases
 
     @staticmethod
     def retryable(error: BaseException) -> bool:
@@ -134,6 +136,33 @@ class OutboxDispatcher:
             attempts = int(row.attempts or 0)
             error: str | None = None
             retryable = True
+            # I7/P10: verify the captured session lease before any channel
+            # call.  A row whose owner lost the fence must never be sent.
+            lease_owner = getattr(row, "lease_owner", None)
+            if self.leases is not None and lease_owner:
+                valid = await self.leases.verify(
+                    row.session_id,
+                    lease_owner,
+                    getattr(row, "lease_fencing", 0),
+                )
+                if not valid:
+                    repo = SQLTurnRepository(session)
+                    await repo.append_event(
+                        row.turn_id,
+                        await repo.next_seq(row.turn_id),
+                        "security.lease_lost",
+                        {
+                            "owner": lease_owner,
+                            "fencing": getattr(row, "lease_fencing", 0),
+                            "reason": "stale lease at dispatcher delivery",
+                        },
+                    )
+                    row.status = OutboxStatus.dead.value
+                    row.last_error = "stale lease: fencing lost before channel call"
+                    row.next_at = None
+                    await self._settle_turn(session, row.turn_id)
+                    await session.commit()
+                    return
             try:
                 await self.channel_factory(row.session_id, row.turn_id, session).send(
                     row.session_id, row.text

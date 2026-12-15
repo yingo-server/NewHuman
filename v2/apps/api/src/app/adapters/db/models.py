@@ -109,6 +109,7 @@ class TurnModel(Base):
     candidate: Mapped[str] = mapped_column(Text, nullable=False, default="")
     reply_text: Mapped[str] = mapped_column(Text, nullable=False, default="")
     input_text: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    trace_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
 
@@ -137,6 +138,10 @@ class OutboxModel(Base):
     attempts: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     next_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     last_error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # RFC-0008 dispatcher fencing: the session lease owner/token captured when
+    # the row was enqueued, verified by the dispatcher before any channel call.
+    lease_owner: Mapped[str | None] = mapped_column(String(200), nullable=True, default=None)
+    lease_fencing: Mapped[int | None] = mapped_column(Integer, nullable=True, default=None)
 
 
 class MemoModel(Base):

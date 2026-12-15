@@ -157,5 +157,6 @@ class TurnView(BaseModel):
     candidate: str = ""
     reply_text: str = ""
     input_text: str = ""
+    trace_id: str = ""
     created_at: str = ""
     updated_at: str = ""

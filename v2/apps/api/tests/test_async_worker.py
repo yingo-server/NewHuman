@@ -118,7 +118,9 @@ async def test_async_returns_202_queued(api_client: tuple[AsyncClient, Any, Any]
     )
     items = events.json()["items"]
     assert [e["type"] for e in items] == ["turn.queued"]
-    assert items[0]["payload"] == {"text": "hello", "source": "web", "mode": "chat"}
+    payload = items[0]["payload"]
+    assert payload["text"] == "hello" and payload["source"] == "web" and payload["mode"] == "chat"
+    assert payload.get("trace_id")  # I9 event trace
 
 
 async def test_worker_processes_queued_turn(api_client: tuple[AsyncClient, Any, Any]) -> None:

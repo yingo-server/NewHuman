@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from functools import lru_cache
-from typing import Literal
 
 from pydantic import Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -17,7 +16,8 @@ class Settings(BaseSettings):
     )
 
     database_url: str = Field(default="sqlite+aiosqlite:///./newhuman.db")
-    secret_key: str = Field(default="dev-secret-change-me")
+    # REQUIRED: no weak default. Set NEWHUMAN_SECRET_KEY in the env/.env.
+    secret_key: str = Field(...)
     # Required: no default password. Set NEWHUMAN_ADMIN_PASSWORD in the env/.env.
     admin_password: str = Field(...)
     # Required: encrypts provider api_key at rest. Generate with:
@@ -41,7 +41,7 @@ class Settings(BaseSettings):
     worker_recover_interval: float = Field(default=30.0, gt=0)
     # A: outbound channel selection.  "outbox" keeps the reference
     # implementation's simulated delivery; "onebot" posts to OneBot v11 HTTP.
-    channel: Literal["outbox", "onebot"] = Field(default="outbox")
+    channel: str = Field(default="outbox")
     onebot_base_url: str = Field(default="")
     onebot_token: str = Field(default="")
     onebot_timeout: float = Field(default=10.0, gt=0)

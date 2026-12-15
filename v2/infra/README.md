@@ -43,17 +43,55 @@ full quality gate: ruff, format check, mypy, pytest, eslint, tsc and vitest.
 
 1. Copy `v2/.env.example` to `v2/.env` and fill in secrets; never ship `v2/.env` in an image.
 2. Run `cd v2 && make up`. The `db_data` named volume persists PostgreSQL
-   data across container replacement; back it up with `pg_dump` separately.
+   data across container replacement. Back it up with `pg_dump` separately
+   (see Backup below).
 3. TLS is intentionally not terminated in this stack. Put a TLS-terminating
    reverse proxy / load balancer in front of web (`:80`) and forward
    `/api` to API (`:8000`), or add a certbot sidecar — app containers stay
    plain HTTP internally.
 4. Migrations run automatically: the one-shot `migrate` service runs
-   `alembic upgrade head` (api/worker wait for it to finish). To run them by
-   hand: `docker compose --env-file v2/.env -f v2/infra/docker-compose.yml run --rm migrate`.
+   `alembic upgrade head` (api/worker wait for it via
+   `service_completed_successfully`). It retries up to 3 times on failure
+   (`restart: on-failure:3`). To run them by hand:
+   `docker compose --env-file v2/.env -f v2/infra/docker-compose.yml run --rm migrate`.
 5. Rolling out a new web build: rebuild the image; hashed assets in
    `/assets/` are cached immutably for one year while `index.html` is
    `no-cache`, so clients pick up the new bundle immediately.
+
+## Healthchecks
+
+All application services expose container healthchecks (CMD-SHELL):
+
+- `db`: `pg_isready`.
+- `api`: requests `http://127.0.0.1:8000/api/v1/health` via Python `urllib`.
+- `worker`: process liveness via `pgrep -f "app.worker_main"` (the Python
+  base image needs `procps` for `pgrep`; install it in the image if the probe
+  reports the tool missing).
+- `web`: fetches `/healthz` from the bundled nginx via `wget`.
+
+Inspect status with `docker compose ps` or
+`docker inspect --format '{{.State.Health.Status}}' <container>`.
+
+## Channel configuration
+
+`NEWHUMAN_CHANNEL` selects outbound delivery (default `outbox`, the simulated
+reference channel). **Production must set `NEWHUMAN_CHANNEL=onebot`** and
+provide `NEWHUMAN_ONEBOT_BASE_URL` (OneBot v11 HTTP endpoint). Optional:
+`NEWHUMAN_ONEBOT_TOKEN` (bearer token) and `NEWHUMAN_ONEBOT_TIMEOUT`
+(seconds, default 10). A `onebot` channel without a base URL fails fast at
+worker/API startup. See `.env.example`.
+
+## Backup / monitoring / key rotation (placeholders)
+
+- **Backup**: scheduled `pg_dump` of the `newhuman` database with verified
+  restores. TODO: wire a backup job/Cron and off-site retention policy.
+- **Monitoring**: scrape container health + `/api/v1/health`; alert on
+  unhealthy containers, worker restarts and outbox backlog growth.
+  TODO: choose metrics sink (Prometheus / hosted) and alert routing.
+- **Key rotation**: `NEWHUMAN_SECRET_KEY`, `NEWHUMAN_FERNET_KEY` and
+  `NEWHUMAN_ADMIN_PASSWORD` must be set in `v2/.env` (no weak defaults).
+  TODO: document a rotation runbook — rotating the Fernet key also requires
+  re-encrypting stored provider `api_key` values.
 
 ## Secret generation
 

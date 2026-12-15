@@ -65,6 +65,7 @@ def _turn_view(row: TurnModel) -> TurnView:
         candidate=row.candidate or "",
         reply_text=row.reply_text or "",
         input_text=getattr(row, "input_text", "") or "",
+        trace_id=getattr(row, "trace_id", "") or "",
         created_at=_aware(row.created_at).isoformat(),
         updated_at=_aware(row.updated_at).isoformat(),
     )
@@ -231,6 +232,7 @@ class SQLTurnRepository:
             candidate=data.get("candidate", ""),
             reply_text=data.get("reply_text", ""),
             input_text=data.get("input_text", ""),
+            trace_id=data.get("trace_id", ""),
             created_at=now,
             updated_at=now,
         )
@@ -348,6 +350,8 @@ class SQLOutboxRepository:
                 attempts=int(item.get("attempts", 0)),
                 next_at=item.get("next_at"),
                 last_error=item.get("last_error"),
+                lease_owner=item.get("lease_owner"),
+                lease_fencing=item.get("lease_fencing"),
             )
             self.session.add(row)
             rows.append(row)

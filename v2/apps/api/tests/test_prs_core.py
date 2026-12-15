@@ -109,6 +109,7 @@ class FakeTurns:
             "delivery_json": None,
             "candidate": "",
             "reply_text": "",
+            "trace_id": data.get("trace_id", ""),
             "created_at": now,
             "updated_at": now,
         }

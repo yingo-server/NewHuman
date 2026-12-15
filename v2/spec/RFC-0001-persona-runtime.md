@@ -205,8 +205,8 @@ turn.completed
 ## 8. 数据形状（最小字段集）
 
 - **PersonaState**：`constraints[]`, `facts[]`, `style_samples[]`（≤3，仅正样本）, `mode`, `sender`, `situation[]`, `derived_at`, `source_revision`。
-- **Scene**：`persona`, `recent[]`（已按最新消息去重）, `own[]`, `recalled[]`, `latest[]`。
-- **Turn**：`turn_id`, `session_id`, `bot_id`, `source ∈ {qq, web, cli}`, `mode`, `state`, `gate`, `delivery`, `trace_id`。
+- **Scene**：`persona`, `recent[]`（已按最新消息去重）, `own[]`（本 bot 已发布样本）, `recalled[]`（向量召回结果）, `latest[]`（最新消息快照）。
+- **Turn**：`turn_id`, `session_id`, `bot_id`, `source ∈ {qq, web, cli}`, `mode`, `state`, `gate`, `delivery`, `trace_id`（贯穿请求/LLM/Gate/投递的可追踪标识；v2 落点为 `X-Request-ID`）。
 - **GateDecision**：`decision`, `final_text`, `category`, `recurrence`, `reason`, `memo`, `usage`。
 - **OutboxItem**：`id`, `turn_id`, `session_id`, `segment_index`, `segment_count`, `text`, `status`, `attempts`, `next_at`, `last_error`。
 - **Memo**：`id`, `session_id`, `turn_id`, `category`, `reason`, `suggestion`, `status`, `read`, `created_at`, `resolved_at`。
@@ -224,6 +224,8 @@ turn.completed
 | **L4 完整** | L3 + I12 + 事件流续读 + 管理面审计 | 可观测、可恢复、可运营 |
 
 一致性测试 MUST 以黑盒协议向量运行，不依赖实现内部结构。参考测试向量位于 `v2/spec/conformance/`。
+
+**L4 声明 MUST 由 HTTP adapter（`apps/api/http-conformance-adapter.sh`，经 `httpx.ASGITransport` 驱动真实 `create_app()`）+ `runner.py --min-level L4` 全部通过，且该执行 MUST 在 CI 中运行。** in-process adapter（内存 fakes）仅可用作单测辅助，**MUST NOT** 用于 L4 声明或对外等级宣称。CI 失败（任一向量 FAIL）时 MUST NOT 标注 `prs=1.0;level=L4`。
 
 ---
 
@@ -255,4 +257,4 @@ turn.completed
 | Memo/Audit | `services/memos.py` / `audit.py` |
 | 事件流 | `turn_events` + SSE |
 
-> 参考实现必须通过 L4 一致性测试向量，方可标注 "PRS 1.0 L4"。
+# 参考实现必须通过 HTTP adapter + runner 的 L4 一致性测试向量（CI 中执行），方可标注 "PRS 1.0 L4"。

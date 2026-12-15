@@ -25,3 +25,14 @@ class GatePort(Protocol):
     def audit(
         self, candidate: str, scene: dict[str, Any]
     ) -> GateDecision | Awaitable[GateDecision]: ...
+
+
+@runtime_checkable
+class RecallPort(Protocol):
+    """Recall relevant past lines for a session (I1 Scene 补全).
+
+    Implementations may return an empty list when recall is unavailable; the
+    TurnService falls back to ``_EmptyRecall`` when no port is injected.
+    """
+
+    async def recall(self, session_id: str, query: str, limit: int = 5) -> list[str]: ...

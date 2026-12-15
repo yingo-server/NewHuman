@@ -4,6 +4,11 @@
 
 Usage:
     python3 runner.py --adapter "./adapter.sh" [--vectors vectors/core.json] [--min-level L0]
+    python3 runner.py --selftest --allow-echo --adapter "python3 selftest_adapter.py"
+
+Note: --vectors must resolve to a file under spec/conformance/. Echo-style
+adapters are rejected by default; --allow-echo is honoured only in --selftest
+mode (for exercising the runner against selftest_adapter.py).
 
 Protocol:
   - For each vector, runner writes the vector JSON to the adapter's stdin
@@ -46,7 +51,15 @@ def _subset(expected, observed, key: str = "") -> list[str]:
             return [f"{key}: expected list, got {type(observed).__name__}"]
         if key.endswith("_exact"):
             return [] if expected == observed else [f"{key}: expected {expected!r}, got {observed!r}"]
-        return [f"{key}: missing element {item!r}" for item in expected if item not in observed]
+        out = []
+        for item in expected:
+            if isinstance(item, dict):
+                if not any(all(_subset({k: v}, obs, key) == [] for k, v in item.items())
+                           for obs in observed if isinstance(obs, dict)):
+                    out.append(f"{key}: missing element {item!r}")
+            elif item not in observed:
+                out.append(f"{key}: missing element {item!r}")
+        return out
     if expected != observed:
         return [f"{key}: expected {expected!r}, got {observed!r}"]
     return []
@@ -116,16 +129,45 @@ def run(adapter: str, vectors: list[dict], min_level: str, verbose: bool,
     return 0 if failed == 0 and checked > 0 else 1
 
 
+def _resolve_vectors(raw: str) -> Path:
+    """Resolve --vectors and refuse anything outside spec/conformance/.
+
+    Both relative and absolute paths are accepted, but after resolution the
+    file must live under the runner's own conformance directory (this blocks
+    ``..`` escapes and arbitrary absolute paths).
+    """
+    root = Path(__file__).resolve().parent
+    candidate = Path(raw)
+    if not candidate.is_absolute():
+        candidate = root / candidate
+    resolved = candidate.resolve()
+    try:
+        resolved.relative_to(root)
+    except ValueError:
+        raise SystemExit(
+            f"ERROR: --vectors must be under {root}, got: {raw}"
+        ) from None
+    if not resolved.is_file():
+        raise SystemExit(f"ERROR: vectors file not found: {raw}")
+    return resolved
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--adapter", required=True, help="command reading one JSON case on stdin")
-    ap.add_argument("--vectors", default=str(Path(__file__).parent / "vectors" / "core.json"))
+    ap.add_argument("--vectors", default=str(Path(__file__).parent / "vectors" / "core.json"),
+                    help="path to a vectors JSON file inside spec/conformance/")
     ap.add_argument("--min-level", default="L4", choices=LEVELS)
     ap.add_argument("--verbose", action="store_true")
+    ap.add_argument("--selftest", action="store_true",
+                    help="enable self-test behaviour (required for --allow-echo)")
     ap.add_argument("--allow-echo", action="store_true", dest="allow_echo",
-                    help="self-test mode: permit adapters that echo expect verbatim")
+                    help="only valid together with --selftest; permit echo adapters")
     args = ap.parse_args()
-    data = json.loads(Path(args.vectors).read_text(encoding="utf-8"))
+    if args.allow_echo and not args.selftest:
+        raise SystemExit("ERROR: --allow-echo requires --selftest (echo adapters are not allowed by default)")
+    vectors_path = _resolve_vectors(args.vectors)
+    data = json.loads(vectors_path.read_text(encoding="utf-8"))
     return run(args.adapter, data, args.min_level, args.verbose, allow_echo=args.allow_echo)
 
 

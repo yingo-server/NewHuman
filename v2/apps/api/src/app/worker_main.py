@@ -42,8 +42,11 @@ async def build_worker(settings: Settings | None = None) -> tuple[Database, Work
 
 
 async def arun(settings: Settings | None = None) -> int:
-    configure_logging()
-    db, worker = await build_worker(settings)
+    cfg = settings or get_settings()
+    import logging as _logging
+
+    configure_logging(getattr(_logging, cfg.log_level.upper(), _logging.INFO))
+    db, worker = await build_worker(cfg)
     stop = asyncio.Event()
     loop = asyncio.get_running_loop()
     for sig in (signal.SIGTERM, signal.SIGINT):

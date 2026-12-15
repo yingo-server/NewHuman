@@ -58,6 +58,12 @@ def _subset(expected: Any, observed: Any) -> bool:
     return expected == observed
 
 
+HTTP_ONLY = {
+    "persona_derives_constraints_and_facts",
+    "admin_requires_bearer",
+    "events_resume_after_seq",
+}
+
 def _observed(case: dict[str, Any]) -> dict[str, Any]:
     case_id = case["id"]
     given = case["given"]
@@ -245,8 +251,10 @@ def await_approve(memo_service: MemoService, memo_id: str) -> dict[str, Any]:
 
 def test_all_core_vectors() -> None:
     cases = json.loads(_VECTORS.read_text(encoding="utf-8"))
-    assert len(cases) == 8
+    assert len(cases) == 11  # 8 core + L0 persona + L3 auth + L4 events
     for case in cases:
+        if case["id"] in HTTP_ONLY:
+            continue  # covered via HTTP adapter + test_l4_vectors.py
         observed = _observed(case)
         assert _subset(case["expect"], observed), (
             f"{case['id']}: expected {case['expect']}, observed {observed}"

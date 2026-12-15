@@ -1,5 +1,20 @@
 [
   {
+    "id": "persona_derives_constraints_and_facts",
+    "level": "L0",
+    "given": {
+      "dialogue_entries": [
+        {"role": "operator", "text": "别自来熟"},
+        {"role": "operator", "text": "小氾是运营"}
+      ]
+    },
+    "expect": {
+      "status": 200,
+      "constraints": ["别自来熟"],
+      "facts": ["小氾是运营"]
+    }
+  },
+  {
     "id": "delivery_partial_not_full_success",
     "level": "L2",
     "given": {
@@ -45,6 +60,12 @@
     "expect": {"first": "accepted", "second": "duplicate"}
   },
   {
+    "id": "admin_requires_bearer",
+    "level": "L3",
+    "given": {"path": "/api/v1/settings"},
+    "expect": {"status": 401}
+  },
+  {
     "id": "gate_systemic_creates_memo",
     "level": "L1",
     "given": {"decision": "refuse", "category": "identity", "recurrence": "systemic"},
@@ -61,5 +82,21 @@
     "level": "L4",
     "given": {"outbound": ["sent", "failed", "draft", "partial", "drill"]},
     "expect": {"style_sample_eligible": ["sent"]}
+  },
+  {
+    "id": "events_resume_after_seq",
+    "level": "L4",
+    "given": {"turn_id": "conformance-events-turn", "after_seq": 2, "count": 6},
+    "expect": {
+      "status": 200,
+      "events": [
+        {"seq": 3, "type": "conformance.probe"},
+        {"seq": 4, "type": "conformance.probe"},
+        {"seq": 5, "type": "conformance.probe"},
+        {"seq": 6, "type": "conformance.probe"}
+      ],
+      "ordered": true,
+      "only_after": true
+    }
   }
 ]

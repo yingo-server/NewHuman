@@ -12,6 +12,14 @@ import pytest
 
 from app.conformance_adapter import observed
 
+# These vectors are HTTP-only (see spec/conformance/README.md) and are covered
+# by test_l4_vectors.py + the http_conformance_adapter, not the in-process one.
+HTTP_ONLY = {
+    "persona_derives_constraints_and_facts",
+    "admin_requires_bearer",
+    "events_resume_after_seq",
+}
+
 _VECTORS = Path(__file__).resolve().parents[3] / "spec/conformance/vectors/core.json"
 
 
@@ -29,6 +37,8 @@ def _subset(expected: Any, observed_value: Any) -> bool:
     "case", json.loads(_VECTORS.read_text(encoding="utf-8")), ids=lambda c: c["id"]
 )
 def test_vector_in_process(case: dict[str, Any]) -> None:
+    if case["id"] in HTTP_ONLY:
+        pytest.skip("HTTP-only vector; exercised via test_l4_vectors.py")
     result = observed(case)
     assert _subset(case["expect"], result), f"{case['id']}: expected {case['expect']}, got {result}"
 
@@ -36,7 +46,10 @@ def test_vector_in_process(case: dict[str, Any]) -> None:
 def test_adapter_subprocess_runner() -> None:
     """The documented CLI invocation works from the api directory."""
     api_root = Path(__file__).resolve().parents[1]
-    cases = json.loads(_VECTORS.read_text(encoding="utf-8"))
+    cases = [
+        c for c in json.loads(_VECTORS.read_text(encoding="utf-8"))
+        if c["id"] not in HTTP_ONLY
+    ]
     for case in cases:
         proc = subprocess.run(
             [sys.executable, "-m", "app.conformance_adapter"],

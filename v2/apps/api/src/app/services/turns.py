@@ -20,6 +20,7 @@ from app.core.errors import AppError
 from app.core.security import new_id
 from app.domain.gate import normalize_decision, rule_gate, segments
 from app.domain.persona import derive
+from app.domain.recall import published_own
 from app.domain.turn import (
     DeliveryStatus,
     GateDecision,
@@ -27,6 +28,7 @@ from app.domain.turn import (
     TurnView,
     assert_transition,
 )
+from app.ports.generation import RecallPort
 from app.services.dispatcher import error_is_retryable
 
 GateFn = Callable[[str, dict[str, Any]], Awaitable[GateDecision] | GateDecision]
@@ -54,6 +56,13 @@ async def _default_gate(candidate: str, scene: dict[str, Any]) -> GateDecision:
     return rule_gate(candidate, scene)
 
 
+class _EmptyRecall:
+    """Default recall port: no memory backend configured (I1 Scene 补全)."""
+
+    async def recall(self, session_id: str, query: str, limit: int = 5) -> list[str]:
+        return []
+
+
 class TurnService:
     def __init__(
         self,
@@ -68,6 +77,7 @@ class TurnService:
         *,
         gate_fn: GateFn | None = None,
         gate_port: Any | None = None,
+        recall: RecallPort | None = None,
         llm_timeout_seconds: int = 30,
     ) -> None:
         self.leases = leases
@@ -80,6 +90,7 @@ class TurnService:
         self.uow = uow
         self.gate_fn = gate_fn or _default_gate
         self.gate_port = gate_port
+        self.recall = recall or _EmptyRecall()
         self.llm_timeout_seconds = llm_timeout_seconds
 
     # -- event helper --------------------------------------------------------
@@ -114,11 +125,23 @@ class TurnService:
         if commit:
             await self.uow.commit()
 
-    async def _event(self, turn_id: str, event_type: str, payload: dict[str, Any]) -> None:
+    async def _event(self, turn_id: str | None, event_type: str, payload: dict[str, Any]) -> None:
+        if turn_id is None:  # defensive: never emit an event without a turn id
+            return
+        # I9: every event carries the turn's end-to-end trace id.  The turn may
+        # be created later in some paths (worker-supplied id), so a missing row
+        # simply yields "" rather than failing the event append.
+        trace_id = ""
+        turn = await self.turns.get(turn_id)
+        if turn is not None:
+            trace_id = getattr(turn, "trace_id", "") or ""
+        enriched = {**payload, "trace_id": trace_id}
         seq = await self.turns.next_seq(turn_id)
-        await self.events.append_event(turn_id, seq, event_type, payload)
+        await self.events.append_event(turn_id, seq, event_type, enriched)
 
-    async def _transition(self, turn_id: str, src: TurnState, dst: TurnState, reason: str) -> None:
+    async def _transition(self, turn_id: str | None, src: TurnState, dst: TurnState, reason: str) -> None:
+        if turn_id is None:
+            return
         assert_transition(src, dst)
         await self.turns.update(turn_id, {"state": dst.value})
         await self._event(
@@ -148,6 +171,7 @@ class TurnService:
         worker process can observe and claim the turn (P9/P10).
         """
         tid = turn_id or new_id()
+        trace_id = secrets.token_hex(8)
         async with self.uow:
             if idempotency_key and idempotency is not None:
                 claimed = await idempotency.claim(f"turn:{bot_id}:{source}", idempotency_key)
@@ -162,6 +186,7 @@ class TurnService:
                     "mode": mode,
                     "state": TurnState.queued.value,
                     "input_text": text,
+                    "trace_id": trace_id,
                 }
             )
             await self._event(tid, "turn.queued", {"text": text, "source": source, "mode": mode})
@@ -207,6 +232,7 @@ class TurnService:
             # renew would silently no-op (PG) or hit a write lock (SQLite).
             await self.uow.commit()
             tid = turn_id or new_id()
+            trace_id = secrets.token_hex(8)  # I9: end-to-end trace id for this turn
 
             # RFC-0002 M8: media is registered before any terminal turn event,
             # in this same unit of work.  Drill media is scoped to the drill
@@ -250,6 +276,7 @@ class TurnService:
                     owner=owner,
                     fencing=fencing,
                     turn_id=tid,
+                    trace_id=trace_id,
                 )
             except Exception as exc:  # noqa: BLE001 - settle before re-raising
                 await self._settle_failed(tid, exc)
@@ -309,8 +336,15 @@ class TurnService:
         owner: str,
         fencing: int,
         turn_id: str | None,
+        trace_id: str | None = None,
     ) -> TurnResult:
-        turn_id = turn_id or new_id()
+        # Prefer the trace id already persisted by enqueue() for this turn id
+        # (worker path); otherwise use the one minted by run() (I9).
+        existing_trace = ""
+        prior = await self.turns.get(turn_id)
+        if prior is not None:
+            existing_trace = getattr(prior, "trace_id", "") or ""
+        trace_id = existing_trace or trace_id or secrets.token_hex(8)
 
         # 2) Create turn and enqueue.  When a worker hands us a turn that was
         # already queued (and whose turn.queued event already exists), skip
@@ -336,6 +370,7 @@ class TurnService:
                     "mode": mode,
                     "state": TurnState.queued.value,
                     "input_text": text,
+                    "trace_id": trace_id,
                 }
             )
             await self._event(
@@ -348,6 +383,11 @@ class TurnService:
         recent = await self.recent.recent(session_id, 20)
         situation = [m.text for m in recent]
         persona = derive(entries, mode=mode, sender=source, situation=situation)
+        # I1 Scene 补全: own = this session's genuinely published bot lines;
+        # recalled = vector/memory recall (empty by default).  The very same
+        # dict is handed to the LLM prompt builder and to the gate.
+        own = published_own(entries, limit=10)
+        recalled = list(await self.recall.recall(session_id, text, limit=5))[:5]
         await self._event(
             turn_id,
             "persona.derived",
@@ -356,16 +396,21 @@ class TurnService:
                 "facts": persona.facts,
                 "style_samples": persona.style_samples,
                 "mode": persona.mode,
+                "own_count": len(own),
+                "recalled_count": len(recalled),
             },
         )
         scene: dict[str, Any] = {
             "persona": persona,
             "recent": situation,
+            "own": own,
+            "recalled": recalled,
             "latest": text,
             "session_id": session_id,
             "source": source,
             "mode": mode,
         }
+        await self._event(turn_id, "scene.recalled", {"recalled": recalled})
         await self._transition(turn_id, TurnState.generating, TurnState.gating, "candidate")
 
         # 4) Generate candidate (I9: record request, model and real latency).
@@ -598,6 +643,8 @@ class TurnService:
                     "text": segment,
                     "status": "pending",
                     "attempts": 0,
+                    "lease_owner": owner,
+                    "lease_fencing": fencing,
                 }
                 for idx, segment in enumerate(parts)
             ]
@@ -723,4 +770,8 @@ class TurnService:
         lines = ["Latest message: " + text]
         if scene["recent"]:
             lines.append("Recent: " + " | ".join(scene["recent"][-5:]))
+        if scene.get("own"):
+            lines.append("Own: " + " | ".join(scene["own"][-5:]))
+        if scene.get("recalled"):
+            lines.append("Recalled: " + " | ".join(scene["recalled"][:5]))
         return "\n".join(lines)
