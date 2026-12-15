@@ -167,6 +167,7 @@ class TurnService:
             fencing = await self.leases.acquire(session_id, 30, owner)
             if fencing is None:
                 raise AppError("busy", "Session is busy", 409)
+            tid = turn_id or new_id()
             try:
                 return await self._execute(
                     session_id,
@@ -179,11 +180,47 @@ class TurnService:
                     gate_fn=gate_fn,
                     owner=owner,
                     fencing=fencing,
-                    turn_id=turn_id,
+                    turn_id=tid,
                 )
+            except Exception as exc:  # noqa: BLE001 - settle before re-raising
+                await self._settle_failed(tid, exc)
+                raise
             finally:
                 await self.leases.release(session_id, owner, fencing)
                 await self.uow.commit()
+
+    async def _settle_failed(self, turn_id: str, exc: BaseException) -> None:
+        """Mark a turn failed when an unexpected exception aborts it.
+
+        Without this a crash mid-turn leaves the row in generating/gating with
+        no terminal event, so SSE clients wait forever and stale recovery has
+        to guess.
+        """
+        from app.domain.async_turns import is_terminal
+
+        try:
+            turn = await self.turns.get(turn_id)
+            if turn is None or is_terminal(turn.state):
+                return
+            await self.turns.update(
+                turn_id,
+                {
+                    "state": TurnState.failed.value,
+                    "delivery_json": json.dumps(
+                        {"status": "failed", "sent": 0, "total": 0, "published": False},
+                        ensure_ascii=False,
+                    ),
+                    "reply_text": "",
+                },
+            )
+            await self._event(
+                turn_id,
+                "turn.state_changed",
+                {"from": turn.state, "to": TurnState.failed.value, "reason": "exception"},
+            )
+            await self._event(turn_id, "turn.completed", {"state": TurnState.failed.value})
+        except Exception:  # noqa: BLE001 - never mask the original error
+            pass
 
     async def _execute(
         self,

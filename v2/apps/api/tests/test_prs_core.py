@@ -654,3 +654,21 @@ async def test_sql_lease_fencing_integration(client: Any) -> None:
         assert f2 == 2
         assert await repo.verify("lease-s1", "owner-a", f1) is False
         assert await repo.verify("lease-s1", "owner-b", f2) is True
+
+
+class ExplodingLLM:
+    async def generate(self, system: str, user: str) -> Any:
+        raise RuntimeError("llm exploded")
+
+
+async def test_unexpected_error_settles_turn_as_failed_with_terminal_event() -> None:
+    import pytest
+
+    h = make_harness()
+    with pytest.raises(RuntimeError):
+        await run_turn(h, "hi", FakeChannel([]), llm=ExplodingLLM())
+    states = [row["state"] for row in h.turns.rows.values()]
+    assert states == ["failed"]
+    events = [e["type"] for e in next(iter(h.turns.events.values()))]
+    assert "turn.state_changed" in events
+    assert events[-1] == "turn.completed"
