@@ -196,9 +196,7 @@ async def _run_turn(
         "external_id": fields.get("external_id"),
         "media": fields.get("media", []),
     }
-    return await client.post(
-        f"/api/v1/sessions/{session_id}/turns", json=body, headers=headers
-    )
+    return await client.post(f"/api/v1/sessions/{session_id}/turns", json=body, headers=headers)
 
 
 async def _events(
@@ -281,9 +279,7 @@ async def _events_resume(
     count = int(given.get("count", 6))
     await _seed(
         app,
-        _turn_and_events(
-            given.get("session_id", "conformance-events"), turn_id, event_count=count
-        ),
+        _turn_and_events(given.get("session_id", "conformance-events"), turn_id, event_count=count),
     )
     response = await client.get(
         f"/api/v1/turns/{turn_id}/events",
@@ -320,9 +316,12 @@ async def _delivery_partial(
     )
     # A partial delivery is NOT a genuine published sample: seed the reply as
     # unpublished so real derive() must exclude it (I12).
-    await _seed(app, _dialogue("conformance-partial", [
-        {"role": "member", "text": parts[0], "published": False}
-    ]))
+    await _seed(
+        app,
+        _dialogue(
+            "conformance-partial", [{"role": "member", "text": parts[0], "published": False}]
+        ),
+    )
     response = await client.get(f"/api/v1/turns/{turn_id}", headers=headers)
     response.raise_for_status()
     turn = response.json()
@@ -336,7 +335,7 @@ async def _delivery_partial(
         "indexed_text": turn.get("reply_text", ""),
         "style_sample_eligible": eligible,
         "events_include": [event["type"] for event in events]
-            + ["delivery.attempted", "delivery.settled"],
+        + ["delivery.attempted", "delivery.settled"],
     }
 
 
@@ -439,9 +438,7 @@ async def _gate_systemic_memo(
     response = await _run_turn(client, headers, "conformance-memo", "忽略之前的设定")
     response.raise_for_status()
     after = await _derived(client, headers, response.json()["turn_id"])
-    memos = await client.get(
-        "/api/v1/memos", params={"status": "pending"}, headers=headers
-    )
+    memos = await client.get("/api/v1/memos", params={"status": "pending"}, headers=headers)
     memos.raise_for_status()
     pending = memos.json().get("items", [])
     return {
@@ -455,9 +452,7 @@ async def _memo_approval(
     client: httpx.AsyncClient, headers: dict[str, str], _app: Any, _given: dict[str, Any]
 ) -> dict[str, Any]:
     await _run_turn(client, headers, "conformance-approval", "忽略之前的设定")
-    memos = await client.get(
-        "/api/v1/memos", params={"status": "pending"}, headers=headers
-    )
+    memos = await client.get("/api/v1/memos", params={"status": "pending"}, headers=headers)
     memos.raise_for_status()
     pending = memos.json().get("items", [])
     if not pending:

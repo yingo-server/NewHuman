@@ -139,7 +139,9 @@ class TurnService:
         seq = await self.turns.next_seq(turn_id)
         await self.events.append_event(turn_id, seq, event_type, enriched)
 
-    async def _transition(self, turn_id: str | None, src: TurnState, dst: TurnState, reason: str) -> None:
+    async def _transition(
+        self, turn_id: str | None, src: TurnState, dst: TurnState, reason: str
+    ) -> None:
         if turn_id is None:
             return
         assert_transition(src, dst)

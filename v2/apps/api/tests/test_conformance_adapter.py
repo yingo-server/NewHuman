@@ -47,8 +47,7 @@ def test_adapter_subprocess_runner() -> None:
     """The documented CLI invocation works from the api directory."""
     api_root = Path(__file__).resolve().parents[1]
     cases = [
-        c for c in json.loads(_VECTORS.read_text(encoding="utf-8"))
-        if c["id"] not in HTTP_ONLY
+        c for c in json.loads(_VECTORS.read_text(encoding="utf-8")) if c["id"] not in HTTP_ONLY
     ]
     for case in cases:
         proc = subprocess.run(

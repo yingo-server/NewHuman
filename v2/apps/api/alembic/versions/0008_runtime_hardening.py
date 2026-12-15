@@ -7,6 +7,7 @@ trace id on turns.
 Revision ID: 0008
 Revises: 0007
 """
+
 from __future__ import annotations
 
 from alembic import op

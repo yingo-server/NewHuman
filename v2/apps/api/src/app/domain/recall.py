@@ -10,6 +10,7 @@ from __future__ import annotations
 
 from typing import Any
 
+
 def published_own(entries: list[Any], *, limit: int = 10) -> list[str]:
     """Return the most recent ``limit`` published, non-drill member lines.
 

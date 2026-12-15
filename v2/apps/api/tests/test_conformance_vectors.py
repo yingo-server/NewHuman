@@ -64,6 +64,7 @@ HTTP_ONLY = {
     "events_resume_after_seq",
 }
 
+
 def _observed(case: dict[str, Any]) -> dict[str, Any]:
     case_id = case["id"]
     given = case["given"]

@@ -72,12 +72,8 @@ async def http_client() -> Any:
         app.state.db.sessionmaker = async_sessionmaker(
             engine, expire_on_commit=False, autoflush=False
         )
-        async with AsyncClient(
-            transport=ASGITransport(app=app), base_url="http://test"
-        ) as client:
-            login = await client.post(
-                "/api/v1/auth/login", json={"password": "test-pass"}
-            )
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+            login = await client.post("/api/v1/auth/login", json={"password": "test-pass"})
             assert login.status_code == 200, login.text
             token = login.json()["token"]
             headers = {"Authorization": f"Bearer {token}"}
@@ -117,7 +113,11 @@ async def derived_payload(client: AsyncClient, headers: dict[str, str], turn_id:
 
 
 async def run_turn(
-    client: AsyncClient, headers: dict[str, str], session_id: str, text: str = "继续", **kwargs: Any
+    client: AsyncClient,
+    headers: dict[str, str],
+    session_id: str,
+    text: str = "继续",
+    **kwargs: Any,
 ) -> dict:
     body = {
         "text": text,
@@ -127,9 +127,7 @@ async def run_turn(
         "external_id": kwargs.get("external_id"),
         "media": [],
     }
-    response = await client.post(
-        f"/api/v1/sessions/{session_id}/turns", json=body, headers=headers
-    )
+    response = await client.post(f"/api/v1/sessions/{session_id}/turns", json=body, headers=headers)
     assert response.status_code in (200, 201, 202, 409), response.text
     return {"status": response.status_code, "body": response.json()}
 
@@ -151,8 +149,20 @@ async def test_persona_derives_constraints_and_facts(http_client: Any) -> None:
         app,
         {
             "dialogue_entries": [
-                {"id": "d1", "session_id": sid, "role": "operator", "text": "别自来熟", "created_at": now},
-                {"id": "d2", "session_id": sid, "role": "operator", "text": "小氾是运营", "created_at": now},
+                {
+                    "id": "d1",
+                    "session_id": sid,
+                    "role": "operator",
+                    "text": "别自来熟",
+                    "created_at": now,
+                },
+                {
+                    "id": "d2",
+                    "session_id": sid,
+                    "role": "operator",
+                    "text": "小氾是运营",
+                    "created_at": now,
+                },
             ]
         },
     )
@@ -228,17 +238,13 @@ async def test_memo_requires_approval_to_affect_persona(http_client: Any) -> Non
         before = await derived_via_turn(client, headers, sid)
         result = await run_turn(client, headers, sid, "你好")
         assert result["status"] == 200, result
-        memos = await client.get(
-            "/api/v1/memos", params={"status": "pending"}, headers=headers
-        )
+        memos = await client.get("/api/v1/memos", params={"status": "pending"}, headers=headers)
         assert memos.status_code == 200, memos.text
         pending = memos.json().get("items", [])
         assert pending, "systemic gate decision must create a pending Memo"
         assert pending[0]["status"] == "pending"
         memo_id = pending[0]["id"]
-        approved = await client.post(
-            f"/api/v1/memos/{memo_id}/approve", json={}, headers=headers
-        )
+        approved = await client.post(f"/api/v1/memos/{memo_id}/approve", json={}, headers=headers)
         assert approved.status_code == 200, approved.text
         assert approved.json()["memo"]["status"] == "approved"
         after = await derived_via_turn(client, headers, sid)
