@@ -13,7 +13,7 @@ import inspect
 from datetime import UTC, datetime, timedelta
 from typing import Any, Protocol
 
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from app.adapters.db.models import TurnModel
@@ -142,6 +142,19 @@ class WorkerLoop:
             repo = SQLTurnRepository(session)
             for turn in stale:
                 if is_terminal(turn.state):
+                    continue
+                # Guarded claim: only the worker whose conditional UPDATE
+                # matches the observed state may write events for this turn.
+                guard = await session.execute(
+                    update(TurnModel)
+                    .where(
+                        TurnModel.id == turn.id,
+                        TurnModel.state == turn.state,
+                        TurnModel.updated_at < cutoff,
+                    )
+                    .values(state=target, updated_at=now)
+                )
+                if not getattr(guard, "rowcount", 0):
                     continue
                 seq = await repo.next_seq(turn.id)
                 await repo.append_event(

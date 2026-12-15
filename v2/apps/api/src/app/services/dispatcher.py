@@ -62,6 +62,22 @@ class OutboxDispatcher:
     async def run_once(self, *, limit: int = 20) -> int:
         """Claim due rows atomically, then deliver each in its own unit of work."""
         async with self.sessionmaker() as session:
+            now0 = datetime.now(UTC)
+            # Reclaim rows abandoned by a crashed dispatcher: an `attempting`
+            # row whose claim lease (next_at) has expired goes back to failed.
+            await session.execute(
+                update(OutboxModel)
+                .where(
+                    OutboxModel.status == OutboxStatus.attempting.value,
+                    OutboxModel.next_at.is_not(None),
+                    OutboxModel.next_at <= now0,
+                )
+                .values(
+                    status=OutboxStatus.failed.value,
+                    next_at=None,
+                    last_error="reclaimed after dispatcher crash",
+                )
+            )
             rows = (
                 await session.scalars(
                     select(OutboxModel)
@@ -94,6 +110,9 @@ class OutboxDispatcher:
                     .values(
                         status=OutboxStatus.attempting.value,
                         attempts=OutboxModel.attempts + 1,
+                        # claim lease: if we crash before settling, this row is
+                        # reclaimed once next_at passes.
+                        next_at=datetime.now(UTC) + timedelta(seconds=120),
                     )
                     .returning(OutboxModel.id)
                 )

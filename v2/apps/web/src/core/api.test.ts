@@ -164,3 +164,28 @@ describe('new P2 API endpoints', () => {
     })
   })
 })
+
+describe('streamTurnEvents (SSE parser)', () => {
+  it('parses CRLF frames, multi-line data and a trailing frame without blank line', async () => {
+    const encoder = new TextEncoder()
+    const chunks = [
+      'data: {"seq":1,"ts":"t1","type":"turn.queued",\r\n',
+      'data: "payload":{"a":1}}\r\n\r\n',
+      'data: {"seq":2,"ts":"t2","type":"turn.completed","payload":{}}\n\n',
+      'data: {"seq":3,"ts":"t3","type":"tail","payload":{}}',
+    ]
+    const body = new ReadableStream<Uint8Array>({
+      start(controller) {
+        for (const chunk of chunks) controller.enqueue(encoder.encode(chunk))
+        controller.close()
+      },
+    })
+    vi.mocked(globalThis.fetch).mockResolvedValue(
+      new Response(body, { status: 200, headers: { 'Content-Type': 'text/event-stream' } }),
+    )
+    const seen: Array<{ seq: number; type: string }> = []
+    await api.streamTurnEvents('t1', 0, (event) => seen.push({ seq: event.seq, type: event.type }))
+    expect(seen.map((event) => event.seq)).toEqual([1, 2, 3])
+    expect(seen[0].type).toBe('turn.queued')
+  })
+})

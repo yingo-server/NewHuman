@@ -16,21 +16,41 @@ from app.main import create_app
 
 @pytest.fixture
 async def api_client() -> Any:
+    from app.core.config import get_settings
+
     app = create_app()
-    app.state.settings.database_url = "sqlite+aiosqlite:///:memory:"
-    app.state.settings.admin_password = "test-pass"
-    app.state.settings.fernet_key = Fernet.generate_key().decode()
-    app.state.settings.worker_enabled = False
+    settings = app.state.settings
+    saved = (
+        settings.database_url,
+        settings.admin_password,
+        settings.fernet_key,
+        settings.worker_enabled,
+    )
+    settings.database_url = "sqlite+aiosqlite:///:memory:"
+    settings.admin_password = "test-pass"
+    settings.fernet_key = Fernet.generate_key().decode()
+    settings.worker_enabled = False
     engine = create_async_engine("sqlite+aiosqlite:///:memory:")
     async with engine.begin() as conn:
         await conn.run_sync(Base.metadata.create_all)
     factory = async_sessionmaker(engine, expire_on_commit=False, autoflush=False)
-    async with app.router.lifespan_context(app):
-        app.state.db.engine = engine
-        app.state.db.sessionmaker = factory
-        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
-            yield client, app, factory
-    await engine.dispose()
+    try:
+        async with app.router.lifespan_context(app):
+            app.state.db.engine = engine
+            app.state.db.sessionmaker = factory
+            async with AsyncClient(
+                transport=ASGITransport(app=app), base_url="http://test"
+            ) as client:
+                yield client, app, factory
+    finally:
+        await engine.dispose()
+        (
+            settings.database_url,
+            settings.admin_password,
+            settings.fernet_key,
+            settings.worker_enabled,
+        ) = saved
+        get_settings.cache_clear()
 
 
 @pytest.mark.parametrize(

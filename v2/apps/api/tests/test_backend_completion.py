@@ -106,10 +106,11 @@ async def test_onebot_no_token_header_and_errors() -> None:
 
     async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
         adapter = OneBotChannelAdapter("https://bot.example", client=client)
-        assert "authorization" not in {k.lower() for k in calls[0]} if calls else True
         with pytest.raises(OneBotChannelError) as exc:
             await adapter.send("u1", "hi", kind="private")
         assert exc.value.retryable is True
+        assert calls
+        assert "authorization" not in {k.lower() for k in calls[0]}
 
     def bad_request(request: httpx.Request) -> httpx.Response:
         return httpx.Response(400, text="bad")
