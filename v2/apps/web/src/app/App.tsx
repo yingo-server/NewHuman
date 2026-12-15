@@ -35,6 +35,47 @@ export function App() {
   const logout = useAuthStore((state) => state.logout)
   const [view, setView] = useState<View>(viewFromHash)
   const [sidebarOpen, setSidebarOpen] = useState(false)
+  const [isDesktop, setIsDesktop] = useState(
+    () => typeof window !== 'undefined' && window.matchMedia('(min-width: 1024px)').matches,
+  )
+
+  useEffect(() => {
+    const query = window.matchMedia('(min-width: 1024px)')
+    const onChange = () => setIsDesktop(query.matches)
+    query.addEventListener('change', onChange)
+    return () => query.removeEventListener('change', onChange)
+  }, [])
+
+  // Mobile drawer: Escape closes, focus moves in and is restored, Tab is trapped.
+  useEffect(() => {
+    if (!sidebarOpen) return
+    const drawer = document.getElementById('app-sidebar')
+    const previous = document.activeElement as HTMLElement | null
+    drawer?.querySelector<HTMLElement>('button')?.focus()
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setSidebarOpen(false)
+        return
+      }
+      if (event.key !== 'Tab' || !drawer) return
+      const nodes = Array.from(drawer.querySelectorAll<HTMLElement>('button'))
+      if (nodes.length === 0) return
+      const firstNode = nodes[0]
+      const lastNode = nodes[nodes.length - 1]
+      if (event.shiftKey && document.activeElement === firstNode) {
+        event.preventDefault()
+        lastNode.focus()
+      } else if (!event.shiftKey && document.activeElement === lastNode) {
+        event.preventDefault()
+        firstNode.focus()
+      }
+    }
+    document.addEventListener('keydown', onKeyDown)
+    return () => {
+      document.removeEventListener('keydown', onKeyDown)
+      previous?.focus?.()
+    }
+  }, [sidebarOpen])
 
   useEffect(() => {
     const onHashChange = () => setView(viewFromHash())
@@ -108,6 +149,9 @@ export function App() {
           />
         )}
         <aside
+          id="app-sidebar"
+          aria-hidden={!sidebarOpen && !isDesktop ? true : undefined}
+          inert={!sidebarOpen && !isDesktop ? true : undefined}
           className={clsx(
             'fixed inset-y-0 left-0 z-50 flex w-64 flex-col border-r border-line bg-surface-1 transition-transform duration-200',
             'lg:sticky lg:top-14 lg:z-0 lg:h-[calc(100dvh-3.5rem)] lg:translate-x-0',
@@ -161,7 +205,10 @@ export function App() {
           </div>
         </aside>
 
-        <main className="min-w-0 flex-1 px-4 py-6 sm:px-6 sm:py-8">
+        <main
+          inert={sidebarOpen ? true : undefined}
+          className="min-w-0 flex-1 px-4 py-6 sm:px-6 sm:py-8"
+        >
           {view === 'overview' && (
             <div className="flex flex-col gap-5">
               <div>
