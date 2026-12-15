@@ -7,6 +7,7 @@ logging.  IO happens only through injected ports/repositories.
 
 from __future__ import annotations
 
+import asyncio
 import json
 import secrets
 from collections.abc import Awaitable, Callable
@@ -168,6 +169,15 @@ class TurnService:
             if fencing is None:
                 raise AppError("busy", "Session is busy", 409)
             tid = turn_id or new_id()
+
+            async def heartbeat() -> None:
+                # RFC-0001 §5.5: renew before TTL/2 so a slow model chain
+                # cannot legitimately lose the lease mid-turn.
+                while True:
+                    await asyncio.sleep(10)
+                    await self.leases.renew(session_id, owner, fencing, 30)
+
+            beat = asyncio.create_task(heartbeat())
             try:
                 return await self._execute(
                     session_id,
@@ -186,6 +196,7 @@ class TurnService:
                 await self._settle_failed(tid, exc)
                 raise
             finally:
+                beat.cancel()
                 await self.leases.release(session_id, owner, fencing)
                 await self.uow.commit()
 
@@ -497,6 +508,15 @@ class TurnService:
         for idx, row in enumerate(outbox_rows):
             # P5: the row already exists as pending/attempting before the
             # channel call — delivery is a side effect, not a return value.
+            # P10: re-check the fence before EVERY segment, not just once.
+            if not await self.leases.verify(session_id, owner, fencing):
+                await self._event(
+                    turn_id,
+                    "security.lease_lost",
+                    {"owner": owner, "fencing": fencing, "reason": "fencing lost before segment"},
+                )
+                await self.outbox.update(row.id, {"status": "pending"})
+                break
             await self.outbox.update(row.id, {"status": "attempting", "attempts": row.attempts + 1})
             try:
                 await channel.send(session_id, parts[idx])

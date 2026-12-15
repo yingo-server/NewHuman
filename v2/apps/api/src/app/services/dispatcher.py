@@ -181,11 +181,15 @@ class OutboxDispatcher:
         # Terminal turn states keep their gate outcome but their *delivery*
         # state follows the outbox: a partial retry that succeeds upgrades
         # partial -> delivered, and vice versa if a retry exhausts its budget.
-        if turn.state != state.value:
+        # State machine: terminal states are immutable.  The only permitted
+        # re-transition is the documented partial -> delivered upgrade after a
+        # successful outbox retry.
+        upgrade = turn.state == TurnState.partial.value and state.value == TurnState.delivered.value
+        if turn.state != state.value and upgrade:
             patch["state"] = state.value
         await repo.update(turn_id, patch)
         await repo.append_event(turn_id, await repo.next_seq(turn_id), "delivery.settled", delivery)
-        if turn.state != state.value:
+        if turn.state != state.value and upgrade:
             await repo.append_event(
                 turn_id,
                 await repo.next_seq(turn_id),
