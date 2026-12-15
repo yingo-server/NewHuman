@@ -146,7 +146,12 @@ async def get_turn_service(
 async def get_memo_service(
     session: AsyncSession = Depends(get_session),
 ) -> MemoService:
-    return MemoService(SQLMemoRepository(session), SQLDialogueRepository(session), session)
+    return MemoService(
+        SQLMemoRepository(session),
+        SQLDialogueRepository(session),
+        session,
+        SQLAuditRepository(session),
+    )
 
 
 async def get_media_service(

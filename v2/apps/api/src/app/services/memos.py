@@ -15,10 +15,15 @@ class UnitOfWork(Protocol):
 
 
 class MemoService:
-    def __init__(self, memos: Any, dialogue: Any, uow: UnitOfWork) -> None:
+    def __init__(self, memos: Any, dialogue: Any, uow: UnitOfWork, audit: Any = None) -> None:
         self.memos = memos
         self.dialogue = dialogue
         self.uow = uow
+        self.audit = audit
+
+    async def _audit(self, action: str, memo_id: str) -> None:
+        if self.audit is not None:
+            await self.audit.record("admin", action, memo_id)
 
     async def create(self, data: dict[str, Any]) -> dict[str, Any]:
         try:
@@ -48,6 +53,7 @@ class MemoService:
             if resolved is None:
                 raise AppError("conflict", "Memo already resolved", 409)
             # Approval is the only legal path for a memo to affect persona.
+            await self._audit("memo.approve", memo_id)
             await self.dialogue.append(
                 {
                     "id": new_id(),
@@ -79,6 +85,7 @@ class MemoService:
             resolved = await self.memos.resolve(memo_id, "rejected")
             if resolved is None:
                 raise AppError("conflict", "Memo already resolved", 409)
+            await self._audit("memo.reject", memo_id)
             # Reject MUST NOT append to the operator dialogue.
             await self.uow.commit()
         except AppError:
@@ -94,6 +101,7 @@ class MemoService:
             memo = await self.memos.mark_read(memo_id)
             if memo is None:
                 raise AppError("not_found", "Memo not found", 404)
+            await self._audit("memo.read", memo_id)
             await self.uow.commit()
         except AppError:
             await self.uow.rollback()
