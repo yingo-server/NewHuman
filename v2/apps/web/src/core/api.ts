@@ -6,6 +6,7 @@ import type {
   LoginResponse,
   MemoActionResponse,
   MemoListResponse,
+  MediaListResponse,
   MemoStatusFilter,
   MessageListResponse,
   MessageQuery,
@@ -192,6 +193,20 @@ async function request<T>(path: string, options: RequestOptions = {}): Promise<T
 
 export const api = {
   streamTurnEvents,
+  listMedia: (params: { tag?: string; include_drill?: boolean; limit?: number; offset?: number } = {}, signal?: AbortSignal) => {
+    const query = new URLSearchParams()
+    if (params.tag) query.set('tag', params.tag)
+    if (params.include_drill) query.set('include_drill', 'true')
+    if (params.limit !== undefined) query.set('limit', String(params.limit))
+    if (params.offset !== undefined) query.set('offset', String(params.offset))
+    const suffix = query.toString() ? `?${query.toString()}` : ''
+    return request<MediaListResponse>(`/media${suffix}`, { signal })
+  },
+  addMediaTag: (assetId: string, tag: string) =>
+    request<{ ok: boolean }>(`/media/${encodeURIComponent(assetId)}/tags`, {
+      method: 'POST',
+      body: { tag },
+    }),
   login: (payload: LoginRequest, signal?: AbortSignal) =>
     request<LoginResponse>('/auth/login', {
       method: 'POST',
@@ -248,6 +263,8 @@ export const api = {
     ),
 
   /** Execute one turn synchronously; may be slow or return 409 when busy. */
+  getTurn: (turnId: string, signal?: AbortSignal) =>
+    request<TurnResponse>(`/turns/${encodeURIComponent(turnId)}`, { signal }),
   createTurn: (sessionId: string, payload: TurnCreate, signal?: AbortSignal) =>
     request<TurnResponse>(`/sessions/${encodeURIComponent(sessionId)}/turns`, {
       method: 'POST',

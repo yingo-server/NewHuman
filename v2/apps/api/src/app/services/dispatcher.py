@@ -24,7 +24,7 @@ from sqlalchemy.ext.asyncio import async_sessionmaker
 from app.adapters.db.models import OutboxModel
 from app.adapters.db.turn_repositories import SQLDialogueRepository, SQLTurnRepository
 from app.core.logging import get_logger
-from app.domain.turn import DeliveryStatus, OutboxStatus, TurnState
+from app.domain.turn import DeliveryStatus, OutboxStatus, TurnState, assert_transition
 
 log = get_logger("outbox")
 
@@ -210,6 +210,7 @@ class OutboxDispatcher:
             and state.value in {TurnState.partial.value, TurnState.delivered.value}
         )
         if turn.state != state.value and upgrade:
+            assert_transition(turn.state, state.value)
             patch["state"] = state.value
             # I12: a successful retry upgraded partial -> delivered, so the
             # text is now genuinely delivered.  Flip the dialogue line written

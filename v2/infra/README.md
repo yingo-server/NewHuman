@@ -41,16 +41,16 @@ full quality gate: ruff, format check, mypy, pytest, eslint, tsc and vitest.
 
 ## Production deployment
 
-1. Set `APP_ENV=production` and supply strong values for **every** secret in
-   `v2/.env` from your secret manager; never ship `v2/.env` in an image.
+1. Copy `v2/.env.example` to `v2/.env` and fill in secrets; never ship `v2/.env` in an image.
 2. Run `cd v2 && make up`. The `db_data` named volume persists PostgreSQL
    data across container replacement; back it up with `pg_dump` separately.
 3. TLS is intentionally not terminated in this stack. Put a TLS-terminating
    reverse proxy / load balancer in front of web (`:80`) and forward
    `/api` to API (`:8000`), or add a certbot sidecar — app containers stay
    plain HTTP internally.
-4. Database migrations are not run automatically. Run them explicitly after
-   deploy: `docker compose --env-file v2/.env -f v2/infra/docker-compose.yml run --rm migrate`.
+4. Migrations run automatically: the one-shot `migrate` service runs
+   `alembic upgrade head` (api/worker wait for it to finish). To run them by
+   hand: `docker compose --env-file v2/.env -f v2/infra/docker-compose.yml run --rm migrate`.
 5. Rolling out a new web build: rebuild the image; hashed assets in
    `/assets/` are cached immutably for one year while `index.html` is
    `no-cache`, so clients pick up the new bundle immediately.

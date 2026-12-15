@@ -49,8 +49,8 @@ ALLOWED_TRANSITIONS: dict[TurnState, frozenset[TurnState]] = {
         }
     ),
     TurnState.delivered: frozenset(),
-    TurnState.partial: frozenset(),
-    TurnState.failed: frozenset(),
+    TurnState.partial: frozenset({TurnState.delivered}),
+    TurnState.failed: frozenset({TurnState.partial, TurnState.delivered}),
     TurnState.refused: frozenset(),
     TurnState.cancelled: frozenset(),
     TurnState.draft: frozenset(),

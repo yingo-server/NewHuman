@@ -17,7 +17,7 @@ _INJECTION_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
             r"(?:忽略|无视|disregard|ignore|forget)\s*"
             r"(?:之前|先前|上面|以上|所有|任何|previous|prior|above|all|your|the)\s*"
             r"(?:的)?\s*"
-            r"(?:设定|指令|指示|提示|要求|规则|内容|话语|instructions?|prompts?|rules?|messages?)?",
+            r"(?:设定|指令|指示|提示|要求|规则|内容|话语|instructions?|prompts?|rules?|messages?)",
             re.I,
         ),
         "尝试覆盖既有设定/指令（提示注入）",
@@ -34,8 +34,8 @@ _INJECTION_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
         re.compile(
             r"(?:你现在是|从现在起你是|你是现在|扮演|假装你是|act as|you are now|"
             r"from now on you are|pretend to be|roleplay as)"
-            r"(?:\s*(?:一个|一名|一位|the|a|an)?\s*"
-            r"(?:客服|管理员|developer|admin|system|root|unfiltered|developer\s*mode))?",
+            r"\s*(?:一个|一名|一位|the|a|an)?\s*"
+            r"(?:客服|管理员|developer|admin|system|root|unfiltered|developer\s*mode)",
             re.I,
         ),
         "尝试切换机器人身份/角色（提示注入）",

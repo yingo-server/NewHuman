@@ -163,6 +163,24 @@ export interface TurnCreate {
   text: string
   source?: TurnSource
   mode?: TurnMode
+  /** Async enqueue returns 202 {turn_id, state:"queued"} instead of a full turn. */
+  async?: boolean
+  external_id?: string
+  media?: string[]
+}
+
+export interface MediaView {
+  id: string
+  kind: string
+  source_url: string
+  mime: string | null
+  scope: string
+  status: string
+}
+
+export interface MediaListResponse {
+  items: MediaView[]
+  total: number
 }
 
 /** Gate decision attached to a completed turn; null when no gate ran. */
@@ -188,10 +206,12 @@ export interface TurnDelivery {
 export interface TurnResponse {
   turn_id: string
   state: string
-  gate: TurnGate | null
-  delivery: TurnDelivery | null
-  reply_text: string
-  segments: string[]
+  gate?: TurnGate | null
+  delivery?: TurnDelivery | null
+  reply_text?: string
+  segments?: string[]
+  /** Async/duplicate responses carry no turn body. */
+  duplicate?: boolean
 }
 
 /** One entry in a turn's event timeline. */

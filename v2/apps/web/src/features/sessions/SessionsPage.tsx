@@ -284,13 +284,13 @@ function LastTurnCard({ turn, timelineTurnId }: { turn: TurnResponse; timelineTu
             {fmt(turn.reply_text)}
           </p>
         </div>
-        {turn.segments.length > 0 && (
+        {(turn.segments ?? []).length > 0 && (
           <div className="min-w-0">
             <p className="text-[11px] font-semibold uppercase tracking-widest text-faint">
-              分段（{fmtNumber(turn.segments.length)}）
+              分段（{fmtNumber((turn.segments ?? []).length)}）
             </p>
             <ol className="mt-1 flex flex-col gap-1.5">
-              {turn.segments.map((segment, index) => (
+              {(turn.segments ?? []).map((segment, index) => (
                 <li
                   key={`${index}-${segment}`}
                   className="rounded-md border border-line bg-surface-0 px-2.5 py-1.5 text-sm leading-relaxed text-fg"

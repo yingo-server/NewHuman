@@ -11,10 +11,10 @@
 | 数据库 | PostgreSQL 16（生产）· SQLite+aiosqlite（测试），同一套 ORM/迁移 |
 | 认证 | Bearer session token（HttpOnly cookie 可选）· argon2 口令哈希 |
 | 可观测 | structlog 结构化日志 · X-Request-ID 贯穿 · problem+json 错误 |
-| 前端 | React 19 · Vite · TypeScript strict · TanStack Query · Zustand · Tailwind 4 · Radix |
-| 契约 | OpenAPI 3.1 为单一事实源，生成 TS client |
-| 质量 | ruff + mypy strict + eslint + prettier + pytest + vitest |
-| 交付 | Docker Compose（api/web/db）· GitHub Actions · Makefile |
+| 前端 | React 19 · Vite · TypeScript strict · TanStack Query · Zustand · Tailwind 4（ui 组件手写，无第三方组件库） |
+| 契约 | FastAPI 自动产出 OpenAPI 3.1；前端类型手写于 `src/core/types.ts`（尚未接 codegen） |
+| 质量 | ruff（check + format）+ mypy strict + eslint + pytest + vitest |
+| 交付 | Docker Compose（db/migrate/api/worker/web）· GitHub Actions（`.github/workflows/v2-ci.yml`）· Makefile |
 
 ## 规范
 
@@ -43,7 +43,6 @@ v2/
   apps/web/            # React 管理台
     src/{app,features,ui,core}/
   infra/               # compose / Dockerfile / nginx
-  .github/workflows/
 ```
 
 ## 分层规则（硬约束）

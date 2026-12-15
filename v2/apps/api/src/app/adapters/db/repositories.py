@@ -159,6 +159,10 @@ class SQLProviderRepository:
         await self.session.flush()
         return _provider_view(row, None)
 
+    async def encrypted_key(self, provider_id: str) -> str | None:
+        row = await self.session.get(ProviderModel, provider_id)
+        return row.api_key_enc if row and row.api_key_enc else None
+
     async def update(
         self, provider_id: str, patch: dict[str, Any], api_key_enc: str | None
     ) -> ProviderView:

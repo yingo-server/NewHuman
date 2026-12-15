@@ -69,20 +69,12 @@ class ModelResolutionService:
         return provider.id, upstream, provider.base_url, api_key
 
     async def _decrypt_key(self, provider_id: str) -> str:
-        from sqlalchemy import select
-
-        from app.adapters.db.models import ProviderModel
-        from app.ports.repositories import ProviderRepository as _PR  # noqa: F401
-
-        # ``ProviderView`` intentionally omits the secret; read only the
-        # encrypted column here and decrypt with the injected cipher.
-        session = getattr(self.providers, "session", None)
-        if session is None:
-            return ""
-        row = await session.scalar(select(ProviderModel).where(ProviderModel.id == provider_id))
-        if row is None or not row.api_key_enc:
+        # The encrypted column is read through the ProviderRepository port so
+        # this service stays free of adapter imports.
+        encrypted = await self.providers.encrypted_key(provider_id)
+        if not encrypted:
             return ""
         try:
-            return self.cipher.decrypt(row.api_key_enc)
+            return self.cipher.decrypt(encrypted)
         except Exception as exc:
             raise AppError("config_error", "Invalid FERNET_KEY", 500) from exc
