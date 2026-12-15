@@ -22,6 +22,9 @@ class Settings(BaseSettings):
     token_ttl: int = Field(default=86400, ge=1)
     cors_origins: str = Field(default="http://localhost:5173,http://localhost")
     log_level: str = Field(default="INFO")
+    # P3: in-process worker loop that drains queued turns.
+    worker_enabled: bool = Field(default=True)
+    worker_interval: float = Field(default=0.5, gt=0)
 
 
 @lru_cache

@@ -98,6 +98,45 @@ class TurnService:
             {"from": src.value, "to": dst.value, "reason": reason},
         )
 
+    # -- P3 async enqueue ---------------------------------------------------
+    async def enqueue(
+        self,
+        session_id: str,
+        text: str,
+        *,
+        turn_id: str | None = None,
+        source: str = "web",
+        mode: str = "chat",
+        bot_id: str = "bot",
+        idempotency_key: str | None = None,
+        idempotency: Any = None,
+    ) -> TurnView:
+        """Create a queued turn + turn.queued event without invoking the LLM.
+
+        Runs inside its own unit-of-work and commits immediately so a separate
+        worker process can observe and claim the turn (P9/P10).
+        """
+        tid = turn_id or new_id()
+        async with self.uow:
+            if idempotency_key and idempotency is not None:
+                claimed = await idempotency.claim(f"turn:{source}", idempotency_key)
+                if not claimed:
+                    raise AppError("duplicate", "Duplicate inbound message", 200)
+            turn = await self.turns.create(
+                {
+                    "id": tid,
+                    "session_id": session_id,
+                    "bot_id": bot_id,
+                    "source": source,
+                    "mode": mode,
+                    "state": TurnState.queued.value,
+                    "input_text": text,
+                }
+            )
+            await self._event(tid, "turn.queued", {"text": text, "source": source, "mode": mode})
+            await self.uow.commit()
+            return turn
+
     # -- main entrypoint -----------------------------------------------------
     async def run(
         self,
@@ -161,18 +200,35 @@ class TurnService:
     ) -> TurnResult:
         turn_id = turn_id or new_id()
 
-        # 2) Create turn and enqueue.
-        turn = await self.turns.create(
-            {
-                "id": turn_id,
-                "session_id": session_id,
-                "bot_id": bot_id,
-                "source": source,
-                "mode": mode,
-                "state": TurnState.queued.value,
-            }
-        )
-        await self._event(turn_id, "turn.queued", {"text": text, "source": source, "mode": mode})
+        # 2) Create turn and enqueue.  When a worker hands us a turn that was
+        # already queued (and whose turn.queued event already exists), skip
+        # creation entirely: never duplicate the turn or its enqueue event.
+        existing = await self.turns.get(turn_id)
+        if existing is not None:
+            turn = existing
+            queued_events = await self.turns.list_events(turn_id)
+            if not any(
+                (getattr(event, "type", None) or event.get("type")) == "turn.queued"
+                for event in queued_events
+            ):
+                await self._event(
+                    turn_id, "turn.queued", {"text": text, "source": source, "mode": mode}
+                )
+        else:
+            turn = await self.turns.create(
+                {
+                    "id": turn_id,
+                    "session_id": session_id,
+                    "bot_id": bot_id,
+                    "source": source,
+                    "mode": mode,
+                    "state": TurnState.queued.value,
+                    "input_text": text,
+                }
+            )
+            await self._event(
+                turn_id, "turn.queued", {"text": text, "source": source, "mode": mode}
+            )
         await self._transition(turn_id, TurnState.queued, TurnState.generating, "claim")
 
         # 3) Derive persona from the immutable dialogue snapshot; read recent msgs.

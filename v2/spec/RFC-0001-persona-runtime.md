@@ -194,6 +194,14 @@ turn.completed
 
 ---
 
+### 7.1 HTTP 绑定（参考）
+
+- 同步回合：`POST /api/v1/sessions/{session_id}/turns`（`async=false`），返回终态摘要。
+- 异步入队：同端点 `async=true` → `202 {"turn_id","state":"queued"}`，只写 `turn.queued` 事件，不调用 LLM。
+- Worker：原子认领 `queued → generating`；同一 turn 只能被一个 worker 处理；处理异常 MUST 落为 `failed` 并写事件，循环不得退出。
+- 事件续读：`GET /api/v1/turns/{turn_id}/stream?after_seq=N`（`text/event-stream`，每条 `data: {seq,ts,type,payload}`，终态后结束，心跳注释）；同时 MUST 提供 JSON 形式 `GET /api/v1/turns/{turn_id}/events?after_seq=N`。
+- 认证：Bearer；SSE MAY 用 `?token=` 以适配 EventSource。
+
 ## 8. 数据形状（最小字段集）
 
 - **PersonaState**：`constraints[]`, `facts[]`, `style_samples[]`（≤3，仅正样本）, `mode`, `sender`, `situation[]`, `derived_at`, `source_revision`。

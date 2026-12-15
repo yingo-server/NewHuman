@@ -30,7 +30,7 @@ from app.adapters.db.models import (
 from app.core.security import new_id
 from app.domain.entities import MessageView
 from app.domain.persona import DialogueEntry
-from app.domain.turn import OutboxItem, OutboxStatus, TurnEvent, TurnView
+from app.domain.turn import OutboxItem, OutboxStatus, TurnEvent, TurnState, TurnView
 
 
 def _now() -> datetime:
@@ -64,6 +64,7 @@ def _turn_view(row: TurnModel) -> TurnView:
         delivery_json=load(row.delivery_json),
         candidate=row.candidate or "",
         reply_text=row.reply_text or "",
+        input_text=getattr(row, "input_text", "") or "",
         created_at=_aware(row.created_at).isoformat(),
         updated_at=_aware(row.updated_at).isoformat(),
     )
@@ -226,6 +227,7 @@ class SQLTurnRepository:
             delivery_json=data.get("delivery_json"),
             candidate=data.get("candidate", ""),
             reply_text=data.get("reply_text", ""),
+            input_text=data.get("input_text", ""),
             created_at=now,
             updated_at=now,
         )
@@ -256,6 +258,49 @@ class SQLTurnRepository:
             )
         )
         return int(value or 0) + 1
+
+    async def claim_next_queued(self) -> TurnView | None:
+        """Atomically flip the oldest queued turn to generating.
+
+        SQLite-compatible implementation: read the oldest ``queued`` row inside
+        the caller's transaction, then run a *guarded* conditional UPDATE.  A
+        competing worker's committed claim changes the row's state, so its
+        UPDATE affects zero rows (rowcount == 0) and it retries with the next
+        candidate.  This is the portable equivalent of
+        ``UPDATE ... WHERE id=(SELECT ... FOR UPDATE) AND state='queued'
+        RETURNING ...``; exactly one worker observes rowcount == 1.
+        """
+        # Portable read-then-write with a guarded conditional UPDATE.  On
+        # PostgreSQL SELECT ... FOR UPDATE serializes the read; on SQLite the
+        # caller's write transaction is serialized by the driver/SQLAlchemy.
+        # The WHERE state='queued' + rowcount==1 guard guarantees that only
+        # one worker can win a given row even if two readers see the snapshot.
+        stmt = (
+            select(TurnModel)
+            .where(TurnModel.state == TurnState.queued.value)
+            .order_by(TurnModel.created_at.asc(), TurnModel.id.asc())
+        )
+        bind = self.session.get_bind()
+        if bind.dialect.name == "postgresql":
+            stmt = stmt.with_for_update()
+        row = await self.session.scalar(stmt)
+        if row is None:
+            return None
+        guarded = (
+            update(TurnModel)
+            .where(
+                TurnModel.id == row.id,
+                TurnModel.state == TurnState.queued.value,
+            )
+            .values(state=TurnState.generating.value, updated_at=_now())
+        )
+        result = await self.session.execute(guarded)
+        if int(getattr(result, "rowcount", 0) or 0) != 1:
+            # Another worker won the race: do not process this row.
+            return None
+        await self.session.flush()
+        await self.session.refresh(row)
+        return _turn_view(row)
 
     async def append_event(
         self, turn_id: str, seq: int, event_type: str, payload: dict[str, Any]

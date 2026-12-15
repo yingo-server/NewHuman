@@ -146,5 +146,6 @@ class TurnView(BaseModel):
     delivery_json: dict[str, Any] | None = None
     candidate: str = ""
     reply_text: str = ""
+    input_text: str = ""
     created_at: str = ""
     updated_at: str = ""

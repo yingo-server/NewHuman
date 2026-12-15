@@ -108,6 +108,7 @@ class TurnModel(Base):
     delivery_json: Mapped[str | None] = mapped_column(Text, nullable=True)
     candidate: Mapped[str] = mapped_column(Text, nullable=False, default="")
     reply_text: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    input_text: Mapped[str] = mapped_column(Text, nullable=False, default="")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
 
