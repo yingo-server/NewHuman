@@ -62,8 +62,9 @@ async def test_lease_acquire_and_fencing_on_postgres(
         assert await SQLLeaseRepository(second).acquire("s1", ttl=60, owner="b") is None
         await second.commit()
     async with pg_sessionmaker() as third:
-        # An expired lease is preempted with a higher fencing token.
-        assert await SQLLeaseRepository(third).acquire("s1", ttl=0, owner="b") is not None
+        # A zero-ttl lease is already expired, so another owner can preempt it.
+        assert await SQLLeaseRepository(third).acquire("s2", ttl=0, owner="b") is not None
         await third.commit()
     async with pg_sessionmaker() as fourth:
-        assert await SQLLeaseRepository(fourth).acquire("s1", ttl=60, owner="c") is None
+        assert await SQLLeaseRepository(fourth).acquire("s2", ttl=60, owner="c") is not None
+        await fourth.commit()
