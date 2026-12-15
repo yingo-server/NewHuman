@@ -286,15 +286,17 @@ function LastTurnCard({ turn, timelineTurnId }: { turn: TurnResponse; timelineTu
               <Badge tone="neutral">复现 {fmt(turn.gate.recurrence)}</Badge>
             </>
           )}
-          {turn.delivery && (
-            <Badge tone={turn.delivery.draft ? 'neutral' : 'success'}>
-              投递 {fmt(turn.delivery.status)}
-              {(turn.delivery.delivered_count ?? turn.delivery.sent) !== undefined
-                ? ` ${fmtNumber(turn.delivery.delivered_count ?? turn.delivery.sent)}/${fmtNumber(turn.delivery.total)}`
-                : ''}
-              {turn.delivery.draft ? ' · 草稿' : ''}
-            </Badge>
-          )}
+          {turn.delivery && (() => {
+            const isDraft = turn.delivery.status === 'draft'
+            const sent = turn.delivery.sent ?? turn.delivery.delivered_count
+            return (
+              <Badge tone={isDraft ? 'neutral' : 'success'}>
+                投递 {fmt(turn.delivery.status)}
+                {sent !== undefined ? ` ${fmtNumber(sent)}/${fmtNumber(turn.delivery.total)}` : ''}
+                {isDraft ? ' · 草稿' : ''}
+              </Badge>
+            )
+          })()}
         </div>
         <div className="min-w-0">
           <p className="text-[11px] font-semibold uppercase tracking-widest text-faint">回复</p>

@@ -177,12 +177,12 @@ export interface TurnGate {
 /** Delivery outcome attached to a completed turn; null when nothing was delivered. */
 export interface TurnDelivery {
   status: string
+  /** Number of segments actually delivered. */
+  sent: number
+  total: number
+  published: boolean
+  /** Legacy alias accepted from older backends. */
   delivered_count?: number
-  total?: number
-  /** Some backends report `sent` instead of `delivered_count`. */
-  sent?: number
-  /** Drill turns are drafts and never published. */
-  draft?: boolean
 }
 
 export interface TurnResponse {

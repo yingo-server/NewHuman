@@ -4,7 +4,7 @@ import { errorMessage } from '@/core/api'
 
 /** Compact health indicator for the sidebar/header. */
 export function HealthBadge() {
-  const { data, isPending, isError, refetch, isFetching } = useHealth()
+  const { data, isPending, isError, error, refetch, isFetching } = useHealth()
 
   let label = '正在检查…'
   let dot = 'bg-faint'
@@ -27,7 +27,7 @@ export function HealthBadge() {
       onClick={() => void refetch()}
       disabled={isFetching}
       aria-label={`系统健康状态：${label}（点击刷新）`}
-      title={isError ? errorMessage(null) : `${data?.status ?? ''} · db: ${data?.db ?? ''}`}
+      title={isError ? errorMessage(error) : `${data?.status ?? ''} · db: ${data?.db ?? ''}`}
       className="inline-flex min-w-0 items-center gap-2 rounded-lg border border-line bg-surface-1 px-2.5 py-1.5 text-xs text-muted outline-none transition-colors hover:border-line-strong hover:bg-surface-2 focus-visible:ring-2 focus-visible:ring-accent disabled:opacity-70"
     >
       <Activity size={14} className={tone} aria-hidden="true" />

@@ -18,7 +18,7 @@ import json
 from datetime import UTC, datetime, timedelta
 from typing import Any, Protocol
 
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from app.adapters.db.models import OutboxModel
@@ -60,7 +60,7 @@ class OutboxDispatcher:
         return datetime.now(UTC) + timedelta(seconds=min(base * (2 ** max(0, attempts - 1)), 300))
 
     async def run_once(self, *, limit: int = 20) -> int:
-        """Retry all due rows (oldest first) and settle their turns."""
+        """Claim due rows atomically, then deliver each in its own unit of work."""
         async with self.sessionmaker() as session:
             rows = (
                 await session.scalars(
@@ -75,55 +75,72 @@ class OutboxDispatcher:
                 )
             ).all()
             now = datetime.now(UTC)
-            rows = [row for row in rows if row.next_at is None or _aware(row.next_at) <= now][
-                :limit
-            ]
-            handled = 0
-            for row in rows:
-                await self._retry_one(session, row)
-                handled += 1
-            if handled:
+            due = [r for r in rows if r.next_at is None or _aware(r.next_at) <= now][:limit]
+            claimed: list[str] = []
+            for row in due:
+                # Compare-and-swap: only one dispatcher can move the row out of
+                # pending/failed because the UPDATE is conditional on the
+                # status+attempts we observed. Claim is committed before any
+                # network call so a crash cannot double-send a claimed row.
+                result = await session.execute(
+                    update(OutboxModel)
+                    .where(
+                        OutboxModel.id == row.id,
+                        OutboxModel.status.in_(
+                            [OutboxStatus.pending.value, OutboxStatus.failed.value]
+                        ),
+                        OutboxModel.attempts == row.attempts,
+                    )
+                    .values(
+                        status=OutboxStatus.attempting.value,
+                        attempts=OutboxModel.attempts + 1,
+                    )
+                    .returning(OutboxModel.id)
+                )
+                if result.scalar_one_or_none() is not None:
+                    claimed.append(row.id)
+            if claimed:
                 await session.commit()
-            return handled
+        for row_id in claimed:
+            await self._deliver(row_id)
+        return len(claimed)
 
-    async def _retry_one(self, session: Any, row: OutboxModel) -> None:
-        # Guard again inside the transaction: a concurrent dispatcher may have
-        # sent this row between listing and retrying.
-        fresh = await session.get(OutboxModel, row.id)
-        if fresh is None or fresh.status == OutboxStatus.sent.value:
-            return
-        attempts = int(fresh.attempts or 0) + 1
-        fresh.status = OutboxStatus.attempting.value
-        fresh.attempts = attempts
-        error: str | None = None
-        retryable = True
-        try:
-            await self.channel_factory(fresh.session_id, fresh.turn_id, session).send(
-                fresh.session_id, fresh.text
+    async def _deliver(self, row_id: str) -> None:
+        async with self.sessionmaker() as session:
+            row = await session.get(OutboxModel, row_id)
+            if row is None or row.status != OutboxStatus.attempting.value:
+                return
+            attempts = int(row.attempts or 0)
+            error: str | None = None
+            retryable = True
+            try:
+                await self.channel_factory(row.session_id, row.turn_id, session).send(
+                    row.session_id, row.text
+                )
+            except Exception as exc:  # noqa: BLE001 - channel errors are data
+                error = str(exc)
+                retryable = self.retryable(exc)
+            repo = SQLTurnRepository(session)
+            await repo.append_event(
+                row.turn_id,
+                await repo.next_seq(row.turn_id),
+                "delivery.attempted",
+                {"segment_index": row.segment_index, "ok": error is None, "error": error},
             )
-        except Exception as exc:  # noqa: BLE001 - channel errors are data
-            error = str(exc)
-            retryable = self.retryable(exc)
-        repo = SQLTurnRepository(session)
-        await repo.append_event(
-            fresh.turn_id,
-            await repo.next_seq(fresh.turn_id),
-            "delivery.attempted",
-            {"segment_index": fresh.segment_index, "ok": error is None, "error": error},
-        )
-        if error is None:
-            fresh.status = OutboxStatus.sent.value
-            fresh.last_error = None
-            fresh.next_at = None
-        elif retryable and attempts < self.max_attempts:
-            fresh.status = OutboxStatus.failed.value
-            fresh.last_error = error
-            fresh.next_at = self._backoff(attempts, self.backoff_seconds)
-        else:
-            fresh.status = OutboxStatus.failed.value
-            fresh.last_error = error
-            fresh.next_at = None
-        await self._settle_turn(session, fresh.turn_id)
+            if error is None:
+                row.status = OutboxStatus.sent.value
+                row.last_error = None
+                row.next_at = None
+            elif retryable and attempts < self.max_attempts:
+                row.status = OutboxStatus.failed.value
+                row.last_error = error
+                row.next_at = self._backoff(attempts, self.backoff_seconds)
+            else:
+                row.status = OutboxStatus.failed.value
+                row.last_error = error
+                row.next_at = None
+            await self._settle_turn(session, row.turn_id)
+            await session.commit()
 
     async def _settle_turn(self, session: Any, turn_id: str) -> None:
         """Recompute delivery from outbox rows without undoing the gate/state."""

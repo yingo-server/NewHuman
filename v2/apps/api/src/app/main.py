@@ -86,7 +86,12 @@ def create_app() -> FastAPI:
             log.exception("request_failed", request_id=request_id, path=request.url.path)
             raise
         response.headers["X-Request-ID"] = request_id  # type: ignore[attr-defined]
-        response.headers["X-PRS-Version"] = "prs=1.0;level=L4"  # type: ignore[attr-defined]
+        # Only advertise a conformance level when one has been configured
+        # (e.g. NEWHUMAN_PRS_LEVEL=L4 set after the black-box runner passes).
+        if settings.prs_level:
+            response.headers["X-PRS-Version"] = (  # type: ignore[attr-defined]
+                f"prs=1.0;level={settings.prs_level}"
+            )
         log.info(
             "access",
             request_id=request_id,

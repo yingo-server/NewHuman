@@ -39,8 +39,8 @@ services:
     environment:
       NEWHUMAN_DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-newhuman}:${POSTGRES_PASSWORD:-newhuman}@db:5432/${POSTGRES_DB:-newhuman}
       NEWHUMAN_SECRET_KEY: ${NEWHUMAN_SECRET_KEY:-change-me-secret-key}
-      NEWHUMAN_FERNET_KEY: ${NEWHUMAN_FERNET_KEY:-change-me-fernet-key}
-      NEWHUMAN_ADMIN_PASSWORD: ${NEWHUMAN_ADMIN_PASSWORD:-change-me-admin-password}
+      NEWHUMAN_FERNET_KEY: ${NEWHUMAN_FERNET_KEY:?set NEWHUMAN_FERNET_KEY in v2/.env}
+      NEWHUMAN_ADMIN_PASSWORD: ${NEWHUMAN_ADMIN_PASSWORD:?set NEWHUMAN_ADMIN_PASSWORD in v2/.env}
       NEWHUMAN_CORS_ORIGINS: ${NEWHUMAN_CORS_ORIGINS:-http://localhost:5173,http://localhost}
       NEWHUMAN_LOG_LEVEL: ${NEWHUMAN_LOG_LEVEL:-INFO}
       NEWHUMAN_WORKER_IN_PROCESS: "false"
@@ -63,8 +63,8 @@ services:
     environment:
       NEWHUMAN_DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-newhuman}:${POSTGRES_PASSWORD:-newhuman}@db:5432/${POSTGRES_DB:-newhuman}
       NEWHUMAN_SECRET_KEY: ${NEWHUMAN_SECRET_KEY:-change-me-secret-key}
-      NEWHUMAN_FERNET_KEY: ${NEWHUMAN_FERNET_KEY:-change-me-fernet-key}
-      NEWHUMAN_ADMIN_PASSWORD: ${NEWHUMAN_ADMIN_PASSWORD:-change-me-admin-password}
+      NEWHUMAN_FERNET_KEY: ${NEWHUMAN_FERNET_KEY:?set NEWHUMAN_FERNET_KEY in v2/.env}
+      NEWHUMAN_ADMIN_PASSWORD: ${NEWHUMAN_ADMIN_PASSWORD:?set NEWHUMAN_ADMIN_PASSWORD in v2/.env}
       NEWHUMAN_LOG_LEVEL: ${NEWHUMAN_LOG_LEVEL:-INFO}
       NEWHUMAN_WORKER_IN_PROCESS: "false"
     depends_on:

@@ -52,10 +52,12 @@ def _subset(expected, observed, key: str = "") -> list[str]:
     return []
 
 
-def run(adapter: str, vectors: list[dict], min_level: str, verbose: bool) -> int:
+def run(adapter: str, vectors: list[dict], min_level: str, verbose: bool,
+        allow_echo: bool = False) -> int:
     allowed = set(LEVELS[: LEVELS.index(min_level) + 1])
     failed = 0
     checked = 0
+    exact_echoes = 0
     for case in vectors:
         if case.get("level") not in allowed:
             continue
@@ -76,6 +78,8 @@ def run(adapter: str, vectors: list[dict], min_level: str, verbose: bool) -> int
             print(f"FAIL {case['id']} [{case.get('level')}]: {exc}")
             failed += 1
             continue
+        if observed == case.get("expect", {}):
+            exact_echoes += 1
         mismatches = _subset(case.get("expect", {}), observed)
         if mismatches:
             print(f"FAIL {case['id']} [{case.get('level')}]")
@@ -84,6 +88,9 @@ def run(adapter: str, vectors: list[dict], min_level: str, verbose: bool) -> int
             failed += 1
         elif verbose:
             print(f"PASS {case['id']} [{case.get('level')}]")
+    if not allow_echo and checked > 0 and exact_echoes == checked:
+        print("FAIL: every observed object equals its expect verbatim — adapter looks like an echo")
+        return 1
     passed = checked - failed
     print(f"checked={checked} passed={passed} failed={failed} level<= {min_level}")
     return 0 if failed == 0 and checked > 0 else 1
@@ -95,9 +102,11 @@ def main() -> int:
     ap.add_argument("--vectors", default=str(Path(__file__).parent / "vectors" / "core.json"))
     ap.add_argument("--min-level", default="L4", choices=LEVELS)
     ap.add_argument("--verbose", action="store_true")
+    ap.add_argument("--allow-echo", action="store_true", dest="allow_echo",
+                    help="self-test mode: permit adapters that echo expect verbatim")
     args = ap.parse_args()
     data = json.loads(Path(args.vectors).read_text(encoding="utf-8"))
-    return run(args.adapter, data, args.min_level, args.verbose)
+    return run(args.adapter, data, args.min_level, args.verbose, allow_echo=args.allow_echo)
 
 
 if __name__ == "__main__":

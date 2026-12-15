@@ -169,7 +169,9 @@ class SQLLeaseRepository:
         result = await self.session.execute(conflict_stmt.returning(SessionLeaseModel.fencing))
         token = result.scalar_one_or_none()
         if token is None:
-            await self.session.rollback()
+            # The statement itself succeeded with zero rows; nothing to undo.
+            # Rolling back here would discard earlier writes in the same
+            # request unit-of-work (e.g. the idempotency claim).
             return None
         await self.session.flush()
         return int(token)
@@ -488,7 +490,22 @@ class SQLIdempotencyRepository:
         self.session = session
 
     async def claim(self, scope: str, key: str) -> bool:
-        stmt = sqlite_insert(IdempotencyModel).values(scope=scope, key=key, created_at=_now())
-        result = await self.session.execute(stmt.on_conflict_do_nothing())
+        """Insert (scope, key) exactly once. True means this caller won the claim."""
+        values = {"scope": scope, "key": key, "created_at": _now()}
+        bind = self.session.get_bind()
+        stmt: Any
+        if bind.dialect.name == "postgresql":
+            stmt = (
+                pg_insert(IdempotencyModel)
+                .values(**values)
+                .on_conflict_do_nothing(index_elements=["scope", "key"])
+            )
+        else:
+            stmt = (
+                sqlite_insert(IdempotencyModel)
+                .values(**values)
+                .on_conflict_do_nothing(index_elements=["scope", "key"])
+            )
+        result = await self.session.execute(stmt)
         await self.session.flush()
         return bool(getattr(result, "rowcount", 0))
