@@ -20,6 +20,7 @@
 
 - 基础原则：[v2/spec/RFC-0000-principles.md](spec/RFC-0000-principles.md)（Persona Governance Runtime，PGR；第一性原理 P1–P10）
 - 协议规范：[v2/spec/RFC-0001-persona-runtime.md](spec/RFC-0001-persona-runtime.md)（Persona Runtime Specification，PRS）
+- 媒体扩展：[v2/spec/RFC-0002-media-stickers.md](spec/RFC-0002-media-stickers.md)（图片读取 / 表情包整理，Media Profile M0–M3）
 - 一致性测试向量：[v2/spec/conformance/](spec/conformance/)
 
 PRS 定义「生成 / 治理 / 投递 / 人格演化」分离的群聊拟人运行时模型。v2 是参考实现，目标通过 L4 一致性。
