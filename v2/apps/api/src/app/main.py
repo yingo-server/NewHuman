@@ -27,6 +27,20 @@ from app.worker import WorkerLoop
 log = get_logger("app")
 
 
+def _redact_db_url(url: str) -> str:
+    """Hide credentials before a database URL reaches the logs."""
+    from urllib.parse import urlsplit, urlunsplit
+
+    try:
+        parts = urlsplit(url)
+        netloc = parts.hostname or ""
+        if parts.port:
+            netloc = f"{netloc}:{parts.port}"
+        return urlunsplit((parts.scheme, netloc, parts.path, "", ""))
+    except Exception:  # noqa: BLE001
+        return "<redacted>"
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     settings: Settings = app.state.settings
@@ -50,7 +64,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     app.state.worker = worker
     log.info(
         "startup",
-        database=settings.database_url,
+        database=_redact_db_url(settings.database_url),
         worker_enabled=settings.worker_enabled,
         worker_in_process=settings.worker_in_process,
     )

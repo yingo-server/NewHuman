@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import hashlib
-import hmac
 import secrets
 import uuid
 from datetime import UTC, datetime, timedelta
@@ -22,13 +21,17 @@ def hash_password(password: str) -> str:
 
 
 def verify_password(password: str, hashed: str) -> bool:
-    """Accept an argon2 hash, or a direct compare against a plain secret."""
-    if hashed.startswith("$argon2"):
-        try:
-            return _hasher.verify(hashed, password)
-        except (VerificationError, InvalidHashError):
-            return False
-    return hmac.compare_digest(password, hashed)
+    """Verify a password against an argon2 hash.
+
+    A plain-text secret is never accepted here: callers hash the configured
+    secret once and verify the submitted password against the hash.
+    """
+    if not hashed.startswith("$argon2"):
+        return False
+    try:
+        return _hasher.verify(hashed, password)
+    except (VerificationError, InvalidHashError):
+        return False
 
 
 def generate_token() -> str:
