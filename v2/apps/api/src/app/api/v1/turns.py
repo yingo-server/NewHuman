@@ -168,14 +168,16 @@ async def _noop() -> None:
     return None
 
 
-async def _validate_stream_token(request: Request, db: Database, token: str | None) -> None:
-    """Validate the bearer credential before the streaming response opens."""
+async def _validate_stream_token(request: Request, db: Database) -> None:
+    """Validate the bearer credential before the streaming response opens.
+
+    Only the Authorization header is accepted: a query-string token would be
+    captured by reverse-proxy access logs, browser history and Referer headers.
+    """
     header = request.headers.get("authorization")
     credential: str | None = None
     if header and header.lower().startswith("bearer "):
         credential = header[7:].strip()
-    elif token:
-        credential = token
     if not credential:
         raise AppError("unauthorized", "Bearer token required", 401)
     async with db.sessionmaker() as session:
@@ -193,10 +195,9 @@ async def stream_turn(
     turn_id: str,
     request: Request,
     after_seq: int = Query(default=0, ge=0),
-    token: str | None = Query(default=None),
     db: Database = Depends(get_db),
 ) -> StreamingResponse:
-    await _validate_stream_token(request, db, token)
+    await _validate_stream_token(request, db)
 
     # 404 must be decided before streaming starts (test client / browser).
     async with db.sessionmaker() as session:

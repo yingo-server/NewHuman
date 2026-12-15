@@ -205,6 +205,6 @@ class StickerTagModel(Base):
     asset_id: Mapped[str] = mapped_column(
         String(200), ForeignKey("media_assets.id", ondelete="CASCADE"), nullable=False, index=True
     )
-    tag: Mapped[str] = mapped_column(String(100), nullable=False, index=True)
-    source: Mapped[str] = mapped_column(String(16), nullable=False, default="manual")
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    tag: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
+    source: Mapped[str] = mapped_column(String(16), nullable=False, default="auto")
+    created_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)

@@ -2,24 +2,22 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { api, turnStreamUrl } from './api'
 
 describe('turnStreamUrl (pure)', () => {
-  it('builds the relative SSE URL with after_seq and token', () => {
-    expect(turnStreamUrl('t1', 0, 'tok')).toBe('/api/v1/turns/t1/stream?after_seq=0&token=tok')
+  it('builds the relative SSE URL with after_seq only', () => {
+    expect(turnStreamUrl('t1', 0)).toBe('/api/v1/turns/t1/stream?after_seq=0')
   })
 
-  it('URL-encodes turn id, token and special characters', () => {
-    expect(turnStreamUrl('a/b c', 7, 'x+y&z=/')).toBe(
-      '/api/v1/turns/a%2Fb%20c/stream?after_seq=7&token=x%2By%26z%3D%2F',
-    )
+  it('URL-encodes the turn id (no token in the query string)', () => {
+    expect(turnStreamUrl('a/b c', 7)).toBe('/api/v1/turns/a%2Fb%20c/stream?after_seq=7')
   })
 
   it('accepts an absolute base for injection', () => {
-    expect(turnStreamUrl('t1', 3, 'tok', 'https://example.test/api/v1')).toBe(
-      'https://example.test/api/v1/turns/t1/stream?after_seq=3&token=tok',
+    expect(turnStreamUrl('t1', 3, 'https://example.test/api/v1')).toBe(
+      'https://example.test/api/v1/turns/t1/stream?after_seq=3',
     )
   })
 
   it('accepts an empty base without introducing a double slash', () => {
-    expect(turnStreamUrl('t1', 0, 'tok', '')).toBe('/turns/t1/stream?after_seq=0&token=tok')
+    expect(turnStreamUrl('t1', 0, '')).toBe('/turns/t1/stream?after_seq=0')
   })
 })
 

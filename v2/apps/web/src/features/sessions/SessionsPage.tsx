@@ -2,9 +2,8 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { ChevronLeft, ChevronRight, MessageSquare, Search } from 'lucide-react'
 import { useEffect, useMemo, useState } from 'react'
 import type { FormEvent } from 'react'
-import { ApiError, api, errorMessage, turnStreamUrl } from '@/core/api'
+import { ApiError, api, errorMessage } from '@/core/api'
 import { fmt, fmtDateTime, fmtNumber } from '@/core/format'
-import { getToken } from '@/core/store'
 import type {
   SessionView,
   TurnCreate,
@@ -111,8 +110,9 @@ function isTerminalEvent(event: TurnStreamEvent): boolean {
 
 /**
  * Subscribe to a turn's SSE stream and keep a deduped, seq-sorted timeline.
- * If EventSource is unavailable or the stream errors, fall back to a bounded
- * JSON `listTurnEvents` fetch so the page never crashes.
+ * Uses a fetch-based SSE reader so the bearer token travels in the
+ * Authorization header (never the query string). On failure, fall back to a
+ * bounded JSON `listTurnEvents` fetch so the page never crashes.
  */
 function useTurnStream(turnId: string | null) {
   const [events, setEvents] = useState<TurnEvent[]>([])
@@ -128,7 +128,6 @@ function useTurnStream(turnId: string | null) {
     }
 
     let active = true
-    let source: EventSource | null = null
     let controller: AbortController | null = null
     let settled = false
     setEvents([])
@@ -148,8 +147,6 @@ function useTurnStream(turnId: string | null) {
     const fallback = (retry: boolean): void => {
       if (!active || settled) return
       settled = true
-      source?.close()
-      source = null
       setStatus('fallback')
       controller = new AbortController()
       api
@@ -174,51 +171,34 @@ function useTurnStream(turnId: string | null) {
         })
     }
 
-    if (typeof EventSource === 'undefined') {
+    if (typeof fetch === 'undefined') {
       fallback(true)
     } else {
-      const token = getToken() ?? ''
-      source = new EventSource(turnStreamUrl(turnId, 0, token))
+      controller = new AbortController()
       setStatus('streaming')
-      source.onmessage = (message: MessageEvent<string>) => {
-        if (!active || settled) return
-        let parsed: unknown
-        try {
-          parsed = JSON.parse(message.data)
-        } catch {
-          return // ignore malformed frames / heartbeats
-        }
-        if (typeof parsed !== 'object' || parsed === null) return
-        const record = parsed as Record<string, unknown>
-        if (
-          typeof record.seq !== 'number' ||
-          typeof record.ts !== 'string' ||
-          typeof record.type !== 'string'
-        ) {
-          return
-        }
-        const event: TurnStreamEvent = {
-          seq: record.seq,
-          ts: record.ts,
-          type: record.type,
-          payload: record.payload,
-        }
-        merge([event])
-        if (isTerminalEvent(event)) {
-          settled = true
-          source?.close()
-          source = null
-        }
-      }
-      source.onerror = () => {
-        if (!active) return
-        fallback(true)
-      }
+      api
+        .streamTurnEvents(
+          turnId,
+          0,
+          (event) => {
+            if (!active || settled) return
+            merge([event])
+            if (isTerminalEvent(event)) {
+              settled = true
+              controller?.abort()
+            }
+          },
+          controller.signal,
+        )
+        .catch((error: unknown) => {
+          if (!active || settled) return
+          if (error instanceof DOMException && error.name === 'AbortError') return
+          fallback(true)
+        })
     }
 
     return () => {
       active = false
-      source?.close()
       controller?.abort()
     }
   }, [turnId])

@@ -164,12 +164,26 @@ class SQLMediaRepository:
             source=source,
             created_at=datetime.now(UTC),
         )
-        self.session.add(row)
         try:
-            await self.session.flush()
+            async with self.session.begin_nested():  # SAVEPOINT: keep the outer UoW
+                self.session.add(row)
+                await self.session.flush()
         except IntegrityError:  # concurrent duplicate claim — idempotent
-            await self.session.rollback()
-            return await self.add_tag(asset_id, tag, source)
+            existing = (
+                await self.session.scalars(
+                    select(StickerTagModel).where(
+                        StickerTagModel.asset_id == asset_id, StickerTagModel.tag == tag
+                    )
+                )
+            ).first()
+            if existing is not None:
+                return {
+                    "id": existing.id,
+                    "asset_id": existing.asset_id,
+                    "tag": existing.tag,
+                    "source": existing.source,
+                }
+            raise
         return {
             "id": row.id,
             "asset_id": row.asset_id,

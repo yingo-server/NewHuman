@@ -19,6 +19,7 @@ import type {
   SettingsPatchResponse,
   SettingsSchemaResponse,
   TurnCreate,
+  TurnEvent,
   TurnEventsResponse,
   TurnResponse,
 } from './types'
@@ -33,11 +34,53 @@ const BASE = '/api/v1'
 export function turnStreamUrl(
   turnId: string,
   afterSeq: number,
-  token: string,
   base: string = BASE,
 ): string {
-  const params = new URLSearchParams({ after_seq: String(afterSeq), token })
+  // No token in the query string: credentials belong in the Authorization
+  // header so they never land in proxy access logs or browser history.
+  const params = new URLSearchParams({ after_seq: String(afterSeq) })
   return `${base}/turns/${encodeURIComponent(turnId)}/stream?${params.toString()}`
+}
+
+/** Stream a turn's SSE events with the Authorization header (fetch-based). */
+export async function streamTurnEvents(
+  turnId: string,
+  afterSeq: number,
+  onEvent: (event: TurnEvent) => void,
+  signal?: AbortSignal,
+  base: string = BASE,
+): Promise<void> {
+  const headers: Record<string, string> = { Accept: 'text/event-stream' }
+  const token = getToken()
+  if (token) headers.Authorization = `Bearer ${token}`
+  const url = `${base}/turns/${encodeURIComponent(turnId)}/stream?after_seq=${afterSeq}`
+  const response = await fetch(url, { headers, signal })
+  if (!response.ok || !response.body) {
+    throw new ApiError(response.status, `stream failed (${response.status})`, 'http_error', null)
+  }
+  const reader = response.body.getReader()
+  const decoder = new TextDecoder()
+  let buffer = ''
+  for (;;) {
+    const { value, done } = await reader.read()
+    if (done) break
+    buffer += decoder.decode(value, { stream: true })
+    let boundary = buffer.indexOf('\n\n')
+    while (boundary !== -1) {
+      const frame = buffer.slice(0, boundary)
+      buffer = buffer.slice(boundary + 2)
+      for (const line of frame.split('\n')) {
+        if (!line.startsWith('data:')) continue
+        try {
+          const parsed = JSON.parse(line.slice(5).trim()) as Record<string, unknown>
+          if (typeof parsed.seq === 'number' && typeof parsed.ts === 'string' && typeof parsed.type === 'string') {
+            onEvent({ seq: parsed.seq, ts: parsed.ts, type: parsed.type, payload: parsed.payload })
+          }
+        } catch { /* ignore malformed frame */ }
+      }
+      boundary = buffer.indexOf('\n\n')
+    }
+  }
 }
 
 /** Thrown for every non-2xx response, carrying parsed problem+json details. */
@@ -121,6 +164,7 @@ async function request<T>(path: string, options: RequestOptions = {}): Promise<T
 }
 
 export const api = {
+  streamTurnEvents,
   login: (payload: LoginRequest, signal?: AbortSignal) =>
     request<LoginResponse>('/auth/login', {
       method: 'POST',

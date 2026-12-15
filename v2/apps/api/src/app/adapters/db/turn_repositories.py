@@ -285,7 +285,7 @@ class SQLTurnRepository:
         )
         bind = self.session.get_bind()
         if bind.dialect.name == "postgresql":
-            stmt = stmt.with_for_update()
+            stmt = stmt.with_for_update(skip_locked=True)
         row = await self.session.scalar(stmt)
         if row is None:
             return None
@@ -409,15 +409,20 @@ class SQLMemoRepository:
     async def resolve(
         self, memo_id: str, status: str, suggestion: str | None = None
     ) -> dict[str, Any] | None:
-        row = await self.session.get(MemoModel, memo_id)
-        if row is None or row.status != "pending":
-            return None
-        row.status = status
-        row.resolved_at = _now()
+        values: dict[str, Any] = {"status": status, "resolved_at": _now()}
         if suggestion is not None:
-            row.suggestion = suggestion
+            values["suggestion"] = suggestion
+        # Single conditional UPDATE: only one concurrent resolver can win.
+        result = await self.session.execute(
+            update(MemoModel)
+            .where(MemoModel.id == memo_id, MemoModel.status == "pending")
+            .values(**values)
+        )
+        if not getattr(result, "rowcount", 0):
+            return None
         await self.session.flush()
-        return _memo_view(row)
+        row = await self.session.get(MemoModel, memo_id)
+        return _memo_view(row) if row else None
 
     async def mark_read(self, memo_id: str) -> dict[str, Any] | None:
         row = await self.session.get(MemoModel, memo_id)

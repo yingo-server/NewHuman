@@ -18,7 +18,8 @@ class Settings(BaseSettings):
 
     database_url: str = Field(default="sqlite+aiosqlite:///./newhuman.db")
     secret_key: str = Field(default="dev-secret-change-me")
-    admin_password: str = Field(default="admin")
+    # Required: no default password. Set NEWHUMAN_ADMIN_PASSWORD in the env/.env.
+    admin_password: str = Field(...)
     # Required: encrypts provider api_key at rest. Generate with:
     #   python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"
     fernet_key: str = Field(...)

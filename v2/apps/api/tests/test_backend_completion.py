@@ -602,7 +602,11 @@ async def test_sse_disconnect_ends_generator(api_client: Any) -> None:
     tid = created.json()["turn_id"]
     await worker.run_once()
     # Start stream with after_seq before completion event, then disconnect.
-    stream = client.build_request("GET", f"/api/v1/turns/{tid}/stream?token={token}&after_seq=1")
+    stream = client.build_request(
+        "GET",
+        f"/api/v1/turns/{tid}/stream?after_seq=1",
+        headers={"Authorization": f"Bearer {token}"},
+    )
     response = await client.send(stream, stream=True)
     assert response.status_code == 200
     first = await response.aiter_bytes().__anext__()
@@ -611,7 +615,9 @@ async def test_sse_disconnect_ends_generator(api_client: Any) -> None:
     await asyncio.sleep(0.1)
     # The server-side generator has no leaked task: a fresh stream still works
     # and after_seq resume never repeats events.
-    resumed = await client.get(f"/api/v1/turns/{tid}/stream?token={token}&after_seq=1")
+    resumed = await client.get(
+        f"/api/v1/turns/{tid}/stream?after_seq=1", headers={"Authorization": f"Bearer {token}"}
+    )
     chunks = [line for line in resumed.text.split("\n\n") if line.startswith("data: ")]
     seqs = [json.loads(line[6:])["seq"] for line in chunks]
     assert seqs == sorted(seqs)

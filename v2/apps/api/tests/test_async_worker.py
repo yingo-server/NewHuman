@@ -207,7 +207,9 @@ async def test_sse_ordered_events_and_end(api_client: tuple[AsyncClient, Any, An
     )
     tid = created.json()["turn_id"]
     # Start SSE while the turn is still queued; process it concurrently.
-    stream_task = asyncio.create_task(client.get(f"/api/v1/turns/{tid}/stream?token={token}"))
+    stream_task = asyncio.create_task(
+        client.get(f"/api/v1/turns/{tid}/stream", headers={"Authorization": f"Bearer {token}"})
+    )
     await asyncio.sleep(0.05)
     await worker.run_once()
     response = await asyncio.wait_for(stream_task, timeout=15)
@@ -234,7 +236,10 @@ async def test_sse_resume_after_seq(api_client: tuple[AsyncClient, Any, Any]) ->
     tid = created.json()["turn_id"]
     await worker.run_once()
     response = await asyncio.wait_for(
-        client.get(f"/api/v1/turns/{tid}/stream?token={token}&after_seq=2"), timeout=15
+        client.get(
+            f"/api/v1/turns/{tid}/stream?after_seq=2", headers={"Authorization": f"Bearer {token}"}
+        ),
+        timeout=15,
     )
     events = _sse_events(response.text)
     assert events
@@ -254,25 +259,30 @@ async def test_sse_token_query_auth(api_client: tuple[AsyncClient, Any, Any]) ->
     tid = created.json()["turn_id"]
     await worker.run_once()
 
-    # EventSource-style query token works (no Authorization header).
-    ok = await asyncio.wait_for(client.get(f"/api/v1/turns/{tid}/stream?token={token}"), timeout=15)
-    assert ok.status_code == 200
-    # Header bearer also works.
+    # Header bearer works.
     headered = await asyncio.wait_for(
         client.get(f"/api/v1/turns/{tid}/stream", headers={"Authorization": f"Bearer {token}"}),
         timeout=15,
     )
     assert headered.status_code == 200
 
+    # A query-string token is no longer accepted (it would leak into logs).
+    query = await client.get(f"/api/v1/turns/{tid}/stream?token={token}")
+    assert query.status_code == 401
+
     # Missing / invalid tokens are rejected before streaming.
     missing = await client.get(f"/api/v1/turns/{tid}/stream")
     assert missing.status_code == 401
-    bad = await client.get(f"/api/v1/turns/{tid}/stream?token=invalid")
+    bad = await client.get(
+        f"/api/v1/turns/{tid}/stream", headers={"Authorization": "Bearer invalid"}
+    )
     assert bad.status_code == 401
 
 
 async def test_sse_missing_turn_404(api_client: tuple[AsyncClient, Any, Any]) -> None:
     client, app, factory = api_client
     token = await _token(client)
-    response = await client.get(f"/api/v1/turns/nope/stream?token={token}")
+    response = await client.get(
+        "/api/v1/turns/nope/stream", headers={"Authorization": f"Bearer {token}"}
+    )
     assert response.status_code == 404
