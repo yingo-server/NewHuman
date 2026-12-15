@@ -222,8 +222,22 @@ class OutboxDispatcher:
             # style sample.  Uses the SQL repository already bound to this
             # session; legacy repos without the method are tolerated.
             dialogue_repo = SQLDialogueRepository(session)  # type: ignore[arg-type]
+            upgraded = 0
             if hasattr(dialogue_repo, "mark_published"):
-                await dialogue_repo.mark_published(turn.session_id, turn_id)
+                upgraded = await dialogue_repo.mark_published(turn.session_id, turn_id)
+            if not upgraded and state.value == TurnState.delivered.value and patch["reply_text"]:
+                # A failed turn (0 sent) never wrote a dialogue line; the retry
+                # delivered everything, so record it now as a published sample.
+                await dialogue_repo.append(
+                    {
+                        "session_id": turn.session_id,
+                        "role": "member",
+                        "text": patch["reply_text"],
+                        "turn_id": turn_id,
+                        "published": True,
+                        "drill": False,
+                    }
+                )
             await repo.append_event(
                 turn_id,
                 await repo.next_seq(turn_id),

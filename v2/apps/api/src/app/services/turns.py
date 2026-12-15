@@ -201,6 +201,11 @@ class TurnService:
             fencing = await self.leases.acquire(session_id, 30, owner)
             if fencing is None:
                 raise AppError("busy", "Session is busy", 409)
+            # Commit the lease (and the idempotency claim) immediately so the
+            # heartbeat's independent session can actually see and renew it;
+            # an uncommitted lease row is invisible across sessions and the
+            # renew would silently no-op (PG) or hit a write lock (SQLite).
+            await self.uow.commit()
             tid = turn_id or new_id()
 
             # RFC-0002 M8: media is registered before any terminal turn event,
