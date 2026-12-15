@@ -1,10 +1,18 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { ChevronLeft, ChevronRight, MessageSquare, Search } from 'lucide-react'
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import type { FormEvent } from 'react'
-import { ApiError, api, errorMessage } from '@/core/api'
+import { ApiError, api, errorMessage, turnStreamUrl } from '@/core/api'
 import { fmt, fmtDateTime, fmtNumber } from '@/core/format'
-import type { SessionView, TurnCreate, TurnMode, TurnResponse, TurnEvent } from '@/core/types'
+import { getToken } from '@/core/store'
+import type {
+  SessionView,
+  TurnCreate,
+  TurnEvent,
+  TurnMode,
+  TurnResponse,
+  TurnStreamEvent,
+} from '@/core/types'
 import { Badge } from '@/ui/Badge'
 import { Button } from '@/ui/Button'
 import { Card, CardHeader } from '@/ui/Card'
@@ -96,27 +104,145 @@ function payloadDetail(payload: unknown): string {
   }
 }
 
-/** Collapsible event timeline; a 404 (not implemented yet) hides itself silently. */
+/** Respects server-side `turn.completed` / `error` terminal markers. */
+function isTerminalEvent(event: TurnStreamEvent): boolean {
+  return event.type === 'turn.completed' || event.type === 'error'
+}
+
+/**
+ * Subscribe to a turn's SSE stream and keep a deduped, seq-sorted timeline.
+ * If EventSource is unavailable or the stream errors, fall back to a bounded
+ * JSON `listTurnEvents` fetch so the page never crashes.
+ */
+function useTurnStream(turnId: string | null) {
+  const [events, setEvents] = useState<TurnEvent[]>([])
+  const [status, setStatus] = useState<'idle' | 'streaming' | 'fallback' | 'error'>('idle')
+  const [hidden, setHidden] = useState(false)
+
+  useEffect(() => {
+    if (!turnId) {
+      setEvents([])
+      setStatus('idle')
+      setHidden(false)
+      return
+    }
+
+    let active = true
+    let source: EventSource | null = null
+    let controller: AbortController | null = null
+    let settled = false
+    setEvents([])
+    setStatus('idle')
+    setHidden(false)
+
+    const merge = (incoming: TurnEvent[]): void => {
+      if (!active || incoming.length === 0) return
+      setEvents((current) => {
+        const bySeq = new Map(current.map((event) => [event.seq, event]))
+        for (const event of incoming) bySeq.set(event.seq, event)
+        return [...bySeq.values()].sort((left, right) => left.seq - right.seq)
+      })
+    }
+
+    // Bounded fallback: one immediate fetch, one retry on failure.
+    const fallback = (retry: boolean): void => {
+      if (!active || settled) return
+      settled = true
+      source?.close()
+      source = null
+      setStatus('fallback')
+      controller = new AbortController()
+      api
+        .listTurnEvents(turnId, 0, controller.signal)
+        .then((result) => {
+          if (!active) return
+          merge(result.items)
+        })
+        .catch((error: unknown) => {
+          if (!active) return
+          if (error instanceof ApiError && error.status === 404) {
+            // Legacy behaviour: the endpoint is not implemented yet — hide the timeline.
+            setHidden(true)
+            return
+          }
+          if (retry) {
+            settled = false
+            fallback(false)
+            return
+          }
+          setStatus('error')
+        })
+    }
+
+    if (typeof EventSource === 'undefined') {
+      fallback(true)
+    } else {
+      const token = getToken() ?? ''
+      source = new EventSource(turnStreamUrl(turnId, 0, token))
+      setStatus('streaming')
+      source.onmessage = (message: MessageEvent<string>) => {
+        if (!active || settled) return
+        let parsed: unknown
+        try {
+          parsed = JSON.parse(message.data)
+        } catch {
+          return // ignore malformed frames / heartbeats
+        }
+        if (typeof parsed !== 'object' || parsed === null) return
+        const record = parsed as Record<string, unknown>
+        if (
+          typeof record.seq !== 'number' ||
+          typeof record.ts !== 'string' ||
+          typeof record.type !== 'string'
+        ) {
+          return
+        }
+        const event: TurnStreamEvent = {
+          seq: record.seq,
+          ts: record.ts,
+          type: record.type,
+          payload: record.payload,
+        }
+        merge([event])
+        if (isTerminalEvent(event)) {
+          settled = true
+          source?.close()
+          source = null
+        }
+      }
+      source.onerror = () => {
+        if (!active) return
+        fallback(true)
+      }
+    }
+
+    return () => {
+      active = false
+      source?.close()
+      controller?.abort()
+    }
+  }, [turnId])
+
+  return { events, status, hidden }
+}
+
+/** Collapsible event timeline fed by SSE with a JSON polling fallback. */
 function TurnTimeline({ turnId }: { turnId: string }) {
-  const events = useQuery({
-    queryKey: ['turn-events', turnId],
-    queryFn: ({ signal }) => api.listTurnEvents(turnId, 0, signal),
-  })
+  const { events, status, hidden } = useTurnStream(turnId)
+  const items = useMemo(() => [...events].sort((a, b) => a.seq - b.seq), [events])
 
-  if (events.isError && events.error instanceof ApiError && events.error.status === 404) return null
-
-  const items: TurnEvent[] = [...(events.data?.items ?? [])].sort((a, b) => a.seq - b.seq)
+  if (hidden) return null
 
   return (
     <div className="border-t border-line px-4 py-3 sm:px-5">
       <p className="mb-2 text-[11px] font-semibold uppercase tracking-widest text-faint">
         事件时间线
-        {events.data ? <span className="ml-1 font-mono normal-case tracking-normal">· {fmtNumber(events.data.total)}</span> : null}
+        <span className="ml-1 font-mono normal-case tracking-normal">· {fmtNumber(items.length)}</span>
       </p>
-      {events.isPending ? (
+      {status === 'idle' && items.length === 0 ? (
         <TableSkeleton rows={3} columns={1} />
-      ) : events.isError ? (
-        <p role="alert" className="text-xs text-danger">{errorMessage(events.error)}</p>
+      ) : status === 'error' ? (
+        <p role="alert" className="text-xs text-danger">事件流加载失败，请重试。</p>
       ) : items.length === 0 ? (
         <p className="text-xs text-muted">暂无事件。</p>
       ) : (

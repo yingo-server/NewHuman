@@ -207,6 +207,9 @@ export interface TurnEventsResponse {
   total: number
 }
 
+/** One `data:` frame on the SSE stream. Same wire shape as a timeline event. */
+export type TurnStreamEvent = TurnEvent
+
 /** ---- Memos (P2 approval queue) ---- */
 
 export type MemoStatus = 'pending' | 'approved' | 'rejected'

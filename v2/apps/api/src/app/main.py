@@ -1,61 +1,30 @@
-"""Application composition root."""
+"""Application composition root.
+
+The outbox dispatcher (P5) is the only component that touches a channel from
+the worker path: TurnService enqueues pending rows, the dispatcher retries
+them idempotently.  The shared factories keep the API process and the
+standalone worker on identical LLM/channel construction code.
+"""
 
 from __future__ import annotations
 
 import uuid
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
-from typing import Any
 
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 
-from app.adapters.channel.outbox import OutboxChannelAdapter
-from app.adapters.db.repositories import (
-    SQLModelRepository,
-    SQLProviderRepository,
-    SQLSettingRepository,
-)
-from app.adapters.db.turn_repositories import SQLOutboxRepository
 from app.api.v1 import router as v1_router
 from app.core.config import Settings, get_settings
 from app.core.db import Database
 from app.core.errors import register_exception_handlers
 from app.core.logging import configure_logging, get_logger
 from app.core.security import Cipher
-from app.services.models import ModelResolutionService
+from app.factories import build_channel_factory, build_llm_factory
 from app.worker import WorkerLoop
 
 log = get_logger("app")
-
-
-def _build_worker(app: FastAPI, db: Database, settings: Settings) -> WorkerLoop:
-    """Build the worker with request-independent factories (no DI context)."""
-
-    async def llm_factory() -> Any:
-        from app.adapters.llm.openai import OpenAILLMAdapter
-
-        async def resolve() -> Any:
-            async with db.sessionmaker() as session:
-                resolver = ModelResolutionService(
-                    SQLSettingRepository(session),
-                    SQLModelRepository(session),
-                    SQLProviderRepository(session),
-                    app.state.cipher,
-                )
-                return await resolver.resolve_ref()
-
-        # TurnService awaits llm.generate(), so the factory may be async.
-        async def make_adapter() -> Any:
-            provider_id, model, base_url, api_key = await resolve()
-            return OpenAILLMAdapter(base_url, api_key, model)
-
-        return await make_adapter()
-
-    def channel_factory(session_id: str, turn_id: str, session: Any) -> Any:
-        return OutboxChannelAdapter(SQLOutboxRepository(session), session_id, turn_id)
-
-    return WorkerLoop(settings, db.sessionmaker, llm_factory, channel_factory)
 
 
 @asynccontextmanager
@@ -67,14 +36,29 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     db = Database(settings)
     app.state.db = db
     app.state.cipher = Cipher(settings)
-    worker = _build_worker(app, db, settings)
+    # Standalone workers set NEWHUMAN_WORKER_IN_PROCESS=false; the API process
+    # then neither claims turns nor recovers stale ones (no double processing).
+    worker: WorkerLoop | None = None
+    if settings.worker_enabled and settings.worker_in_process:
+        worker = WorkerLoop(
+            settings,
+            db.sessionmaker,
+            await build_llm_factory(app, db),
+            await build_channel_factory(settings),
+        )
+        await worker.start()
     app.state.worker = worker
-    await worker.start()
-    log.info("startup", database=settings.database_url, worker_enabled=settings.worker_enabled)
+    log.info(
+        "startup",
+        database=settings.database_url,
+        worker_enabled=settings.worker_enabled,
+        worker_in_process=settings.worker_in_process,
+    )
     try:
         yield
     finally:
-        await worker.stop()
+        if worker is not None:
+            await worker.stop()
         await db.close()
         log.info("shutdown")
 

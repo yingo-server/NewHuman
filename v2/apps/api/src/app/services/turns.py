@@ -11,6 +11,7 @@ import json
 import secrets
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
+from datetime import UTC, datetime, timedelta
 from typing import Any, Protocol
 
 from app.core.errors import AppError
@@ -24,6 +25,7 @@ from app.domain.turn import (
     TurnView,
     assert_transition,
 )
+from app.services.dispatcher import error_is_retryable
 
 GateFn = Callable[[str, dict[str, Any]], Awaitable[GateDecision] | GateDecision]
 
@@ -456,12 +458,16 @@ class TurnService:
 
         sent_texts: list[str] = []
         for idx, row in enumerate(outbox_rows):
+            # P5: the row already exists as pending/attempting before the
+            # channel call — delivery is a side effect, not a return value.
             await self.outbox.update(row.id, {"status": "attempting", "attempts": row.attempts + 1})
-            error: str | None = None
             try:
                 await channel.send(session_id, parts[idx])
+                error: str | None = None
+                retryable = False
             except Exception as exc:  # noqa: BLE001 - channel errors are data
                 error = str(exc)
+                retryable = error_is_retryable(exc)
             await self._event(
                 turn_id,
                 "delivery.attempted",
@@ -471,9 +477,18 @@ class TurnService:
                 await self.outbox.update(row.id, {"status": "sent", "last_error": None})
                 sent_texts.append(parts[idx])
             else:
-                await self.outbox.update(row.id, {"status": "failed", "last_error": error})
-                # Stop on the first failed segment: later segments are not
-                # published by this attempt and remain pending in the outbox.
+                await self.outbox.update(
+                    row.id,
+                    {
+                        "status": "failed",
+                        "last_error": error,
+                        "next_at": (
+                            datetime.now(UTC) + timedelta(seconds=5) if retryable else None
+                        ),
+                    },
+                )
+                # Stop on the first failed segment: later segments remain
+                # pending for the dispatcher and are retried idempotently.
                 break
 
         total = len(parts)

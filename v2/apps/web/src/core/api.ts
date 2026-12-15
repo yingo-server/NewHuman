@@ -26,6 +26,20 @@ import { clearToken, getToken } from './store'
 
 const BASE = '/api/v1'
 
+/**
+ * SSE endpoint for one turn. `base` is injectable so this stays a pure function
+ * in node tests (no `window`) and callers may pass an absolute origin.
+ */
+export function turnStreamUrl(
+  turnId: string,
+  afterSeq: number,
+  token: string,
+  base: string = BASE,
+): string {
+  const params = new URLSearchParams({ after_seq: String(afterSeq), token })
+  return `${base}/turns/${encodeURIComponent(turnId)}/stream?${params.toString()}`
+}
+
 /** Thrown for every non-2xx response, carrying parsed problem+json details. */
 export class ApiError extends Error {
   readonly status: number

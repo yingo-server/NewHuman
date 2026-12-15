@@ -6,6 +6,7 @@ from app.api.v1 import (
     audit,
     auth,
     health,
+    media,
     memos,
     models,
     providers,
@@ -21,6 +22,7 @@ router.include_router(models.router)
 router.include_router(providers.router)
 router.include_router(sessions.router)
 router.include_router(turns.router)
+router.include_router(media.router)
 router.include_router(memos.router)
 router.include_router(audit.router)
 router.include_router(settings.router)

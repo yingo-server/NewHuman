@@ -7,6 +7,7 @@ from collections.abc import AsyncIterator
 from fastapi import Depends, Header, Request
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.adapters.db.media_repository import SQLMediaRepository
 from app.adapters.db.repositories import (
     SQLAuditRepository,
     SQLMessageRepository,
@@ -29,6 +30,7 @@ from app.core.db import Database
 from app.core.errors import AppError
 from app.core.security import Cipher
 from app.services.auth import AuthService
+from app.services.media import MediaService
 from app.services.memos import MemoService
 from app.services.models import ModelResolutionService
 from app.services.registry import RegistryService
@@ -40,6 +42,7 @@ __all__ = [
     "get_cipher",
     "get_db",
     "get_llm",
+    "get_media_service",
     "get_memo_service",
     "get_model_resolver",
     "get_registry",
@@ -142,6 +145,12 @@ async def get_memo_service(
     session: AsyncSession = Depends(get_session),
 ) -> MemoService:
     return MemoService(SQLMemoRepository(session), SQLDialogueRepository(session), session)
+
+
+async def get_media_service(
+    session: AsyncSession = Depends(get_session),
+) -> MediaService:
+    return MediaService(SQLMediaRepository(session), session)
 
 
 async def require_auth(

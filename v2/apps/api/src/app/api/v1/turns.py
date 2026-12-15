@@ -5,29 +5,57 @@ from __future__ import annotations
 import asyncio
 import json
 from collections.abc import AsyncIterator
-from typing import Annotated, Any, Literal
+from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, Query, Request
 from fastapi.responses import JSONResponse, StreamingResponse
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.adapters.channel.outbox import OutboxChannelAdapter
 from app.adapters.db.repositories import SQLTokenRepository
 from app.adapters.db.turn_repositories import (
     SQLIdempotencyRepository,
-    SQLOutboxRepository,
     SQLTurnRepository,
 )
 from app.adapters.llm.openai import OpenAILLMAdapter
-from app.api.deps import get_db, get_model_resolver, get_session, get_turn_service, require_auth
+from app.api.deps import (
+    get_db,
+    get_media_service,
+    get_model_resolver,
+    get_session,
+    get_turn_service,
+    require_auth,
+)
 from app.core.db import Database
 from app.core.errors import AppError
+from app.core.security import new_id
 from app.domain.async_turns import is_terminal
+from app.factories import build_channel_factory
 from app.services.auth import AuthService
+from app.services.media import MediaService
 from app.services.turns import TurnService
 
 router = APIRouter(tags=["turns"])
+
+
+async def _register_media(
+    service: MediaService,
+    session: AsyncSession,
+    turns: SQLTurnRepository,
+    session_id: str,
+    turn_id: str,
+    urls: list[str],
+) -> None:
+    """Register each URL and append an ordered ``media.received`` event."""
+    for url in urls[:6]:
+        asset = await service.register({"session_id": session_id, "url": url})
+        await turns.append_event(
+            turn_id,
+            await turns.next_seq(turn_id),
+            "media.received",
+            {"media_id": asset["id"], "url": url, "kind": asset["kind"]},
+        )
+    await session.commit()
 
 
 class TurnRequest(BaseModel):
@@ -35,33 +63,56 @@ class TurnRequest(BaseModel):
     source: Literal["web", "qq", "cli"] = "web"
     mode: Literal["chat", "drill"] = "chat"
     external_id: str | None = None
-    async_mode: Annotated[bool, Field(alias="async")] = False
+    # Rename the internal field: ``model_validator(mode="before")`` accepts the
+    # protocol's "async" key and maps it here, so no Field(alias=...) warning
+    # is ever emitted (FastAPI re-processes FieldInfo at request time).
+    async_mode: bool = False
+    # RFC-0002: up to six media URLs attached to this turn (registration is
+    # persisted; LLM call signature is unchanged).
+    media: list[str] = Field(default_factory=list, max_length=6)
 
     model_config = ConfigDict(populate_by_name=True)
+
+    @model_validator(mode="before")
+    @classmethod
+    def _accept_async_key(cls, values: Any) -> Any:
+        if isinstance(values, dict) and "async" in values and "async_mode" not in values:
+            return {**values, "async_mode": values["async"]}
+        return values
 
 
 @router.post("/sessions/{session_id}/turns", response_model=None)
 async def run_turn(
     session_id: str,
     payload: TurnRequest,
+    request: Request,
     service: TurnService = Depends(get_turn_service),
     session: AsyncSession = Depends(get_session),
+    media_service: MediaService = Depends(get_media_service),
     resolver: Any = Depends(get_model_resolver),
     _auth: str = Depends(require_auth),
 ) -> JSONResponse | dict[str, Any]:
-    # Channel is an outbound adapter: the default records deliveries in outbox.
-    channel = OutboxChannelAdapter(SQLOutboxRepository(session), session_id, "")
+    # P5: OutboxChannelAdapter only records simulated deliveries; the
+    # TurnService owns the real per-segment attempt/settlement semantics.
+    channel = (await build_channel_factory(request.app.state.settings))(session_id, "", session)
     idem = SQLIdempotencyRepository(session)
+    tid = new_id()
+    media_urls = list(payload.media)
     try:
         if payload.async_mode:
             turn = await service.enqueue(
                 session_id,
                 payload.text,
+                turn_id=tid,
                 source=payload.source,
                 mode=payload.mode,
                 idempotency_key=payload.external_id,
                 idempotency=idem,
             )
+            if media_urls:
+                await _register_media(
+                    media_service, session, SQLTurnRepository(session), session_id, tid, media_urls
+                )
             return JSONResponse(
                 status_code=202,
                 content={"turn_id": turn.id, "state": turn.state},
@@ -78,7 +129,12 @@ async def run_turn(
             channel=channel,
             idempotency_key=payload.external_id,
             idempotency=idem,
+            turn_id=tid,
         )
+        if media_urls:
+            await _register_media(
+                media_service, session, SQLTurnRepository(session), session_id, tid, media_urls
+            )
     except AppError as exc:
         if exc.code == "duplicate":
             return {"duplicate": True, "state": "duplicate"}
@@ -198,6 +254,15 @@ async def stream_turn(
                             if event.type == "turn.completed":
                                 completed = True
                     if completed:
+                        # Watchdog: if the client disappeared while we were
+                        # awaiting the next send, stop instead of polling a
+                        # dead connection forever (the generator's finally
+                        # block closes the DB session).
+                        # Non-blocking check: the Starlette request flag is
+                        # set by ASGI's http.disconnect.  A client that closed
+                        # mid-stream stops the generator (and its DB session).
+                        if getattr(request, "_is_disconnected", False):
+                            return
                         break
                     # A terminal state may be committed a few milliseconds
                     # before its final events in another worker transaction.

@@ -1,10 +1,9 @@
 """P3 worker loop — atomically claims queued turns and executes them.
 
-Started from the FastAPI lifespan.  The loop never exits on a single turn
-failure: claim -> execute -> settle, then drain the next queued turn.  A
-worker that loses a fencing race or crashes before completing leaves the turn
-in a non-terminal state; ``recover_stale()`` can re-queue such rows after the
-caller's stale TTL has elapsed.
+Started from the FastAPI lifespan (optional) or from ``app.worker_main``.
+The loop never exits on a single turn failure: claim -> execute -> settle,
+then drain the next queued turn.  Stale non-terminal turns are recovered with
+an explicit policy and event; outbox rows are retried idempotently (P5).
 """
 
 from __future__ import annotations
@@ -14,7 +13,7 @@ import inspect
 from datetime import UTC, datetime, timedelta
 from typing import Any, Protocol
 
-from sqlalchemy import update
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from app.adapters.db.models import TurnModel
@@ -29,7 +28,8 @@ from app.adapters.db.turn_repositories import (
 from app.core.config import Settings
 from app.core.logging import get_logger
 from app.domain.async_turns import is_terminal
-from app.domain.turn import TurnState
+from app.domain.turn import DeliveryStatus, TurnState
+from app.services.dispatcher import OutboxDispatcher
 from app.services.turns import TurnService
 
 log = get_logger("worker")
@@ -58,14 +58,23 @@ class WorkerLoop:
         llm_factory: LLMFactory,
         channel_factory: ChannelFactory,
         *,
-        stale_after_seconds: float = 120.0,
+        stale_after_seconds: float | None = None,
+        recover_interval_seconds: float | None = None,
     ) -> None:
         self.settings = settings
         self.sessionmaker = sessionmaker
         self.llm_factory = llm_factory
         self.channel_factory = channel_factory
         self.interval = settings.worker_interval
-        self.stale_after = stale_after_seconds
+        self.stale_after = (
+            settings.worker_stale_after if stale_after_seconds is None else stale_after_seconds
+        )
+        self.recover_interval = (
+            settings.worker_recover_interval
+            if recover_interval_seconds is None
+            else recover_interval_seconds
+        )
+        self.dispatcher = OutboxDispatcher(sessionmaker, channel_factory)
         self._task: asyncio.Task[None] | None = None
         self.processed = 0
         self.failed = 0
@@ -88,12 +97,7 @@ class WorkerLoop:
 
     # -- claim / recovery ---------------------------------------------------
     async def _claim(self) -> Any:
-        """Claim one queued turn in its own transaction.
-
-        The guarded conditional UPDATE in SQLTurnRepository.claim_next_queued
-        yields rowcount==1 for exactly one worker; competing workers see 0 and
-        skip (their read is rolled back with the transaction).
-        """
+        """Claim one queued turn in its own transaction (exactly one worker wins)."""
         async with self.sessionmaker() as session:
             try:
                 claimed = await SQLTurnRepository(session).claim_next_queued()
@@ -103,31 +107,82 @@ class WorkerLoop:
                 await session.rollback()
                 raise
 
-    async def recover_stale(self) -> int:
-        """Requeue non-terminal turns whose claim is older than the TTL.
+    async def recover_stale(self, *, requeue: bool = False) -> int:
+        """Settle stale non-terminal turns; never touch completed turns.
 
-        Worker crash recovery: a turn stuck in generating/gating/publishing
-        with no completion event is safe to replay after ``stale_after``.
-        The original ``turn.queued`` event is retained (P9 event log intact).
+        Default policy (``requeue=False``) marks a stale turn failed and writes
+        an explanatory event: replaying a turn whose channel side effects may
+        already have happened risks duplicate delivery (P5/P10).  With
+        ``requeue=True`` the turn goes back to ``queued`` with a
+        ``worker.requeued_stale`` event, and the dispatcher's sent-row guard
+        prevents duplicate sends.
+
+        Returns the number of recovered turns.
         """
         cutoff = datetime.now(UTC) - timedelta(seconds=self.stale_after)
+        now = datetime.now(UTC)
+        target = TurnState.queued.value if requeue else TurnState.failed.value
+        event_type = "worker.requeued_stale" if requeue else "worker.recovered_stale"
+        recovered = 0
         async with self.sessionmaker() as session:
-            result = await session.execute(
-                update(TurnModel)
-                .where(
-                    TurnModel.state.in_(
-                        [
-                            TurnState.generating.value,
-                            TurnState.gating.value,
-                            TurnState.publishing.value,
-                        ]
-                    ),
-                    TurnModel.updated_at < cutoff,
+            stale = (
+                await session.scalars(
+                    select(TurnModel).where(
+                        TurnModel.state.in_(
+                            [
+                                TurnState.generating.value,
+                                TurnState.gating.value,
+                                TurnState.publishing.value,
+                            ]
+                        ),
+                        TurnModel.updated_at < cutoff,
+                    )
                 )
-                .values(state=TurnState.queued.value, updated_at=datetime.now(UTC))
-            )
+            ).all()
+            repo = SQLTurnRepository(session)
+            for turn in stale:
+                if is_terminal(turn.state):
+                    continue
+                seq = await repo.next_seq(turn.id)
+                await repo.append_event(
+                    turn.id,
+                    seq,
+                    "turn.state_changed",
+                    {
+                        "from": turn.state,
+                        "to": target,
+                        "reason": f"stale after {self.stale_after:.0f}s",
+                    },
+                )
+                await repo.append_event(
+                    turn.id,
+                    await repo.next_seq(turn.id),
+                    event_type,
+                    {"state": target, "stale_after": self.stale_after, "at": now.isoformat()},
+                )
+                if requeue:
+                    await repo.update(turn.id, {"state": target, "input_text": turn.input_text})
+                else:
+                    await repo.update(
+                        turn.id,
+                        {
+                            "state": target,
+                            "delivery_json": {
+                                "status": DeliveryStatus.failed.value,
+                                "sent": 0,
+                                "total": 0,
+                                "error": "stale turn recovered by worker",
+                            },
+                        },
+                    )
+                    await repo.append_event(
+                        turn.id, await repo.next_seq(turn.id), "turn.completed", {"state": target}
+                    )
+                recovered += 1
             await session.commit()
-            return int(getattr(result, "rowcount", 0) or 0)
+        if recovered:
+            log.info("stale_turns_recovered", count=recovered, policy=target)
+        return recovered
 
     # -- execution ----------------------------------------------------------
     async def _execute_claimed(self, turn: Any) -> None:
@@ -183,11 +238,7 @@ class WorkerLoop:
                 turn_id,
                 seq,
                 "turn.state_changed",
-                {
-                    "from": current.state,
-                    "to": TurnState.failed.value,
-                    "reason": "worker error",
-                },
+                {"from": current.state, "to": TurnState.failed.value, "reason": "worker error"},
             )
             await repo.update(
                 turn_id,
@@ -202,9 +253,15 @@ class WorkerLoop:
 
     # -- loop ---------------------------------------------------------------
     async def _run(self) -> None:
+        last_recover = 0.0
+        loop = asyncio.get_running_loop()
         while True:
             try:
-                await self.recover_stale()
+                now = loop.time()
+                if now - last_recover >= self.recover_interval:
+                    await self.recover_stale()
+                    await self.dispatcher.run_once()
+                    last_recover = now
                 while True:
                     turn = await self._claim()
                     if turn is None:
@@ -217,7 +274,9 @@ class WorkerLoop:
             await asyncio.sleep(self.interval)
 
     async def run_once(self) -> int:
-        """Drain all currently queued turns; useful in tests and one-shot mode."""
+        """Drain queued turns plus one recovery + outbox pass (tests/one-shot)."""
+        await self.recover_stale()
+        await self.dispatcher.run_once()
         processed = 0
         while True:
             turn = await self._claim()
