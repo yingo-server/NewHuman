@@ -155,7 +155,9 @@ class OutboxDispatcher:
                 row.last_error = error
                 row.next_at = self._backoff(attempts, self.backoff_seconds)
             else:
-                row.status = OutboxStatus.failed.value
+                # Dead letter: never retried (a failed row with next_at=None
+                # would otherwise be re-claimed on every tick forever).
+                row.status = OutboxStatus.dead.value
                 row.last_error = error
                 row.next_at = None
             await self._settle_turn(session, row.turn_id)

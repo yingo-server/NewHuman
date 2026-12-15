@@ -113,6 +113,8 @@ class OutboxStatus(StrEnum):
     attempting = "attempting"
     sent = "sent"
     failed = "failed"
+    # Terminal: permanent failure or attempts exhausted; never retried again.
+    dead = "dead"
 
 
 class LLMResult(BaseModel):
