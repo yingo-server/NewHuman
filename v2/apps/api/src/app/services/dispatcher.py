@@ -184,7 +184,12 @@ class OutboxDispatcher:
         # State machine: terminal states are immutable.  The only permitted
         # re-transition is the documented partial -> delivered upgrade after a
         # successful outbox retry.
-        upgrade = turn.state == TurnState.partial.value and state.value == TurnState.delivered.value
+        upgrade = (
+            turn.state == TurnState.partial.value and state.value == TurnState.delivered.value
+        ) or (
+            turn.state == TurnState.failed.value
+            and state.value in {TurnState.partial.value, TurnState.delivered.value}
+        )
         if turn.state != state.value and upgrade:
             patch["state"] = state.value
             # I12: a successful retry upgraded partial -> delivered, so the

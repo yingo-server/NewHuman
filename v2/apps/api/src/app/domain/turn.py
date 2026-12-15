@@ -26,10 +26,18 @@ class TurnState(StrEnum):
 
 
 ALLOWED_TRANSITIONS: dict[TurnState, frozenset[TurnState]] = {
-    TurnState.queued: frozenset({TurnState.generating, TurnState.cancelled}),
-    TurnState.generating: frozenset({TurnState.gating, TurnState.refused, TurnState.cancelled}),
+    TurnState.queued: frozenset({TurnState.generating, TurnState.cancelled, TurnState.failed}),
+    TurnState.generating: frozenset(
+        {TurnState.gating, TurnState.refused, TurnState.cancelled, TurnState.failed}
+    ),
     TurnState.gating: frozenset(
-        {TurnState.publishing, TurnState.refused, TurnState.cancelled, TurnState.draft}
+        {
+            TurnState.publishing,
+            TurnState.refused,
+            TurnState.cancelled,
+            TurnState.draft,
+            TurnState.failed,
+        }
     ),
     TurnState.publishing: frozenset(
         {

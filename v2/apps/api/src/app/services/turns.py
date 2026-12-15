@@ -212,10 +212,24 @@ class TurnService:
 
             async def heartbeat() -> None:
                 # RFC-0001 §5.5: renew before TTL/2 so a slow model chain
-                # cannot legitimately lose the lease mid-turn.
+                # cannot legitimately lose the lease mid-turn.  Renewal runs on
+                # its OWN session: sharing the request session would collide
+                # with the turn's DB writes ("concurrent operations").
                 while True:
                     await asyncio.sleep(10)
-                    await self.leases.renew(session_id, owner, fencing, 30)
+                    try:
+                        session = getattr(self.leases, "session", None)
+                        if session is not None and getattr(session, "bind", None) is not None:
+                            from sqlalchemy.ext.asyncio import async_sessionmaker
+
+                            maker = async_sessionmaker(session.bind, expire_on_commit=False)
+                            async with maker() as hs:
+                                await type(self.leases)(hs).renew(session_id, owner, fencing, 30)
+                                await hs.commit()
+                        else:
+                            await self.leases.renew(session_id, owner, fencing, 30)
+                    except Exception:  # noqa: BLE001 - heartbeat must never kill the turn
+                        continue
 
             beat = asyncio.create_task(heartbeat())
             try:
@@ -237,6 +251,10 @@ class TurnService:
                 raise
             finally:
                 beat.cancel()
+                try:
+                    await beat
+                except (asyncio.CancelledError, Exception):  # noqa: B014 - task cleanup
+                    pass
                 await self.leases.release(session_id, owner, fencing)
                 await self.uow.commit()
 
@@ -256,7 +274,6 @@ class TurnService:
             await self.turns.update(
                 turn_id,
                 {
-                    "state": TurnState.failed.value,
                     "delivery_json": json.dumps(
                         {"status": "failed", "sent": 0, "total": 0, "published": False},
                         ensure_ascii=False,
@@ -264,11 +281,7 @@ class TurnService:
                     "reply_text": "",
                 },
             )
-            await self._event(
-                turn_id,
-                "turn.state_changed",
-                {"from": turn.state, "to": TurnState.failed.value, "reason": "exception"},
-            )
+            await self._transition(turn_id, TurnState(turn.state), TurnState.failed, "exception")
             await self._event(turn_id, "turn.completed", {"state": TurnState.failed.value})
         except Exception:  # noqa: BLE001 - never mask the original error
             pass
