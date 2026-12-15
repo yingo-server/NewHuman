@@ -12,8 +12,8 @@
 
 | Level | 用例 |
 |---|---|
-| L0 | `persona_derives_constraints_and_facts` |
-| L1 | `gate_systemic_creates_memo`, `scene_shared_between_generation_and_gate` |
+| L0 | （暂无向量） |
+| L1 | `gate_systemic_creates_memo` |
 | L2 | `delivery_partial_not_full_success`, `decision_pass_is_not_delivered` |
 | L3 | `lease_fencing_blocks_stale_owner`, `drill_never_publishes`, `inbound_duplicate_is_ignored` |
 | L4 | `memo_requires_approval_to_affect_persona`, `style_samples_exclude_failed_and_drill` |
@@ -35,7 +35,7 @@
 python3 runner.py --adapter "./my-adapter.sh" --min-level L4 --verbose
 
 # 自测运行器本身（回显 expect）
-python3 runner.py --adapter "python3 selftest_adapter.py" --min-level L4
+python3 runner.py --adapter "python3 selftest_adapter.py" --min-level L4 --allow-echo
 ```
 
 `--min-level` 只执行不高于该等级的向量；退出码 0 表示全部通过。列表字段默认"包含全部期望元素"（order-insensitive），键名以 `_exact` 结尾则要求完全相等。

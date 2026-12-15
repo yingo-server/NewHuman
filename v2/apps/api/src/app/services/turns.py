@@ -365,7 +365,13 @@ class TurnService:
         await self._event(
             turn_id,
             "llm.requested",
-            {"model": model_ref, "provider": provider},
+            {
+                "model": model_ref,
+                "provider": provider,
+                "model_ref": model_ref,
+                "resolved_provider": provider,
+                "resolved_model": model_ref,
+            },
         )
         started = time.perf_counter()
         llm_result = await llm.generate(

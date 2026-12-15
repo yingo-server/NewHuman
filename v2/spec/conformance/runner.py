@@ -88,6 +88,26 @@ def run(adapter: str, vectors: list[dict], min_level: str, verbose: bool,
             failed += 1
         elif verbose:
             print(f"PASS {case['id']} [{case.get('level')}]")
+    if not allow_echo:
+        # Negative control: an echo adapter would satisfy an impossible
+        # expectation.  A real implementation must not.
+        neg = {
+            "id": "__negative_control__",
+            "level": min_level,
+            "given": {},
+            "expect": {"__prs_impossible_echo__": True},
+        }
+        try:
+            proc = subprocess.run(
+                adapter, shell=True, input=json.dumps(neg, ensure_ascii=False),
+                capture_output=True, text=True, timeout=60,
+            )
+            observed_neg = json.loads(proc.stdout.strip() or "{}") if proc.returncode == 0 else {}
+            if observed_neg == neg["expect"]:
+                print("FAIL: adapter satisfied an impossible expectation — it echoes expect")
+                return 1
+        except Exception:  # noqa: BLE001 - a crashing adapter on garbage input is fine
+            pass
     if not allow_echo and checked > 0 and exact_echoes == checked:
         print("FAIL: every observed object equals its expect verbatim — adapter looks like an echo")
         return 1

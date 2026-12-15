@@ -29,6 +29,25 @@ services:
     networks:
       - newhuman
 
+  migrate:
+    build:
+      context: ../apps/api
+      dockerfile: ../../infra/Dockerfile.api
+    command: ["alembic", "upgrade", "head"]
+    restart: "no"
+    env_file:
+      - ../.env
+    environment:
+      NEWHUMAN_DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-newhuman}:${POSTGRES_PASSWORD:-newhuman}@db:5432/${POSTGRES_DB:-newhuman}
+      NEWHUMAN_SECRET_KEY: ${NEWHUMAN_SECRET_KEY:-change-me-secret-key}
+      NEWHUMAN_FERNET_KEY: ${NEWHUMAN_FERNET_KEY:?set NEWHUMAN_FERNET_KEY in v2/.env}
+      NEWHUMAN_ADMIN_PASSWORD: ${NEWHUMAN_ADMIN_PASSWORD:?set NEWHUMAN_ADMIN_PASSWORD in v2/.env}
+    depends_on:
+      db:
+        condition: service_healthy
+    networks:
+      - newhuman
+
   api:
     build:
       context: ../apps/api
@@ -47,6 +66,8 @@ services:
     depends_on:
       db:
         condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
     ports:
       - "${API_PORT:-8000}:8000"
     networks:
@@ -70,6 +91,8 @@ services:
     depends_on:
       db:
         condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
     networks:
       - newhuman
 

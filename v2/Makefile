@@ -30,13 +30,13 @@ build:
 	$(WEB) npm run build
 
 images:
-	docker compose -f "$(V2_DIR)infra/docker-compose.yml" build
+	docker compose --env-file "$(V2_DIR).env" -f "$(V2_DIR)infra/docker-compose.yml" build
 
 up:
-	docker compose -f "$(V2_DIR)infra/docker-compose.yml" up -d --build
+	docker compose --env-file "$(V2_DIR).env" -f "$(V2_DIR)infra/docker-compose.yml" up -d --build
 
 down:
-	docker compose -f "$(V2_DIR)infra/docker-compose.yml" down
+	docker compose --env-file "$(V2_DIR).env" -f "$(V2_DIR)infra/docker-compose.yml" down
 
 logs:
-	docker compose -f "$(V2_DIR)infra/docker-compose.yml" logs -f
+	docker compose --env-file "$(V2_DIR).env" -f "$(V2_DIR)infra/docker-compose.yml" logs -f

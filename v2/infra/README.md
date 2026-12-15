@@ -50,7 +50,7 @@ full quality gate: ruff, format check, mypy, pytest, eslint, tsc and vitest.
    `/api` to API (`:8000`), or add a certbot sidecar — app containers stay
    plain HTTP internally.
 4. Database migrations are not run automatically. Run them explicitly after
-   deploy: `docker compose -f v2/infra/docker-compose.yml exec api alembic upgrade head`.
+   deploy: `docker compose --env-file v2/.env -f v2/infra/docker-compose.yml run --rm migrate`.
 5. Rolling out a new web build: rebuild the image; hashed assets in
    `/assets/` are cached immutably for one year while `index.html` is
    `no-cache`, so clients pick up the new bundle immediately.
@@ -68,7 +68,7 @@ python -c 'from cryptography.fernet import Fernet; print(Fernet.generate_key().d
 openssl rand -base64 32
 
 # Strong one-off admin password / Postgres password
-openssl rand -base64 24
+openssl rand -hex 24   # hex avoids / + = in the Postgres URL
 ```
 
 Paste the generated values into `v2/.env` only. CI and `make check` never
