@@ -40,3 +40,13 @@ python3 runner.py --adapter "python3 selftest_adapter.py" --min-level L4
 
 `--min-level` 只执行不高于该等级的向量；退出码 0 表示全部通过。列表字段默认"包含全部期望元素"（order-insensitive），键名以 `_exact` 结尾则要求完全相等。
 
+### v2 参考实现
+
+```bash
+# 在仓库根目录
+PYTHON=/path/to/python3.12 python3 v2/spec/conformance/runner.py \
+  --adapter "v2/apps/api/conformance-adapter.sh" --min-level L4 --verbose
+```
+
+`conformance-adapter.sh` 进入 `v2/apps/api` 并设置 `PYTHONPATH=src`，以内存 fakes 驱动 TurnService/MemoService/Lease，不依赖数据库或真实 LLM。
+
