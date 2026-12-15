@@ -103,7 +103,7 @@ jobs:
           NEWHUMAN_FERNET_KEY: MDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDA=
         run: |
           python v2/spec/conformance/runner.py \
-            --adapter "v2/apps/api/conformance-adapter.sh" \
+            --adapter "v2/apps/api/http-conformance-adapter.sh" \
             --min-level L4 --verbose
       - name: Reject echo adapters (self-test of the runner)
         run: |
