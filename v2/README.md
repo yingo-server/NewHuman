@@ -16,6 +16,13 @@
 | 质量 | ruff + mypy strict + eslint + prettier + pytest + vitest |
 | 交付 | Docker Compose（api/web/db）· GitHub Actions · Makefile |
 
+## 规范
+
+- 领域标准草案：[v2/spec/RFC-0001-persona-runtime.md](spec/RFC-0001-persona-runtime.md)（Persona Runtime Specification，PRS）
+- 一致性测试向量：[v2/spec/conformance/](spec/conformance/)
+
+PRS 定义「生成 / 治理 / 投递 / 人格演化」分离的群聊拟人运行时模型。v2 是参考实现，目标通过 L4 一致性。
+
 ## 目录
 
 ```
