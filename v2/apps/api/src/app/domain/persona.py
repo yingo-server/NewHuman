@@ -40,6 +40,7 @@ class DialogueEntry:
     role: str = "system"
     text: str = ""
     memo_id: str | None = None
+    turn_id: str = ""
     created_at: str = ""
     # ``published`` is the authoritative signal that a line is a genuine,
     # successfully delivered member statement eligible for style sampling.

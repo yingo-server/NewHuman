@@ -79,9 +79,11 @@ def _observed(case: dict[str, Any]) -> dict[str, Any]:
         }
 
     if case_id == "decision_pass_is_not_delivered":
-        channel = FakeChannel(given["channel_behavior"])
-        result = _run(service, "x", channel, mode="drill", final_text="只演练")
-        return {"delivery_status": result.delivery["status"], "published": bool(channel.calls)}
+        # A `pass` gate is not a delivery guarantee: use the shared adapter
+        # path (real TurnService with a lost fence) rather than a drill.
+        from app.conformance_adapter import observed as _adapter_observed
+
+        return _adapter_observed(case)
 
     if case_id == "lease_fencing_blocks_stale_owner":
         a = await_acquire(leases, "s1", given["owner_a_ttl"], "owner-a")

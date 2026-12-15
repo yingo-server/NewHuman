@@ -10,6 +10,7 @@ from __future__ import annotations
 import asyncio
 import json
 import secrets
+import time
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
@@ -17,7 +18,7 @@ from typing import Any, Protocol
 
 from app.core.errors import AppError
 from app.core.security import new_id
-from app.domain.gate import normalize_decision, segments
+from app.domain.gate import normalize_decision, rule_gate, segments
 from app.domain.persona import derive
 from app.domain.turn import (
     DeliveryStatus,
@@ -49,16 +50,8 @@ class TurnResult:
 
 
 async def _default_gate(candidate: str, scene: dict[str, Any]) -> GateDecision:
-    """Rule-based default gate: no explicit rule -> pass."""
-    return normalize_decision(
-        {
-            "decision": "pass",
-            "final_text": candidate,
-            "category": "normal",
-            "recurrence": "one_off",
-            "reason": "default rule: pass",
-        }
-    )
+    """Rule-based default gate (I3): real, deterministic governance."""
+    return rule_gate(candidate, scene)
 
 
 class TurnService:
@@ -74,6 +67,7 @@ class TurnService:
         uow: UnitOfWork,
         *,
         gate_fn: GateFn | None = None,
+        gate_port: Any | None = None,
         llm_timeout_seconds: int = 30,
     ) -> None:
         self.leases = leases
@@ -85,9 +79,41 @@ class TurnService:
         self.recent = recent
         self.uow = uow
         self.gate_fn = gate_fn or _default_gate
+        self.gate_port = gate_port
         self.llm_timeout_seconds = llm_timeout_seconds
 
     # -- event helper --------------------------------------------------------
+    async def _register_media(
+        self,
+        turn_id: str,
+        session_id: str,
+        mode: str,
+        urls: list[str],
+        media_service: Any,
+        *,
+        commit: bool = False,
+    ) -> None:
+        """Register attached media and append ``media.received`` in order.
+
+        Runs inside the caller's unit of work; the caller commits once the
+        turn (or enqueue) is settled so media events and turn events are
+        persisted atomically.  Drill turns use ``scope=\"drill\"`` so M8 holds.
+        """
+        if not urls or media_service is None:
+            return
+        scope = "drill" if mode == "drill" else "global"
+        for url in urls[:6]:
+            asset = await media_service.register(
+                {"session_id": session_id, "url": url}, scope=scope, commit=False
+            )
+            await self._event(
+                turn_id,
+                "media.received",
+                {"media_id": asset["id"], "url": url, "kind": asset["kind"], "scope": scope},
+            )
+        if commit:
+            await self.uow.commit()
+
     async def _event(self, turn_id: str, event_type: str, payload: dict[str, Any]) -> None:
         seq = await self.turns.next_seq(turn_id)
         await self.events.append_event(turn_id, seq, event_type, payload)
@@ -113,6 +139,8 @@ class TurnService:
         bot_id: str = "bot",
         idempotency_key: str | None = None,
         idempotency: Any = None,
+        media_urls: list[str] | None = None,
+        media_service: Any = None,
     ) -> TurnView:
         """Create a queued turn + turn.queued event without invoking the LLM.
 
@@ -137,6 +165,9 @@ class TurnService:
                 }
             )
             await self._event(tid, "turn.queued", {"text": text, "source": source, "mode": mode})
+            await self._register_media(
+                tid, session_id, mode, media_urls or [], media_service, commit=False
+            )
             await self.uow.commit()
             return turn
 
@@ -155,6 +186,8 @@ class TurnService:
         idempotency_key: str | None = None,
         idempotency: Any = None,
         turn_id: str | None = None,
+        media_urls: list[str] | None = None,
+        media_service: Any = None,
     ) -> TurnResult:
         async with self.uow:
             # 0) Inbound idempotency (I8) — optional claim before any side effect.
@@ -169,6 +202,13 @@ class TurnService:
             if fencing is None:
                 raise AppError("busy", "Session is busy", 409)
             tid = turn_id or new_id()
+
+            # RFC-0002 M8: media is registered before any terminal turn event,
+            # in this same unit of work.  Drill media is scoped to the drill
+            # session and never enters the global sticker/search library.
+            await self._register_media(
+                tid, session_id, mode, media_urls or [], media_service, commit=False
+            )
 
             async def heartbeat() -> None:
                 # RFC-0001 §5.5: renew before TTL/2 so a slow model chain
@@ -306,10 +346,19 @@ class TurnService:
         }
         await self._transition(turn_id, TurnState.generating, TurnState.gating, "candidate")
 
-        # 4) Generate candidate.
+        # 4) Generate candidate (I9: record request, model and real latency).
+        model_ref = getattr(llm, "model", None) or "default"
+        provider = getattr(llm, "provider", None) or "default"
+        await self._event(
+            turn_id,
+            "llm.requested",
+            {"model": model_ref, "provider": provider},
+        )
+        started = time.perf_counter()
         llm_result = await llm.generate(
             self._system_prompt(persona), self._user_prompt(scene, text)
         )
+        duration_ms = max(1, round((time.perf_counter() - started) * 1000))
         candidate = (llm_result.text or "").strip()
         await self.turns.update(turn_id, {"candidate": candidate})
         await self._event(
@@ -317,8 +366,9 @@ class TurnService:
             "llm.responded",
             {
                 "usage": llm_result.usage,
-                "model": llm_result.model,
-                "duration_ms": 0,
+                "model": getattr(llm_result, "model", None) or model_ref,
+                "provider": provider,
+                "duration_ms": duration_ms,
             },
         )
 
@@ -345,7 +395,12 @@ class TurnService:
             await self._event(
                 turn_id,
                 "gate.decided",
-                {"decision": "refuse", "category": "not_speakable", "reason": "empty candidate"},
+                {
+                    "decision": "refuse",
+                    "category": "not_speakable",
+                    "reason": "empty candidate",
+                    "source": "rule",
+                },
             )
             await self._transition(turn_id, TurnState.gating, TurnState.refused, "not_speakable")
             await self._event(turn_id, "turn.completed", {"state": TurnState.refused.value})
@@ -355,12 +410,28 @@ class TurnService:
                 delivery={"status": DeliveryStatus.failed.value},
             )
 
-        # 5) Gate decision (injected test gate_fn wins over default).
-        gate_call = gate_fn or self.gate_fn
+        # 5) Gate decision. Priority: per-run injected gate_fn (tests) > GatePort
+        # > rule gate default.  All paths are real governance decisions (I3).
+        gate_source = "rule"
+        if gate_fn is not None:
+            gate_call = gate_fn
+            gate_source = "injected"
+        elif self.gate_port is not None:
+            port = self.gate_port
+            gate_call = port.audit if hasattr(port, "audit") else port
+            gate_source = "injected"
+        elif self.gate_fn is not _default_gate:
+            gate_call = self.gate_fn
+            gate_source = "injected"
+        else:
+            gate_call = self.gate_fn
         raw = gate_call(candidate, scene)
         decision = await raw if hasattr(raw, "__await__") else raw
         decision = normalize_decision(decision)
-        if not decision.final_text.strip():
+        if decision.decision != "refuse" and not decision.final_text.strip():
+            # A pass/replace without text would publish nothing; refuse it.
+            # Refusals legitimately carry an empty final_text and must keep
+            # their category (e.g. injection) intact (I3/I11).
             decision = normalize_decision(
                 {
                     **decision.model_dump(),
@@ -380,6 +451,7 @@ class TurnService:
                 "category": decision.category,
                 "recurrence": decision.recurrence,
                 "reason": decision.reason,
+                "source": gate_source,
             },
         )
 
@@ -425,6 +497,7 @@ class TurnService:
                     "session_id": session_id,
                     "role": "system",
                     "text": marked,
+                    "turn_id": turn_id,
                     "drill": True,
                     "published": False,
                 }
@@ -569,10 +642,18 @@ class TurnService:
                     "session_id": session_id,
                     "role": "member",
                     "text": reply_text,
+                    "turn_id": turn_id,
                     "published": status == DeliveryStatus.sent,
                     "drill": False,
                 }
             )
+            await self._event(
+                turn_id, "memory.indexed", {"message_id": turn_id, "segments": len(sent_texts)}
+            )
+        else:
+            # No deliverable text: still record the memory indexing decision
+            # (I9) so every turn has a traceable memory outcome.
+            await self._event(turn_id, "memory.indexed", {"message_id": turn_id, "segments": 0})
         await self._transition(turn_id, TurnState.publishing, terminal, status.value)
         delivery = {
             "status": status.value,

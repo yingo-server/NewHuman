@@ -124,6 +124,7 @@ def _dialogue_view(row: DialogueEntryModel) -> DialogueEntry:
         role=row.role,
         text=row.text,
         memo_id=row.memo_id,
+        turn_id=row.turn_id or "",
         created_at=_aware(row.created_at).isoformat(),
         published=bool(row.published),
         drill=bool(row.drill),
@@ -448,6 +449,7 @@ class SQLDialogueRepository:
             role=entry["role"],
             text=entry["text"],
             memo_id=entry.get("memo_id"),
+            turn_id=entry.get("turn_id"),
             published=bool(entry.get("published", False)),
             drill=bool(entry.get("drill", False)),
             created_at=entry.get("created_at") or _now(),
@@ -455,6 +457,24 @@ class SQLDialogueRepository:
         self.session.add(row)
         await self.session.flush()
         return _dialogue_view(row)
+
+    async def mark_published(self, session_id: str, turn_id: str) -> int:
+        """Mark a turn's dialogue lines as genuinely published (I12).
+
+        Returns the number of lines upgraded.  Idempotent: already-published
+        lines are left untouched.
+        """
+        result = await self.session.execute(
+            update(DialogueEntryModel)
+            .where(
+                DialogueEntryModel.session_id == session_id,
+                DialogueEntryModel.turn_id == turn_id,
+                DialogueEntryModel.published.is_(False),
+            )
+            .values(published=True)
+        )
+        await self.session.flush()
+        return int(getattr(result, "rowcount", 0) or 0)
 
 
 class SQLMessageRecentRepository:

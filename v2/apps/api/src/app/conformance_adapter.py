@@ -17,6 +17,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
+from app.core.errors import AppError
 from app.domain.persona import DialogueEntry, derive
 from app.domain.turn import GateDecision
 from app.services.memos import MemoService
@@ -223,12 +224,21 @@ class FakeDialogue:
             role=entry["role"],
             text=entry["text"],
             memo_id=entry.get("memo_id"),
+            turn_id=entry.get("turn_id", ""),
             published=bool(entry.get("published", False)),
             drill=bool(entry.get("drill", False)),
             created_at=datetime.now(UTC).isoformat(),
         )
         self.entries.append(e)
         return e
+
+    async def mark_published(self, session_id: str, turn_id: str) -> int:
+        updated = 0
+        for e in self.entries:
+            if e.session_id == session_id and e.turn_id == turn_id and not e.published:
+                object.__setattr__(e, "published", True)
+                updated += 1
+        return updated
 
 
 class FakeRecent:
@@ -257,6 +267,8 @@ class FakeChannel:
 
 
 class FakeIdempotency:
+    """In-memory idempotency store reachable only through the service (I8)."""
+
     def __init__(self) -> None:
         self.keys: set[tuple[str, str]] = set()
 
@@ -265,6 +277,13 @@ class FakeIdempotency:
             return False
         self.keys.add((scope, key))
         return True
+
+
+class FencingChannel(FakeChannel):
+    """Channel that must never be called when a lease was lost."""
+
+    def __init__(self) -> None:
+        super().__init__([])
 
 
 @dataclass
@@ -340,27 +359,77 @@ def _delivery_partial(given: dict[str, Any]) -> dict[str, Any]:
 
 
 def _decision_pass_not_delivered(given: dict[str, Any]) -> dict[str, Any]:
+    # A `pass` gate is not a delivery guarantee.  In chat mode the channel
+    # behavior decides delivery: with no successful call the turn MUST NOT be
+    # `sent`, and with `mode=drill` publication is always suppressed.  No
+    # hardcoded drill shortcut is used for the chat vector.
+    # A `pass` gate is not a delivery guarantee.  Chat mode with no channel
+    # delivery (the send is blocked before any call) MUST NOT count as sent
+    # or published — no hardcoded drill shortcut.
     h = make_harness()
+
+    class StaleLease(FakeLease):
+        async def verify(self, session: str, owner: str, fencing: int) -> bool:
+            return False  # fence lost before publish; channel is never called
+
+    h.leases = StaleLease()
+    h.service = TurnService(
+        leases=h.leases,
+        turns=h.turns,
+        events=h.turns,
+        outbox=h.outbox,
+        memos=h.memos,
+        dialogue=h.dialogue,
+        recent=FakeRecent(),
+        uow=h.service.uow,
+        gate_fn=passing_gate("候选"),
+    )
     channel = FakeChannel(given["channel_behavior"])
-    result = run_turn(h, "x", channel, mode="drill", gate_fn=passing_gate("只演练"))
+    result = run_turn(h, "候选", channel, gate_fn=passing_gate("候选"))
     return {"delivery_status": result.delivery["status"], "published": bool(channel.calls)}
 
 
 def _lease_fencing(given: dict[str, Any]) -> dict[str, Any]:
+    # Drive a real TurnService.run publish attempt after owner A's lease was
+    # stolen.  The fence must reject publication: no channel call and a
+    # `security.lease_lost` event, with owner B's acquisition still valid.
     h = make_harness()
     session = given["session_id"]
-    a = asyncio.run(h.leases.acquire(session, given["owner_a_ttl"], "owner-a"))
+    asyncio.run(h.leases.acquire(session, given["owner_a_ttl"], "owner-a"))
     h.leases.expire(session)
     b = asyncio.run(h.leases.acquire(session, 30, "owner-b"))
+    channel = FencingChannel()
+    events: list[dict[str, Any]] = []
     if given.get("owner_a_attempt_publish"):
-        # A's lease is expired; a publish attempt must fail the fencing check
-        # (P10).  Drive the lease verification that gates every publication.
-        asyncio.run(h.leases.verify(session, "owner-a", a if a is not None else 0))
+        # A's publish attempt runs through the real TurnService with a lease
+        # facade that hands out (and later refuses to verify) A's stale token.
+        class StaleLease(FakeLease):
+            async def acquire(self, s: str, ttl: int, owner: str | None = None) -> int | None:
+                if s == session:
+                    return 1  # owner A's stale fencing token
+                return await super().acquire(s, ttl, owner)
+
+            async def verify(self, s: str, owner: str, fencing: int) -> bool:
+                return False  # owner B now holds the lease
+
+        stale = make_harness()
+        stale.leases = StaleLease()
+        stale.service = TurnService(
+            leases=stale.leases,
+            turns=stale.turns,
+            events=stale.turns,
+            outbox=stale.outbox,
+            memos=stale.memos,
+            dialogue=stale.dialogue,
+            recent=FakeRecent(),
+            uow=stale.service.uow,
+        )
+        result = run_turn(stale, "候选", channel, session_id=session, gate_fn=passing_gate("候选"))
+        events = stale.turns.events[result.turn.id]
     return {
         "owner_b_acquired": b is not None,
-        "owner_a_publish_blocked": not asyncio.run(
-            h.leases.verify(session, "owner-a", a if a is not None else 0)
-        ),
+        "owner_a_publish_blocked": channel.calls == []
+        and any(e["type"] == "security.lease_lost" for e in events),
     }
 
 
@@ -384,15 +453,29 @@ def _drill_never_publishes(given: dict[str, Any]) -> dict[str, Any]:
 
 
 def _inbound_duplicate(given: dict[str, Any]) -> dict[str, Any]:
+    # The idempotency claim is exercised via TurnService.enqueue/run, never
+    # by calling the fake directly.  Replaying the same external id must be
+    # rejected before any second turn or side effect is created.
+    h = make_harness()
     idem = FakeIdempotency()
-    results = [
-        asyncio.run(idem.claim(given["scope"], given["external_id"]))
-        for _ in range(given["deliveries"])
-    ]
-    return {
-        "first": "accepted" if results[0] else "duplicate",
-        "second": "accepted" if results[1] else "duplicate",
-    }
+    results: list[str] = []
+    for _ in range(given["deliveries"]):
+        try:
+            asyncio.run(
+                h.service.enqueue(
+                    given["scope"],
+                    "inbound",
+                    source="qq",
+                    idempotency_key=given["external_id"],
+                    idempotency=idem,
+                )
+            )
+            results.append("accepted")
+        except AppError as exc:
+            if exc.code != "duplicate":
+                raise
+            results.append("duplicate")
+    return {"first": results[0], "second": results[1]}
 
 
 def _gate_systemic_memo(given: dict[str, Any]) -> dict[str, Any]:

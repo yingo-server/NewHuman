@@ -22,7 +22,7 @@ from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from app.adapters.db.models import OutboxModel
-from app.adapters.db.turn_repositories import SQLTurnRepository
+from app.adapters.db.turn_repositories import SQLDialogueRepository, SQLTurnRepository
 from app.core.logging import get_logger
 from app.domain.turn import DeliveryStatus, OutboxStatus, TurnState
 
@@ -187,6 +187,20 @@ class OutboxDispatcher:
         upgrade = turn.state == TurnState.partial.value and state.value == TurnState.delivered.value
         if turn.state != state.value and upgrade:
             patch["state"] = state.value
+            # I12: a successful retry upgraded partial -> delivered, so the
+            # text is now genuinely delivered.  Flip the dialogue line written
+            # at partial settlement to published so derive() can use it as a
+            # style sample.  Uses the SQL repository already bound to this
+            # session; legacy repos without the method are tolerated.
+            dialogue_repo = SQLDialogueRepository(session)  # type: ignore[arg-type]
+            if hasattr(dialogue_repo, "mark_published"):
+                await dialogue_repo.mark_published(turn.session_id, turn_id)
+            await repo.append_event(
+                turn_id,
+                await repo.next_seq(turn_id),
+                "memory.indexed",
+                {"message_id": turn_id, "segments": delivered},
+            )
         await repo.update(turn_id, patch)
         await repo.append_event(turn_id, await repo.next_seq(turn_id), "delivery.settled", delivery)
         if turn.state != state.value and upgrade:

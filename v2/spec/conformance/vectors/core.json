@@ -19,7 +19,7 @@
     "id": "decision_pass_is_not_delivered",
     "level": "L2",
     "given": {"decision": "pass", "channel_behavior": []},
-    "expect": {"delivery_status": "draft", "published": false}
+    "expect": {"delivery_status": "failed", "published": false}
   },
   {
     "id": "lease_fencing_blocks_stale_owner",

@@ -13,10 +13,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.adapters.db.repositories import SQLTokenRepository
-from app.adapters.db.turn_repositories import (
-    SQLIdempotencyRepository,
-    SQLTurnRepository,
-)
+from app.adapters.db.turn_repositories import SQLIdempotencyRepository, SQLTurnRepository
 from app.adapters.llm.openai import OpenAILLMAdapter
 from app.api.deps import (
     get_db,
@@ -36,26 +33,6 @@ from app.services.media import MediaService
 from app.services.turns import TurnService
 
 router = APIRouter(tags=["turns"])
-
-
-async def _register_media(
-    service: MediaService,
-    session: AsyncSession,
-    turns: SQLTurnRepository,
-    session_id: str,
-    turn_id: str,
-    urls: list[str],
-) -> None:
-    """Register each URL and append an ordered ``media.received`` event."""
-    for url in urls[:6]:
-        asset = await service.register({"session_id": session_id, "url": url})
-        await turns.append_event(
-            turn_id,
-            await turns.next_seq(turn_id),
-            "media.received",
-            {"media_id": asset["id"], "url": url, "kind": asset["kind"]},
-        )
-    await session.commit()
 
 
 class TurnRequest(BaseModel):
@@ -108,11 +85,9 @@ async def run_turn(
                 mode=payload.mode,
                 idempotency_key=payload.external_id,
                 idempotency=idem,
+                media_urls=media_urls,
+                media_service=media_service,
             )
-            if media_urls:
-                await _register_media(
-                    media_service, session, SQLTurnRepository(session), session_id, tid, media_urls
-                )
             return JSONResponse(
                 status_code=202,
                 content={"turn_id": turn.id, "state": turn.state},
@@ -130,11 +105,9 @@ async def run_turn(
             idempotency_key=payload.external_id,
             idempotency=idem,
             turn_id=tid,
+            media_urls=media_urls,
+            media_service=media_service,
         )
-        if media_urls:
-            await _register_media(
-                media_service, session, SQLTurnRepository(session), session_id, tid, media_urls
-            )
     except AppError as exc:
         if exc.code == "duplicate":
             return {"duplicate": True, "state": "duplicate"}

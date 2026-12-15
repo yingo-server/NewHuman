@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ipaddress
 import re
 from enum import StrEnum
 from typing import Any
@@ -79,10 +80,46 @@ def classify_media(
     return MediaKind.unknown
 
 
+_BLOCKED_HOSTNAMES = frozenset(
+    {"localhost", "localhost.localdomain", "metadata", "metadata.google.internal"}
+)
+
+
+def _is_blocked_host(host: str) -> bool:
+    """Return True for loopback/private/link-local/metadata hosts (RFC-0002 M6).
+
+    DNS resolution is deliberately not performed: a hostname that is a
+    numeric literal is checked with ``ipaddress`` and well-known local or
+    metadata names are rejected literally.  This avoids DNS rebinding and
+    SSRF into the private network while keeping the check dependency-free.
+    """
+    lowered = host.strip().rstrip(".").lower()
+    if not lowered:
+        return True
+    if lowered in _BLOCKED_HOSTNAMES or lowered.endswith(".localhost"):
+        return True
+    # Bracketed IPv6 (as it appears in netloc) and bare addresses.
+    candidate = lowered[1:-1] if lowered.startswith("[") and lowered.endswith("]") else lowered
+    try:
+        address = ipaddress.ip_address(candidate)
+    except ValueError:
+        return False
+    return bool(
+        address.is_loopback
+        or address.is_private
+        or address.is_link_local
+        or address.is_unspecified
+        or address.is_reserved
+        or address.is_multicast
+    )
+
+
 def is_valid_media_url(url: str) -> bool:
-    """RFC-0002 M6: only absolute http/https URLs are accepted."""
+    """RFC-0002 M6: absolute http(s) URL with a non-private host."""
     parsed = urlparse((url or "").strip())
-    return parsed.scheme in _SAFE_SCHEMES and bool(parsed.netloc)
+    if parsed.scheme not in _SAFE_SCHEMES or not parsed.netloc:
+        return False
+    return not _is_blocked_host(parsed.hostname or "")
 
 
 def is_vision_capable(model_ref: Any = None, capabilities: Any = None) -> bool:

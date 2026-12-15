@@ -25,7 +25,13 @@ from app.adapters.db.turn_repositories import (
 )
 from app.core.config import Settings
 from app.core.db import Base
-from app.domain.media import MediaKind, classify_media, is_vision_capable, sticker_hint
+from app.domain.media import (
+    MediaKind,
+    classify_media,
+    is_valid_media_url,
+    is_vision_capable,
+    sticker_hint,
+)
 from app.main import create_app
 from app.services.media import MediaService
 from app.services.turns import TurnService
@@ -418,6 +424,14 @@ def test_media_classification_and_vision() -> None:
     assert is_vision_capable({"capabilities": ["image"]})
     assert not is_vision_capable({"capabilities": ["chat"]})
     assert not is_vision_capable(model_ref="gpt-4o-mini")
+
+
+def test_media_url_rejects_loopback_linklocal_and_localhost() -> None:
+    """M6: private/link-local/metadata hosts must never pass URL validation."""
+    assert is_valid_media_url("http://127.0.0.1/a.png") is False
+    assert is_valid_media_url("http://169.254.169.254/latest/meta-data") is False
+    assert is_valid_media_url("http://localhost/a.png") is False
+    assert is_valid_media_url("https://cdn.example.com/a.png") is True
 
 
 def test_media_migration_roundtrip() -> None:

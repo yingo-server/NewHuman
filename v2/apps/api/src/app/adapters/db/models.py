@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from datetime import datetime
 
-from sqlalchemy import Boolean, DateTime, Integer, String, Text
+from sqlalchemy import Boolean, DateTime, ForeignKey, Integer, String, Text, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.core.db import Base
@@ -162,6 +162,7 @@ class DialogueEntryModel(Base):
     role: Mapped[str] = mapped_column(String(32), nullable=False)
     text: Mapped[str] = mapped_column(Text, nullable=False)
     memo_id: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    turn_id: Mapped[str | None] = mapped_column(String(200), nullable=True, index=True)
     published: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     drill: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
@@ -190,6 +191,20 @@ class MediaAssetModel(Base):
     width: Mapped[int | None] = mapped_column(Integer, nullable=True)
     height: Mapped[int | None] = mapped_column(Integer, nullable=True)
     sha256: Mapped[str | None] = mapped_column(String(64), nullable=True, index=True)
+    scope: Mapped[str] = mapped_column(String(16), nullable=False, default="global", index=True)
     status: Mapped[str] = mapped_column(String(32), nullable=False, default="pending")
     meta_json: Mapped[str] = mapped_column(Text, nullable=False, default="{}")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+
+
+class StickerTagModel(Base):
+    __tablename__ = "sticker_tags"
+    __table_args__ = (UniqueConstraint("asset_id", "tag", name="uq_sticker_tags_asset_tag"),)
+
+    id: Mapped[str] = mapped_column(String(200), primary_key=True)
+    asset_id: Mapped[str] = mapped_column(
+        String(200), ForeignKey("media_assets.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    tag: Mapped[str] = mapped_column(String(100), nullable=False, index=True)
+    source: Mapped[str] = mapped_column(String(16), nullable=False, default="manual")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
