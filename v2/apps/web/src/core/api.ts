@@ -61,25 +61,52 @@ export async function streamTurnEvents(
   const reader = response.body.getReader()
   const decoder = new TextDecoder()
   let buffer = ''
-  for (;;) {
-    const { value, done } = await reader.read()
-    if (done) break
-    buffer += decoder.decode(value, { stream: true })
+
+  const emitFrame = (frame: string): void => {
+    // Per the SSE spec, multiple `data:` lines in one frame are joined by \n.
+    const dataLines: string[] = []
+    for (const line of frame.split('\n')) {
+      if (line.startsWith('data:')) dataLines.push(line.slice(5).replace(/^ /, ''))
+    }
+    if (dataLines.length === 0) return
+    try {
+      const parsed = JSON.parse(dataLines.join('\n')) as Record<string, unknown>
+      if (
+        typeof parsed.seq === 'number' &&
+        typeof parsed.ts === 'string' &&
+        typeof parsed.type === 'string'
+      ) {
+        onEvent({ seq: parsed.seq, ts: parsed.ts, type: parsed.type, payload: parsed.payload })
+      }
+    } catch {
+      /* ignore malformed frame / heartbeat */
+    }
+  }
+
+  const drain = (flush: boolean): void => {
+    // Normalise CRLF and lone CR so \n\n framing always matches.
+    buffer = buffer.replace(/\r\n?/g, '\n')
     let boundary = buffer.indexOf('\n\n')
     while (boundary !== -1) {
-      const frame = buffer.slice(0, boundary)
+      emitFrame(buffer.slice(0, boundary))
       buffer = buffer.slice(boundary + 2)
-      for (const line of frame.split('\n')) {
-        if (!line.startsWith('data:')) continue
-        try {
-          const parsed = JSON.parse(line.slice(5).trim()) as Record<string, unknown>
-          if (typeof parsed.seq === 'number' && typeof parsed.ts === 'string' && typeof parsed.type === 'string') {
-            onEvent({ seq: parsed.seq, ts: parsed.ts, type: parsed.type, payload: parsed.payload })
-          }
-        } catch { /* ignore malformed frame */ }
-      }
       boundary = buffer.indexOf('\n\n')
     }
+    if (flush && buffer.trim()) {
+      emitFrame(buffer)
+      buffer = ''
+    }
+  }
+
+  for (;;) {
+    const { value, done } = await reader.read()
+    if (done) {
+      buffer += decoder.decode()
+      drain(true)
+      break
+    }
+    buffer += decoder.decode(value, { stream: true })
+    drain(false)
   }
 }
 
