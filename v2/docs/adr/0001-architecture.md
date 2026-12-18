@@ -66,3 +66,11 @@ React 19 + TypeScript strict + TanStack Query（服务端状态）+ Zustand（�
 - 微服务 / 消息队列：当前规模无收益。
 - ORM 之外再包一层 DTO：过度设计。
 - 重型 UI 框架：管理台规模不需要。
+
+## 实现状态（截至当前）
+
+- 分层 import 约束已由约定执行，尚未接入 import-linter 自动化（`services/models.py` 的密钥读取
+  已下沉到 `ProviderRepository.encrypted_key`）。
+- OpenAPI 由 FastAPI 自动产出；前端类型仍手写于 `apps/web/src/core/types.ts`，未接 codegen。
+- 前端无第三方组件库，全为 `ui/` 下手写组件 + `clsx` + `lucide-react`。
+- 契约一致性由 `spec/conformance/` 的 HTTP 黑盒 runner 在 CI 中执行（L0–L4，11 条向量）。

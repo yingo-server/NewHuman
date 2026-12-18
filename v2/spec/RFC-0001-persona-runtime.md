@@ -249,12 +249,16 @@ turn.completed
 
 | 规范概念 | v2 落点 |
 |---|---|
-| PersonaDeriver | `domain/persona.py`（待 P2 实现） |
-| Gate | `domain/gate.py` |
-| Turn 状态机 | `domain/turn.py` |
-| Lease/Outbox | `adapters/db/` + worker |
-| ModelResolver | `services/models.py` |
-| Memo/Audit | `services/memos.py` / `audit.py` |
-| 事件流 | `turn_events` + SSE |
+| PersonaDeriver | `domain/persona.py`（约束账本 / 命题事实 / 风格样本） |
+| Gate | `domain/gate.py`（规则 Gate + 注入检测）+ `services/turns.py` |
+| Turn 状态机 | `domain/turn.py` + `services/turns.py` |
+| Scene（own / recalled） | `domain/recall.py` + `ports/generation.py`（`RecallPort`） |
+| Lease / Fencing | `infra/lease.py` 语义 → `adapters/db/turn_repositories.py` + `services/turns.py` 心跳 |
+| Outbox / Dispatcher | `services/dispatcher.py` + `adapters/channel/`（outbox / onebot） |
+| ModelResolver | `services/models.py` + `services/registry.py` |
+| Memo / Audit | `services/memos.py` / `services/registry.py` · `services/settings.py` |
+| 事件流 | `turn_events` + `GET /turns/{id}/events` + `GET /turns/{id}/stream` |
+| 异步队列 / Worker | `worker.py` / `worker_main.py`（认领、陈旧恢复、outbox 重试） |
+| 媒体（RFC-0002） | `domain/media.py` + `services/media.py` + `adapters/db/media_repository.py` |
 
 # 参考实现必须通过 HTTP adapter + runner 的 L4 一致性测试向量（CI 中执行），方可标注 "PRS 1.0 L4"。

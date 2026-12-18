@@ -6,7 +6,7 @@ Compose stack, container images, reverse proxy and CI. No business code lives he
 
 ```
 infra/
-  docker-compose.yml   # db + api + web stack
+  docker-compose.yml   # db + migrate + api + worker + web stack
   Dockerfile.api       # python:3.12-slim, uvicorn on :8000
   Dockerfile.web       # node:22 build -> nginx:alpine on :80
   nginx.conf           # SPA fallback, /api proxy, gzip, cache headers
@@ -36,8 +36,8 @@ proxying `/api` to `:8000`). Override host ports with `API_PORT` / `WEB_PORT`
 in `v2/.env`.
 
 Without Docker, use the Makefile targets (`make install`, `make api`,
-`make web`) once the app dependency manifests exist. `make check` runs the
-full quality gate: ruff, format check, mypy, pytest, eslint, tsc and vitest.
+`make web`). `make check` runs the full quality gate: ruff, format check,
+mypy, pytest, eslint, tsc and vitest.
 
 ## Production deployment
 
