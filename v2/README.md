@@ -131,7 +131,7 @@ PYTHON=/path/to/python3.12 python3 v2/spec/conformance/runner.py \
 # 后端（本地）
 cd v2/apps/api
 python3 -m pip install -e '.[dev]'
-alembic upgrade head
+PYTHONPATH=src alembic upgrade head
 PYTHONPATH=src uvicorn app.main:create_app --factory --port 8000
 
 # 前端（本地，/api 代理到 8000）
