@@ -32,3 +32,10 @@ v2 从零重写，不沿用 v1 的版本号；以下按里程碑记录。
 - `infra/`：Compose（db / migrate / api / worker / web）、健康检查、迁移门控、nginx 反代、Dockerfile、README（通道配置、备份 / 监控 / 密钥轮换说明）。
 - `.github/workflows/v2-ci.yml`：api（ruff / format / mypy / pytest）、PostgreSQL 16 集成、PRS conformance（HTTP 黑盒 runner + echo 负控）、web（lint / test / build）。
 - `Makefile`：install / lint / test / check / web / api / build / images / up / down / logs。
+
+### 生产可用补全
+
+- 回合自动建会话（`SQLSessionRepository.ensure`，按 session id upsert）；`POST /sessions` 之外不再出现“孤儿回合”。
+- 回合写会话消息：入站 `in` / 出站 `out`（drill 为 `draft`）写入 `messages`，并更新 `sessions` 的 `in_count` / `out_count` / `last_active_at`（`SQLMessageRepository.append`）。
+- 前端「会话」页新增“新建会话”弹窗（标题 / kind）调用 `POST /sessions`。
+- 新增 OneBot v11 入站 webhook `POST /api/v1/inbound/onebot`：`Bearer NEWHUMAN_ONEBOT_TOKEN` 鉴权、群/私聊 → 会话 → 入队回合、按 `message_id` 幂等（I8）。

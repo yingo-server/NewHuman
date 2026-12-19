@@ -12,7 +12,7 @@ from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.adapters.db.repositories import SQLTokenRepository
+from app.adapters.db.repositories import SQLSessionRepository, SQLTokenRepository
 from app.adapters.db.turn_repositories import SQLIdempotencyRepository, SQLTurnRepository
 from app.adapters.llm.openai import OpenAILLMAdapter
 from app.api.deps import (
@@ -69,6 +69,10 @@ async def run_turn(
     resolver: Any = Depends(get_model_resolver),
     _auth: str = Depends(require_auth),
 ) -> JSONResponse | dict[str, Any]:
+    # A session row is created on first sight so every turn belongs to a
+    # visible session (listed by GET /sessions, messages readable afterwards).
+    await SQLSessionRepository(session).ensure(session_id)
+    await session.commit()
     # P5: OutboxChannelAdapter only records simulated deliveries; the
     # TurnService owns the real per-segment attempt/settlement semantics.
     channel = (await build_channel_factory(request.app.state.settings))(session_id, "", session)

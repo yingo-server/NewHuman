@@ -15,6 +15,7 @@ import type {
 import { Badge } from '@/ui/Badge'
 import { Button } from '@/ui/Button'
 import { Card, CardHeader } from '@/ui/Card'
+import { Dialog } from '@/ui/Dialog'
 import { FormError, Input, Select, Textarea } from '@/ui/Field'
 import { EmptyState, ErrorState, TableSkeleton } from '@/ui/Table'
 
@@ -521,12 +522,74 @@ function MessagePanel({ sessionId }: { sessionId: string }) {
   )
 }
 
+function NewSessionDialog({
+  open,
+  onClose,
+  onCreated,
+}: {
+  open: boolean
+  onClose: () => void
+  onCreated: (id: string) => void
+}) {
+  const queryClient = useQueryClient()
+  const [title, setTitle] = useState('')
+  const [kind, setKind] = useState<'group' | 'private'>('group')
+  const [error, setError] = useState<string | null>(null)
+
+  const mutation = useMutation({
+    mutationFn: () => api.createSession({ title: title.trim(), kind }),
+    onSuccess: async (created) => {
+      await queryClient.invalidateQueries({ queryKey: ['sessions'] })
+      onCreated(created.id)
+    },
+    onError: (cause: unknown) => setError(errorMessage(cause)),
+  })
+
+  function onSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    setError(null)
+    mutation.mutate()
+  }
+
+  return (
+    <Dialog open={open} onClose={onClose} title="新建会话" description="创建一个新的会话容器">
+      <form onSubmit={onSubmit} noValidate className="flex flex-col gap-4">
+        <FormError message={error} />
+        <Input
+          label="标题"
+          value={title}
+          onChange={(event) => setTitle(event.target.value)}
+          placeholder="例如：测试群 / 私聊"
+        />
+        <Select
+          label="类型"
+          value={kind}
+          onChange={(event) => setKind(event.target.value as 'group' | 'private')}
+          options={[
+            { value: 'group', label: 'group（群聊）' },
+            { value: 'private', label: 'private（私聊）' },
+          ]}
+        />
+        <div className="flex justify-end gap-2 border-t border-line pt-4">
+          <Button onClick={onClose} disabled={mutation.isPending}>
+            取消
+          </Button>
+          <Button type="submit" variant="primary" loading={mutation.isPending}>
+            创建
+          </Button>
+        </div>
+      </form>
+    </Dialog>
+  )
+}
+
 export function SessionsPage() {
   const sessions = useQuery({
     queryKey: ['sessions'],
     queryFn: ({ signal }) => api.listSessions(signal),
   })
   const [selectedId, setSelectedId] = useState<string | null>(null)
+  const [creating, setCreating] = useState(false)
 
   // Auto-select the first session once the list arrives, unless the stored id is still valid.
   const sessionItems = sessions.data?.items
@@ -538,9 +601,14 @@ export function SessionsPage() {
 
   return (
     <div className="flex flex-col gap-5">
-      <div>
-        <h1 className="text-xl font-semibold tracking-tight text-fg">会话</h1>
-        <p className="mt-1 text-xs text-muted">查看历史会话与消息往来（只读）</p>
+      <div className="flex flex-wrap items-end justify-between gap-3">
+        <div>
+          <h1 className="text-xl font-semibold tracking-tight text-fg">会话</h1>
+          <p className="mt-1 text-xs text-muted">查看会话消息、发起演练，或新建会话</p>
+        </div>
+        <Button variant="primary" onClick={() => setCreating(true)}>
+          新建会话
+        </Button>
       </div>
 
       <div className="grid min-w-0 grid-cols-1 gap-4 lg:grid-cols-[20rem_minmax(0,1fr)]">
@@ -551,12 +619,21 @@ export function SessionsPage() {
           <Card className="min-w-0">
             <EmptyState
               title="未选择会话"
-              description="从左侧列表选择一个会话，即可查看其消息记录。"
+              description="从左侧列表选择一个会话，或点击右上角新建会话。"
               action={<MessageSquare size={20} className="text-faint" aria-hidden="true" />}
             />
           </Card>
         )}
       </div>
+
+      <NewSessionDialog
+        open={creating}
+        onClose={() => setCreating(false)}
+        onCreated={(id) => {
+          setCreating(false)
+          setSelectedId(id)
+        }}
+      />
     </div>
   )
 }

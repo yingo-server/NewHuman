@@ -17,6 +17,7 @@ from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from app.adapters.db.models import TurnModel
+from app.adapters.db.repositories import SQLMessageRepository
 from app.adapters.db.turn_repositories import (
     SQLDialogueRepository,
     SQLLeaseRepository,
@@ -210,6 +211,7 @@ class WorkerLoop:
                 memos=SQLMemoRepository(session),
                 dialogue=SQLDialogueRepository(session),
                 recent=SQLMessageRecentRepository(session),
+                messages=SQLMessageRepository(session),
                 uow=session,
             )
             text = turn.input_text or await self._text_from_event(repo, turn.id)

@@ -83,7 +83,7 @@ Base：`/api/v1`
 | GET / PATCH | `/settings` | 运行参数读取 / 批量更新（服务端校验枚举与范围，写审计） |
 | POST / GET | `/sessions` | 创建 / 列出会话 |
 | GET | `/sessions/{id}/messages` | `?limit&offset&q`（大小写不敏感搜索） |
-| POST | `/sessions/{id}/turns` | 发起一轮：`{text, source?, mode?, async?, external_id?, media?}`；同步返回 turn 视图；`async: true` → `202 {turn_id, state:"queued"}` |
+| POST | `/sessions/{id}/turns` | 发起一轮：`{text, source?, mode?, async?, external_id?, media?}`；同步返回 turn 视图；`async: true` → `202 {turn_id, state:"queued"}`；未知会话自动创建，回合写入 `messages` 并更新计数 |
 | GET | `/turns/{id}` | 单轮摘要（state / gate / delivery / reply_text / trace_id） |
 | GET | `/turns/{id}/events` | `?after_seq=N` 事件续读（seq 严格递增） |
 | GET | `/turns/{id}/stream` | SSE 事件流（`text/event-stream`，`?after_seq=N` 续读，15s 心跳） |
@@ -94,10 +94,11 @@ Base：`/api/v1`
 | POST / GET | `/media` | 注册媒体 / 列出（`session_id` 必填，支持 `kind`、`tag`、`include_drill`、`limit`、`offset`） |
 | POST | `/media/{id}/tags` | `{tag}` 打标 |
 | POST | `/media/{id}/auto-tag` | 按分类规则自动打标 |
+| POST | `/inbound/onebot` | OneBot v11 入站 webhook（`Authorization: Bearer <NEWHUMAN_ONEBOT_TOKEN>`）：群/私聊消息 → 自动建会话 → 入队回合（按 `message_id` 幂等） |
 
 约定：
 
-- 认证：除 `/health`、`/auth/login` 外均需 `Authorization: Bearer <token>`；SSE 仅接受该请求头（不支持 query token）。
+- 认证：除 `/health`、`/auth/login`、`/inbound/onebot`（自带 OneBot token）外均需 `Authorization: Bearer <token>`；SSE 仅接受该请求头（不支持 query token）。
 - 错误体：`{"detail": str, "error": {"code": str, "message": str, "request_id": str}}`。
 - 列表：`{"items": [...], "total": n}`。
 - 时间：UTC ISO-8601 字符串。
@@ -155,6 +156,7 @@ trace_id 贯穿、健康检查与迁移门控。
 
 已知边界：
 
-- 默认通道为 `outbox`（模拟投递）；生产需显式配置 `NEWHUMAN_CHANNEL=onebot`。
+- 默认通道为 `outbox`（模拟投递）；生产需显式配置 `NEWHUMAN_CHANNEL=onebot` 并设置 `NEWHUMAN_ONEBOT_TOKEN`（同时用于出站与 `/inbound/onebot` 入站鉴权）。
+- 入站：`POST /api/v1/inbound/onebot` 接收 OneBot v11 消息事件（`message_type=group|private`），会话 `id` 取群号 / QQ 号（与出站 OneBot `group_id`/`user_id` 一致）。
 - Recall 端口默认返回空列表（未接向量召回实现）。
 - `Service` 层同步 IO 已移出事件循环，但对超高吞吐未做压测。

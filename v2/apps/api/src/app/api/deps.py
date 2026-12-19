@@ -139,6 +139,7 @@ async def get_turn_service(
         memos=SQLMemoRepository(session),
         dialogue=SQLDialogueRepository(session),
         recent=SQLMessageRecentRepository(session),
+        messages=SQLMessageRepository(session),
         uow=session,
     )
 

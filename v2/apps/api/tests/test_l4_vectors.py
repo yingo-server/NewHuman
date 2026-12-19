@@ -252,3 +252,75 @@ async def test_memo_requires_approval_to_affect_persona(http_client: Any) -> Non
         assert isinstance(before.get("constraints"), list)
     finally:
         REPLY = "候选"
+
+
+async def test_turn_autoprovisions_session_and_records_messages(http_client: Any) -> None:
+    """A turn to a fresh session id creates the session, logs in/out messages
+    and bumps the counters (production-usable default flow)."""
+    client, app, headers = http_client
+    sid = "auto-session-flow"
+    result = await run_turn(client, headers, sid, "你好")
+    assert result["status"] == 200, result
+    assert result["body"]["state"] == "delivered", result
+
+    sessions = (await client.get("/api/v1/sessions", headers=headers)).json()
+    item = next((i for i in sessions["items"] if i["id"] == sid), None)
+    assert item is not None
+    assert item["in_count"] == 1 and item["out_count"] == 1
+
+    msgs = (await client.get(f"/api/v1/sessions/{sid}/messages", headers=headers)).json()
+    assert msgs["total"] == 2
+    assert [m["direction"] for m in msgs["items"]] == ["in", "out"]
+    assert msgs["items"][0]["text"] == "你好"
+    assert msgs["items"][1]["text"]
+    assert msgs["items"][1]["status"] == "sent"
+
+
+async def test_onebot_inbound_enqueues_turn(http_client: Any) -> None:
+    client, app, headers = http_client
+    app.state.settings.onebot_token = "onebot-secret"
+    try:
+        event = {
+            "post_type": "message",
+            "message_type": "group",
+            "group_id": 900123,
+            "user_id": 700456,
+            "self_id": 666000,
+            "message_id": 888001,
+            "message": [{"type": "text", "data": {"text": "在吗"}}],
+        }
+        resp = await client.post(
+            "/api/v1/inbound/onebot",
+            json=event,
+            headers={"Authorization": "Bearer onebot-secret"},
+        )
+        assert resp.status_code == 202, resp.text
+        body = resp.json()
+        assert body["ok"] is True and body["state"] == "queued"
+        tid = body["turn_id"]
+
+        turn = (await client.get(f"/api/v1/turns/{tid}", headers=headers)).json()
+        assert turn["state"] == "queued"
+        assert turn["session_id"] == "900123"
+
+        sessions = (await client.get("/api/v1/sessions", headers=headers)).json()
+        assert any(i["id"] == "900123" and i["kind"] == "group" for i in sessions["items"])
+
+        # I8: the same QQ message redelivered is deduplicated.
+        again = await client.post(
+            "/api/v1/inbound/onebot",
+            json=event,
+            headers={"Authorization": "Bearer onebot-secret"},
+        )
+        assert again.status_code == 202
+        assert again.json().get("duplicate") is True
+
+        # Wrong / missing token is rejected.
+        assert (await client.post("/api/v1/inbound/onebot", json=event)).status_code == 401
+        assert (
+            await client.post(
+                "/api/v1/inbound/onebot", json=event, headers={"Authorization": "Bearer nope"}
+            )
+        ).status_code == 401
+    finally:
+        app.state.settings.onebot_token = ""

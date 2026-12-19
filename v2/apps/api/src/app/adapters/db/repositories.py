@@ -5,7 +5,9 @@ from __future__ import annotations
 from datetime import UTC, datetime
 from typing import Any
 
-from sqlalchemy import Select, func, or_, select
+from sqlalchemy import Select, func, or_, select, update
+from sqlalchemy.dialects.postgresql import insert as pg_insert
+from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.adapters.db.models import (
@@ -18,6 +20,7 @@ from app.adapters.db.models import (
     SettingModel,
 )
 from app.core.errors import AppError
+from app.core.security import new_id
 from app.domain.entities import (
     AuditView,
     MessageView,
@@ -302,6 +305,33 @@ class SQLSessionRepository:
         await self.session.flush()
         return _session_view(row)
 
+    async def ensure(
+        self, session_id: str, bot_id: str = "bot", title: str = "", kind: str = "group"
+    ) -> SessionView:
+        """Get the session or create it on first sight (dialect-safe upsert)."""
+        existing = await self.get(session_id)
+        if existing is not None:
+            return existing
+        now = datetime.now(UTC)
+        values = {
+            "id": session_id,
+            "bot_id": bot_id,
+            "title": title or session_id,
+            "kind": kind,
+            "created_at": now,
+            "last_active_at": now,
+            "in_count": 0,
+            "out_count": 0,
+        }
+        bind = self.session.get_bind()
+        maker = pg_insert if bind.dialect.name == "postgresql" else sqlite_insert
+        stmt = maker(SessionModel).values(**values).on_conflict_do_nothing(index_elements=["id"])
+        await self.session.execute(stmt)
+        await self.session.flush()
+        row = await self.session.get(SessionModel, session_id)
+        assert row is not None
+        return _session_view(row)
+
 
 class SQLMessageRepository:
     def __init__(self, session: AsyncSession) -> None:
@@ -337,3 +367,37 @@ class SQLMessageRepository:
             select(func.count(MessageModel.id)).where(MessageModel.session_id == session_id), q
         )
         return int(await self.session.scalar(stmt) or 0)
+
+    async def append(
+        self,
+        session_id: str,
+        *,
+        direction: str,
+        text: str,
+        sender_id: str = "",
+        sender_name: str = "",
+        status: str = "sent",
+    ) -> MessageView:
+        """Append a transcript message and bump the session counters."""
+        now = datetime.now(UTC)
+        row = MessageModel(
+            id=new_id(),
+            session_id=session_id,
+            ts=now,
+            direction=direction,
+            sender_id=sender_id,
+            sender_name=sender_name,
+            text=text,
+            status=status,
+        )
+        self.session.add(row)
+        counts: dict[str, Any] = {"last_active_at": now}
+        if direction == "in":
+            counts["in_count"] = SessionModel.in_count + 1
+        elif direction == "out":
+            counts["out_count"] = SessionModel.out_count + 1
+        await self.session.execute(
+            update(SessionModel).where(SessionModel.id == session_id).values(**counts)
+        )
+        await self.session.flush()
+        return _message_view(row)

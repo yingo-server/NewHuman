@@ -90,6 +90,13 @@ export interface SessionView {
   out_count: number
 }
 
+export interface SessionCreate {
+  id?: string
+  title?: string
+  kind?: 'group' | 'private'
+  bot_id?: string
+}
+
 export interface SessionMessage {
   id: string
   session_id: string

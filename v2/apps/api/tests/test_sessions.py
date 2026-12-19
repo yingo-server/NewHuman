@@ -132,3 +132,19 @@ async def test_messages_invalid_pagination(client: AsyncClient, auth: dict[str, 
 async def test_protected(client: AsyncClient) -> None:
     assert (await client.get("/api/v1/sessions")).status_code == 401
     assert (await client.get("/api/v1/sessions/s1/messages")).status_code == 401
+
+
+async def test_create_session_and_conflict(client: AsyncClient, auth: dict[str, str]) -> None:
+    resp = await client.post(
+        "/api/v1/sessions", json={"title": "群 A", "kind": "group"}, headers=auth
+    )
+    assert resp.status_code == 201, resp.text
+    body = resp.json()
+    assert body["title"] == "群 A" and body["kind"] == "group"
+
+    listed = (await client.get("/api/v1/sessions", headers=auth)).json()
+    assert any(item["id"] == body["id"] for item in listed["items"])
+
+    dup = await client.post("/api/v1/sessions", json={"id": body["id"]}, headers=auth)
+    assert dup.status_code == 409
+    assert (await client.post("/api/v1/sessions", json={"kind": "group"})).status_code == 401

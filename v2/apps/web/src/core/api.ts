@@ -15,6 +15,7 @@ import type {
   ProblemDetail,
   ProviderCreate,
   ProviderView,
+  SessionCreate,
   SessionView,
   SettingValues,
   SettingsPatchResponse,
@@ -234,6 +235,8 @@ export const api = {
 
   listSessions: (signal?: AbortSignal) =>
     request<ListResponse<SessionView>>('/sessions', { signal }),
+  createSession: (payload: SessionCreate) =>
+    request<SessionView>('/sessions', { method: 'POST', body: payload }),
   listMessages: (sessionId: string, query: MessageQuery, signal?: AbortSignal) => {
     const params = new URLSearchParams({
       limit: String(query.limit),

@@ -78,6 +78,7 @@ class TurnService:
         gate_fn: GateFn | None = None,
         gate_port: Any | None = None,
         recall: RecallPort | None = None,
+        messages: Any | None = None,
         llm_timeout_seconds: int = 30,
     ) -> None:
         self.leases = leases
@@ -91,7 +92,30 @@ class TurnService:
         self.gate_fn = gate_fn or _default_gate
         self.gate_port = gate_port
         self.recall = recall or _EmptyRecall()
+        self.messages = messages
         self.llm_timeout_seconds = llm_timeout_seconds
+
+    async def _record_message(
+        self,
+        session_id: str,
+        *,
+        direction: str,
+        text: str,
+        sender_id: str,
+        sender_name: str,
+        status: str,
+    ) -> None:
+        """Append a row to the session transcript and bump its counters."""
+        if self.messages is None or not text:
+            return
+        await self.messages.append(
+            session_id,
+            direction=direction,
+            text=text,
+            sender_id=sender_id,
+            sender_name=sender_name,
+            status=status,
+        )
 
     # -- event helper --------------------------------------------------------
     async def _register_media(
@@ -384,6 +408,14 @@ class TurnService:
         entries = await self.dialogue.list(session_id)
         recent = await self.recent.recent(session_id, 20)
         situation = [m.text for m in recent]
+        await self._record_message(
+            session_id,
+            direction="in",
+            text=text,
+            sender_id=source,
+            sender_name=source,
+            status="received",
+        )
         persona = derive(entries, mode=mode, sender=source, situation=situation)
         # I1 Scene 补全: own = this session's genuinely published bot lines;
         # recalled = vector/memory recall (empty by default).  The very same
@@ -578,6 +610,14 @@ class TurnService:
                 }
             )
             parts = segments(decision.final_text)
+            await self._record_message(
+                session_id,
+                direction="out",
+                text=decision.final_text,
+                sender_id=bot_id,
+                sender_name=bot_id,
+                status=DeliveryStatus.draft.value,
+            )
             await self._transition(turn_id, TurnState.gating, TurnState.publishing, "drill")
             await self._event(turn_id, "outbox.enqueued", {"segments": parts, "draft": True})
             await self._transition(
@@ -714,6 +754,14 @@ class TurnService:
         # contribute style samples (handled by persona.derive via published flag).
         reply_text = "\n".join(sent_texts)
         if sent_texts:
+            await self._record_message(
+                session_id,
+                direction="out",
+                text=reply_text,
+                sender_id=bot_id,
+                sender_name=bot_id,
+                status=status.value,
+            )
             await self.dialogue.append(
                 {
                     "session_id": session_id,
