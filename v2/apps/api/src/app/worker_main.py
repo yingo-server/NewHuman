@@ -37,7 +37,7 @@ async def build_worker(settings: Settings | None = None) -> tuple[Database, Work
         cfg,
         db.sessionmaker,
         await build_llm_factory(app, db),  # type: ignore[arg-type]
-        await build_channel_factory(cfg),
+        await build_channel_factory(cfg, db.sessionmaker, app.state.cipher),
     )
 
 

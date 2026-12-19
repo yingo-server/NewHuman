@@ -58,7 +58,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
             settings,
             db.sessionmaker,
             await build_llm_factory(app, db),
-            await build_channel_factory(settings),
+            await build_channel_factory(settings, db.sessionmaker, app.state.cipher),
         )
         await worker.start()
     app.state.worker = worker

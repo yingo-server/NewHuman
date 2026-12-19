@@ -12,22 +12,30 @@ import { ErrorState, TableSkeleton } from '@/ui/Table'
 
 /** Only the two primitive types the v1 schema supports. Unknown specs are ignored. */
 function isSupported(spec: SettingSchemaItem): boolean {
-  return spec.type === 'string' || spec.type === 'number'
+  return spec.type === 'string' || spec.type === 'number' || spec.type === 'boolean'
 }
 
 function optionsFor(spec: SettingSchemaItem): Array<{ value: string; label: string }> {
+  if (spec.type === 'boolean') {
+    return [
+      { value: 'true', label: '开启' },
+      { value: 'false', label: '关闭' },
+    ]
+  }
   return (spec.enum ?? []).map((item) => ({ value: String(item), label: String(item) }))
 }
 
 /** Values displayed in the form are always strings so empty/invalid inputs stay editable. */
 function formatValue(value: SettingValue | undefined): string {
   if (value === undefined || value === null) return ''
+  if (typeof value === 'boolean') return value ? 'true' : 'false'
   if (typeof value === 'number' && !Number.isFinite(value)) return ''
   return String(value)
 }
 
 function coerce(spec: SettingSchemaItem, raw: string): SettingValue {
   if (spec.type === 'number') return raw === '' ? Number.NaN : Number(raw)
+  if (spec.type === 'boolean') return raw === 'true'
   return raw
 }
 
@@ -77,7 +85,9 @@ function SettingField({
     <Input
       key={spec.key}
       label={spec.key}
-      type={spec.type === 'number' ? 'number' : 'text'}
+      type={spec.type === 'number' ? 'number' : spec.secret ? 'password' : 'text'}
+      autoComplete={spec.secret ? 'new-password' : undefined}
+      placeholder={spec.secret ? '已配置（留空保持不变）' : undefined}
       value={value}
       onChange={(event) => onChange(event.target.value)}
       error={error}
@@ -86,7 +96,7 @@ function SettingField({
       max={spec.type === 'number' ? (spec.le ?? undefined) : undefined}
       step={spec.type === 'number' ? 'any' : undefined}
       hint={
-        spec.type === 'number' ? fmtRange(spec) : undefined
+        spec.secret ? '密钥保存后不回显；留空表示保持原值' : spec.type === 'number' ? fmtRange(spec) : undefined
       }
     />
   )

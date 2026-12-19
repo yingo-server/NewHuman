@@ -2,6 +2,14 @@
 
 v2 从零重写，不沿用 v1 的版本号；以下按里程碑记录。
 
+## 2026-12-19 — 渠道配置进 WebUI + QQ 官方通道
+
+- 设置 schema 新增 `channel`(outbox|onebot|qq_official)、`onebot_base_url/token/timeout`、`qq_app_id/qq_app_secret`(secret)、`qq_active_message`(boolean)；secret 加密入库、读回脱敏、留空保持原值；前端设置页支持 boolean 下拉与 password 输入
+- 新增 `DynamicChannel`：每次发送按 DB 设置选通道（API / worker / dispatcher 全部接线）
+- 新增 QQ 官方出站适配器（access_token 缓存、被动回复 msg_id/msg_seq/5 次预算、401 刷新重试、4xx/5xx 可重试分类）
+- 新增 `passive_tokens` 表（迁移 0009）与 `POST /api/v1/inbound/qq_official`；新增 `python -m app.qq_gateway`（botpy 网关转发 @ 消息）
+- 新增 `tests/test_channel_settings.py`（8 项）
+
 ## 2026-12-19 — 缺陷修复（审计后）
 
 - 出站通道按会话 kind 选择 group/private（OneBot 私聊不再误发群接口）

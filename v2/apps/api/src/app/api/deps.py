@@ -104,9 +104,13 @@ async def get_sessions_service(
 
 async def get_settings_service(
     session: AsyncSession = Depends(get_session),
+    cipher: Cipher = Depends(get_cipher),
 ) -> SettingsService:
     return SettingsService(
-        SQLSettingRepository(session), session.commit, SQLAuditRepository(session)
+        SQLSettingRepository(session),
+        session.commit,
+        SQLAuditRepository(session),
+        cipher=cipher,
     )
 
 

@@ -81,6 +81,13 @@ class SettingSpec(BaseModel):
     enum: tuple[Any, ...] | None = None
     ge: float | None = None
     le: float | None = None
+    secret: bool = False
+
+
+class ChannelKind(StrEnum):
+    outbox = "outbox"
+    onebot = "onebot"
+    qq_official = "qq_official"
 
 
 SETTINGS_SCHEMA: dict[str, SettingSpec] = {
@@ -91,6 +98,19 @@ SETTINGS_SCHEMA: dict[str, SettingSpec] = {
     "memory_mode": SettingSpec(
         type="string", default=MemoryMode.off.value, enum=tuple(m.value for m in MemoryMode)
     ),
+    # Runtime delivery channel — editable from the WebUI (stored in the DB,
+    # no .env switching between test and production).
+    "channel": SettingSpec(
+        type="string",
+        default=ChannelKind.outbox.value,
+        enum=tuple(k.value for k in ChannelKind),
+    ),
+    "onebot_base_url": SettingSpec(type="string", default=""),
+    "onebot_token": SettingSpec(type="string", default="", secret=True),
+    "onebot_timeout": SettingSpec(type="number", default=10, ge=1, le=120),
+    "qq_app_id": SettingSpec(type="string", default=""),
+    "qq_app_secret": SettingSpec(type="string", default="", secret=True),
+    "qq_active_message": SettingSpec(type="boolean", default=False),
 }
 
 
@@ -145,6 +165,7 @@ class SettingSchemaItem(BaseModel):
     enum: list[Any] | None = None
     ge: float | None = None
     le: float | None = None
+    secret: bool = False
 
 
 def settings_schema_items() -> list[SettingSchemaItem]:
@@ -157,6 +178,7 @@ def settings_schema_items() -> list[SettingSchemaItem]:
             enum=list(spec.enum) if spec.enum is not None else None,
             ge=spec.ge,
             le=spec.le,
+            secret=spec.secret,
         )
         for key, spec in SETTINGS_SCHEMA.items()
     ]

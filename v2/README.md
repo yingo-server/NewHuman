@@ -95,6 +95,7 @@ Base：`/api/v1`
 | POST | `/media/{id}/tags` | `{tag}` 打标 |
 | POST | `/media/{id}/auto-tag` | 按分类规则自动打标 |
 | POST | `/inbound/onebot` | OneBot v11 入站 webhook（`Authorization: Bearer <NEWHUMAN_ONEBOT_TOKEN>`）：群/私聊消息 → 自动建会话 → 入队回合（按 `message_id` 幂等） |
+| POST | `/inbound/qq_official` | QQ 官方网关入站（`Authorization: Bearer <qq_app_secret>`）：记被动回复 `msg_id` → 建会话 → 入队回合（按 `msg_id` 幂等） |
 
 约定：
 
@@ -156,7 +157,7 @@ trace_id 贯穿、健康检查与迁移门控。
 
 已知边界：
 
-- 默认通道为 `outbox`（模拟投递）；生产需显式配置 `NEWHUMAN_CHANNEL=onebot` 并设置 `NEWHUMAN_ONEBOT_TOKEN`（同时用于出站与 `/inbound/onebot` 入站鉴权）。
+- **投递渠道在 WebUI「设置」里配置**（存 DB，不再用 `.env` 切换）：`channel`（`outbox` 模拟 / `onebot` / `qq_official`）、`onebot_base_url` / `onebot_token` / `onebot_timeout`、`qq_app_id` / `qq_app_secret`（加密存储、读回脱敏）/ `qq_active_message`。`qq_official` 走 QQ 官方 OpenAPI（被动回复窗口 `msg_id` 由入站写入，每条 5 次/1 小时；无窗口且未开主动消息则明确拒发）。
 - 入站：`POST /api/v1/inbound/onebot` 接收 OneBot v11 消息事件（`message_type=group|private`），会话 `id` 取群号 / QQ 号（与出站 OneBot `group_id`/`user_id` 一致）。
 - Recall 端口默认返回空列表（未接向量召回实现）。
 - `Service` 层同步 IO 已移出事件循环，但对超高吞吐未做压测。

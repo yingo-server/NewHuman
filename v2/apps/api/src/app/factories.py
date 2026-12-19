@@ -42,8 +42,29 @@ async def build_llm_factory(app: FastAPI, db: Database) -> Any:
     return llm_factory
 
 
-async def build_channel_factory(settings: Settings) -> Any:
-    """Return a ``(session_id, turn_id, session)`` channel factory."""
+async def build_channel_factory(
+    settings: Settings, sessionmaker: Any = None, cipher: Any = None
+) -> Any:
+    """Return a ``(session_id, turn_id, session)`` channel factory.
+
+    With ``sessionmaker`` the factory returns a ``DynamicChannel`` that resolves
+    the delivery channel from the DB-backed settings on every send (editable in
+    the WebUI).  Without it the legacy env-driven static adapter is returned.
+    """
+    if sessionmaker is not None:
+        from app.adapters.channel.dynamic import DynamicChannel
+
+        def dynamic_factory(session_id: str, turn_id: str, session: Any) -> Any:
+            return DynamicChannel(
+                settings=settings,
+                session=session,
+                session_id=session_id,
+                turn_id=turn_id,
+                cipher=cipher,
+            )
+
+        return dynamic_factory
+
     from app.adapters.channel.outbox import OutboxChannelAdapter
     from app.adapters.db.turn_repositories import SQLOutboxRepository
 

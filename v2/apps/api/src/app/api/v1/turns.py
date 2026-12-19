@@ -76,7 +76,13 @@ async def run_turn(
     session_kind = session_row.kind or "group"
     # P5: OutboxChannelAdapter only records simulated deliveries; the
     # TurnService owns the real per-segment attempt/settlement semantics.
-    channel = (await build_channel_factory(request.app.state.settings))(session_id, "", session)
+    channel = (
+        await build_channel_factory(
+            request.app.state.settings,
+            request.app.state.db.sessionmaker,
+            request.app.state.cipher,
+        )
+    )(session_id, "", session)
     idem = SQLIdempotencyRepository(session)
     tid = new_id()
     media_urls = list(payload.media)

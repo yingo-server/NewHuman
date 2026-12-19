@@ -8,16 +8,19 @@ that the worker executes like any other QQ-sourced turn.
 from __future__ import annotations
 
 import hmac
+from datetime import UTC, datetime
 from typing import Any
 
 from fastapi import APIRouter, Depends, Request
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.adapters.db.repositories import SQLSessionRepository
+from app.adapters.db.models import PassiveTokenModel
+from app.adapters.db.repositories import SQLSessionRepository, SQLSettingRepository
 from app.adapters.db.turn_repositories import SQLIdempotencyRepository
 from app.api.deps import get_session, get_turn_service
 from app.core.errors import AppError
 from app.core.security import new_id
+from app.services.settings import load_runtime_settings
 from app.services.turns import TurnService
 
 router = APIRouter(tags=["inbound"])
@@ -99,6 +102,69 @@ async def onebot_inbound(
             source="qq",
             mode="chat",
             idempotency_key=f"onebot:{external_id}" if external_id is not None else None,
+            idempotency=idem,
+        )
+    except AppError as exc:
+        if exc.code == "duplicate":
+            return {"ok": True, "duplicate": True}
+        raise
+    return {"ok": True, "turn_id": turn.id, "state": turn.state}
+
+
+@router.post("/inbound/qq_official", status_code=202)
+async def qq_official_inbound(
+    request: Request,
+    payload: dict[str, Any],
+    session: AsyncSession = Depends(get_session),
+    service: TurnService = Depends(get_turn_service),
+) -> dict[str, Any]:
+    """QQ official gateway → v2 turn (Bearer = qq_app_secret from DB settings).
+
+    Records the message id as the passive-reply window for that group, creates
+    the session on first sight and enqueues a ``source=qq`` turn (deduped by
+    the message id, I8).
+    """
+    cipher = getattr(request.app.state, "cipher", None)
+    cfg = await load_runtime_settings(SQLSettingRepository(session), cipher)
+    secret = str(cfg.get("qq_app_secret") or "")
+    if not secret:
+        raise AppError("inbound_not_configured", "qq_app_secret is not configured", 503)
+    if not hmac.compare_digest(_bearer(request), secret):
+        raise AppError("unauthorized", "Invalid QQ inbound token", 401)
+
+    group_openid = str(payload.get("group_openid") or "").strip()
+    text = str(payload.get("content") or "").strip()
+    msg_id = str(payload.get("msg_id") or "").strip()
+    if not group_openid or not text:
+        return {"ok": True, "ignored": True}
+
+    now = datetime.now(UTC)
+    if msg_id:
+        token = await session.get(PassiveTokenModel, group_openid)
+        if token is None:
+            session.add(
+                PassiveTokenModel(
+                    session_id=group_openid, msg_id=msg_id, issued_at=now, replies_used=0
+                )
+            )
+        else:
+            token.msg_id = msg_id
+            token.issued_at = now
+            token.replies_used = 0
+        await session.flush()
+
+    await SQLSessionRepository(session).ensure(group_openid, kind="group")
+    await session.commit()
+
+    idem = SQLIdempotencyRepository(session)
+    try:
+        turn = await service.enqueue(
+            group_openid,
+            text,
+            turn_id=new_id(),
+            source="qq",
+            mode="chat",
+            idempotency_key=f"qq:{msg_id}" if msg_id else None,
             idempotency=idem,
         )
     except AppError as exc:

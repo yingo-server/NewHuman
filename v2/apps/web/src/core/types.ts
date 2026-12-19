@@ -122,7 +122,7 @@ export interface MessageQuery {
 
 /** ---- Settings ---- */
 
-export type SettingValue = string | number
+export type SettingValue = string | number | boolean
 export type SettingValues = Record<string, SettingValue>
 
 export interface SettingSchemaItem {
@@ -132,6 +132,7 @@ export interface SettingSchemaItem {
   enum?: Array<string | number> | null
   ge?: number | null
   le?: number | null
+  secret?: boolean
 }
 
 export interface SettingsSchemaResponse {

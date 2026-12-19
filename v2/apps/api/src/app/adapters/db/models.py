@@ -213,3 +213,14 @@ class StickerTagModel(Base):
     tag: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
     source: Mapped[str] = mapped_column(String(16), nullable=False, default="auto")
     created_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class PassiveTokenModel(Base):
+    """Latest inbound QQ message id per session for passive replies (5 per msg_id)."""
+
+    __tablename__ = "passive_tokens"
+
+    session_id: Mapped[str] = mapped_column(String(200), primary_key=True)
+    msg_id: Mapped[str] = mapped_column(String(200), nullable=False)
+    issued_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    replies_used: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
