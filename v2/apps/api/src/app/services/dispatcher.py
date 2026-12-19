@@ -14,6 +14,7 @@ Invariants:
 
 from __future__ import annotations
 
+import inspect
 import json
 from datetime import UTC, datetime, timedelta
 from typing import Any, Protocol
@@ -27,6 +28,21 @@ from app.core.logging import get_logger
 from app.domain.turn import DeliveryStatus, OutboxStatus, TurnState, assert_transition
 
 log = get_logger("outbox")
+
+
+async def send_with_kind(channel: Any, session_id: str, text: str, kind: str = "group") -> None:
+    """Call ``channel.send`` with a kind when the channel supports it (OneBot).
+
+    Channels without a ``kind`` parameter (e.g. the simulated outbox) are
+    called positionally so both adapters keep working."""
+    try:
+        params = inspect.signature(channel.send).parameters
+    except (TypeError, ValueError):
+        params = None
+    if params is not None and "kind" in params:
+        await channel.send(session_id, text, kind=kind)
+    else:
+        await channel.send(session_id, text)
 
 
 def _aware(value: datetime) -> datetime:
@@ -163,12 +179,17 @@ class OutboxDispatcher:
                     await self._settle_turn(session, row.turn_id)
                     await session.commit()
                     return
+            session_kind = await self._session_kind(session, row.session_id)
             try:
-                await self.channel_factory(row.session_id, row.turn_id, session).send(
-                    row.session_id, row.text
+                await send_with_kind(
+                    self.channel_factory(row.session_id, row.turn_id, session),
+                    row.session_id,
+                    row.text,
+                    session_kind,
                 )
             except Exception as exc:  # noqa: BLE001 - channel errors are data
-                error = str(exc)
+                error = f"channel_error: {type(exc).__name__}"
+                log.warning("channel_error", session_id=row.session_id, detail=str(exc))
                 retryable = self.retryable(exc)
             repo = SQLTurnRepository(session)
             await repo.append_event(
@@ -193,6 +214,13 @@ class OutboxDispatcher:
                 row.next_at = None
             await self._settle_turn(session, row.turn_id)
             await session.commit()
+
+    async def _session_kind(self, session: Any, session_id: str) -> str:
+        """Resolve the transport kind (group/private) for a session id."""
+        from app.adapters.db.models import SessionModel
+
+        row = await session.get(SessionModel, session_id)
+        return getattr(row, "kind", None) or "group"
 
     async def _settle_turn(self, session: Any, turn_id: str) -> None:
         """Recompute delivery from outbox rows without undoing the gate/state."""

@@ -28,6 +28,7 @@ class Settings(BaseSettings):
     log_level: str = Field(default="INFO")
     # Conformance level advertised in X-PRS-Version; empty = do not advertise.
     prs_level: str = Field(default="")
+    web_dist: str = Field(default="")
     # P3: in-process worker loop that drains queued turns.
     worker_enabled: bool = Field(default=True)
     worker_interval: float = Field(default=0.5, gt=0)

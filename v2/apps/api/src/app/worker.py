@@ -215,6 +215,10 @@ class WorkerLoop:
                 uow=session,
             )
             text = turn.input_text or await self._text_from_event(repo, turn.id)
+            from app.adapters.db.models import SessionModel
+
+            session_row = await session.get(SessionModel, turn.session_id)
+            session_kind = getattr(session_row, "kind", None) or "group"
             try:
                 await service.run(
                     turn.session_id,
@@ -225,12 +229,13 @@ class WorkerLoop:
                     llm=await _resolve_llm(self.llm_factory()),
                     channel=self.channel_factory(turn.session_id, turn.id, session),
                     turn_id=turn.id,
+                    session_kind=session_kind,
                 )
                 await session.commit()
                 self.processed += 1
             except Exception as exc:  # noqa: BLE001 - worker must keep running
                 await session.rollback()
-                await self._fail_turn(turn.id, str(exc))
+                await self._fail_turn(turn.id, f"turn_failed: {type(exc).__name__}")
                 self.failed += 1
                 log.error("turn_failed", turn_id=turn.id, error=str(exc))
 

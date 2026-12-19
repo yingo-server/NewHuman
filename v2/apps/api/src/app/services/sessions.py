@@ -2,6 +2,10 @@
 
 from __future__ import annotations
 
+from typing import Any
+
+from sqlalchemy.exc import IntegrityError
+
 from app.core.errors import AppError
 from app.domain.entities import AuditView, MessageView, SessionView
 from app.ports.repositories import (
@@ -17,10 +21,12 @@ class SessionsService:
         sessions: SessionRepository,
         messages: MessageRepository,
         audit: AuditRepository,
+        uow: Any = None,
     ) -> None:
         self.sessions = sessions
         self.messages = messages
         self.audit = audit
+        self.uow = uow
 
     async def list_sessions(self) -> tuple[list[SessionView], int]:
         return await self.sessions.list()
@@ -33,7 +39,15 @@ class SessionsService:
         sid = (session_id or "").strip() or new_id()
         if await self.sessions.get(sid) is not None:
             raise AppError("conflict", "Session already exists", 409)
-        return await self.sessions.create(sid, bot_id=bot_id, title=title, kind=kind)
+        try:
+            created = await self.sessions.create(sid, bot_id=bot_id, title=title, kind=kind)
+        except IntegrityError:
+            if self.uow is not None:
+                await self.uow.rollback()
+            raise AppError("conflict", "Session already exists", 409) from None
+        if self.uow is not None:
+            await self.uow.commit()
+        return created
 
     async def get_messages(
         self, session_id: str, limit: int, offset: int, q: str

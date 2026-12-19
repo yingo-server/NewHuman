@@ -71,8 +71,9 @@ async def run_turn(
 ) -> JSONResponse | dict[str, Any]:
     # A session row is created on first sight so every turn belongs to a
     # visible session (listed by GET /sessions, messages readable afterwards).
-    await SQLSessionRepository(session).ensure(session_id)
+    session_row = await SQLSessionRepository(session).ensure(session_id)
     await session.commit()
+    session_kind = session_row.kind or "group"
     # P5: OutboxChannelAdapter only records simulated deliveries; the
     # TurnService owns the real per-segment attempt/settlement semantics.
     channel = (await build_channel_factory(request.app.state.settings))(session_id, "", session)
@@ -111,6 +112,7 @@ async def run_turn(
             turn_id=tid,
             media_urls=media_urls,
             media_service=media_service,
+            session_kind=session_kind,
         )
     except AppError as exc:
         if exc.code == "duplicate":

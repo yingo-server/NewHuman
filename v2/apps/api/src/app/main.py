@@ -117,4 +117,18 @@ def create_app() -> FastAPI:
 
     app.include_router(v1_router)
     register_exception_handlers(app)
+
+    # Optional same-origin web console: when NEWHUMAN_WEB_DIST points at the
+    # built frontend bundle, serve it at "/" (API routes are already registered
+    # above, so /api/v1/* still wins).  The SPA uses hash routing, so no
+    # server-side catch-all is required.
+    if settings.web_dist:
+        from pathlib import Path as _Path
+
+        from fastapi.staticfiles import StaticFiles
+
+        dist = _Path(settings.web_dist)
+        if dist.is_dir():
+            app.mount("/", StaticFiles(directory=str(dist), html=True), name="web")
+
     return app

@@ -28,9 +28,6 @@ async def create_session(
     payload: SessionCreateRequest, service: SessionsService = Depends(get_sessions_service)
 ) -> dict[str, Any]:
     created = await service.create_session(payload.id, payload.title, payload.kind, payload.bot_id)
-    session = getattr(service.sessions, "session", None)
-    if session is not None:
-        await session.commit()
     return created.model_dump(mode="json")
 
 

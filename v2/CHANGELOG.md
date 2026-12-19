@@ -2,6 +2,14 @@
 
 v2 从零重写，不沿用 v1 的版本号；以下按里程碑记录。
 
+## 2026-12-19 — 缺陷修复（审计后）
+
+- 出站通道按会话 kind 选择 group/private（OneBot 私聊不再误发群接口）
+- 通道异常文本脱敏（事件与 last_error 仅记录 `channel_error: <类名>`，明细进服务端日志）
+- 日志默认输出到 stderr，避免污染 conformance 适配器 stdout JSON
+- `POST /sessions` 事务移入 service，唯一冲突返回 409，时间统一 UTC
+- 新增 `tests/test_kind_routing.py`（kind 路由 + 错误脱敏）
+
 ## 2026-12 — 规范与参考实现成型
 
 ### 规范

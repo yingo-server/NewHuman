@@ -98,6 +98,7 @@ async def get_sessions_service(
         SQLSessionRepository(session),
         SQLMessageRepository(session),
         SQLAuditRepository(session),
+        uow=session,
     )
 
 

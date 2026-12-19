@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import sys
 
 import structlog
 
@@ -24,7 +25,12 @@ def configure_logging(level: int = logging.INFO) -> None:
         logger_factory=structlog.stdlib.LoggerFactory(),
         cache_logger_on_first_use=True,
     )
-    logging.basicConfig(level=level, format="%(message)s")
+    logging.basicConfig(level=level, format="%(message)s", stream=sys.stderr)
+
+
+# Structlog defaults print to stdout; force the unconfigured default to stderr so
+# CLI/adapter stdout stays machine-readable (JSON on stdout, logs on stderr).
+structlog.configure(logger_factory=structlog.PrintLoggerFactory(file=sys.stderr))
 
 
 def get_logger(name: str) -> structlog.stdlib.BoundLogger:

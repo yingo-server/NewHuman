@@ -288,9 +288,7 @@ class SQLSessionRepository:
     async def create(
         self, session_id: str, bot_id: str = "bot", title: str = "", kind: str = "group"
     ) -> SessionView:
-        from datetime import datetime
-
-        now = datetime.now()
+        now = datetime.now(UTC)
         row = SessionModel(
             id=session_id,
             bot_id=bot_id,

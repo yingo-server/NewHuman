@@ -17,6 +17,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any, Protocol
 
 from app.core.errors import AppError
+from app.core.logging import get_logger
 from app.core.security import new_id
 from app.domain.gate import normalize_decision, rule_gate, segments
 from app.domain.persona import derive
@@ -29,9 +30,11 @@ from app.domain.turn import (
     assert_transition,
 )
 from app.ports.generation import RecallPort
-from app.services.dispatcher import error_is_retryable
+from app.services.dispatcher import error_is_retryable, send_with_kind
 
 GateFn = Callable[[str, dict[str, Any]], Awaitable[GateDecision] | GateDecision]
+
+log = get_logger("turns")
 
 
 class UnitOfWork(Protocol):
@@ -239,6 +242,7 @@ class TurnService:
         turn_id: str | None = None,
         media_urls: list[str] | None = None,
         media_service: Any = None,
+        session_kind: str = "group",
     ) -> TurnResult:
         async with self.uow:
             # 0) Inbound idempotency (I8) — optional claim before any side effect.
@@ -303,6 +307,7 @@ class TurnService:
                     fencing=fencing,
                     turn_id=tid,
                     trace_id=trace_id,
+                    session_kind=session_kind,
                 )
             except Exception as exc:  # noqa: BLE001 - settle before re-raising
                 await self._settle_failed(tid, exc)
@@ -363,6 +368,7 @@ class TurnService:
         fencing: int,
         turn_id: str | None,
         trace_id: str | None = None,
+        session_kind: str = "group",
     ) -> TurnResult:
         # Prefer the trace id already persisted by enqueue() for this turn id
         # (worker path); otherwise use the one minted by run() (I9).
@@ -709,11 +715,12 @@ class TurnService:
                 break
             await self.outbox.update(row.id, {"status": "attempting", "attempts": row.attempts + 1})
             try:
-                await channel.send(session_id, parts[idx])
+                await send_with_kind(channel, session_id, parts[idx], session_kind)
                 error: str | None = None
                 retryable = False
             except Exception as exc:  # noqa: BLE001 - channel errors are data
-                error = str(exc)
+                error = f"channel_error: {type(exc).__name__}"
+                log.warning("channel_error", session_id=session_id, detail=str(exc))
                 retryable = error_is_retryable(exc)
             await self._event(
                 turn_id,

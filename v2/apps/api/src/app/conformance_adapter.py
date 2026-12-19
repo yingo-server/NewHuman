@@ -541,6 +541,11 @@ def observed(case: dict[str, Any]) -> dict[str, Any]:
 
 
 def main() -> int:
+    import logging as _logging
+
+    from app.core.logging import configure_logging as _configure_logging
+
+    _configure_logging(_logging.WARNING)
     case = json.load(sys.stdin)
     print(json.dumps(observed(case), ensure_ascii=False))
     return 0
