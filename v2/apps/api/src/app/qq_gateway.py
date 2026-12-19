@@ -45,7 +45,7 @@ def make_client(app_secret: str, inbound_url: str) -> Any:
     class QQGatewayClient(botpy.Client):
         def __init__(self) -> None:
             super().__init__(intents=botpy.Intents(public_messages=True))
-            self.http = httpx.AsyncClient(timeout=20)
+            self._inbound_http = httpx.AsyncClient(timeout=20)
 
         async def on_ready(self) -> None:
             log.info("qq_gateway_ready")
@@ -65,7 +65,7 @@ def make_client(app_secret: str, inbound_url: str) -> Any:
                 "msg_id": msg_id,
             }
             try:
-                response = await self.http.post(
+                response = await self._inbound_http.post(
                     inbound_url,
                     json=payload,
                     headers={"Authorization": f"Bearer {app_secret}"},
